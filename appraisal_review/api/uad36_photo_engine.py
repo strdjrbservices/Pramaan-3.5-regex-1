@@ -318,8 +318,21 @@ def extract_uad36_pdf_photos(doc: Any, dpi: int = 150) -> List[Dict[str, Any]]:
 
             cap_above = _extract_caption_from_words(words, cap_x0, max(0.0, rect.y0 - 42.0), cap_x1, rect.y0 + 4.0)
             cap_below = _extract_caption_from_words(words, cap_x0, rect.y1 - 4.0, cap_x1, min(page_h, rect.y1 + 28.0))
+            has_right_img = any(
+                other_r is not rect and other_r.x0 >= rect.x1 - 15 and abs(other_r.y0 - rect.y0) < 80
+                for other_r, _ in frames
+            )
+            cap_right = ""
+            if not has_right_img and rect.width < page_w * 0.70:
+                cap_right = _extract_caption_from_words(
+                    words,
+                    rect.x1 - 10.0,
+                    max(0.0, rect.y0 - 5.0),
+                    min(page_w, rect.x1 + 240.0),
+                    min(page_h, rect.y0 + 75.0),
+                )
 
-            raw_caption = cap_above or cap_below or section_header or f"Exhibit Page {p_no}"
+            raw_caption = cap_above or cap_below or cap_right or section_header or f"Exhibit Page {p_no}"
 
             # Check if this is a Sales Comparison Grid small thumbnail (width ~100x84)
             is_grid_thumb = rect.width <= 130 and rect.height <= 110 and "sales comparison" in section_header.lower()

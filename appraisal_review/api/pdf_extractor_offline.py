@@ -8100,7 +8100,9 @@ def extract_fields_from_pdf_offline(pdf_path):
             has_as_is_arv = bool(re.search(r"as[\s-]*is[\"'\s]+(?:market\s+)?value|\"as[\s-]*is\"\s*(?:market\s+)?value|as[\s-]*is\s*(?:&|and)\s*as[\s-]*complete|as[\s-]*is\s+addendum|as[\s-]*is\s+comparable|\"as[\s-]*is\"|\barv\b|after\s*repair\s*value", full_doc_text, re.I))
             is_arv = has_sub_arv and has_as_is_arv
 
-            if is_arv:
+            if re.search(r"\b(?:2090|FORM\s*2090|INDIVIDUAL\s+COOPERATIVE\s+INTEREST)\b", full_doc_text[:15000], re.I):
+                base_form_type = "2090"
+            elif is_arv:
                 base_form_type = "1004 Subject-To ARV w/ As-Is"
             elif re.search(r"\b(?:1004C|FORM\s*1004C|FREDDIE\s*MAC\s*FORM\s*70B|MANUFACTURED\s+HOME\s+APPRAISAL\s+REPORT)\b", full_doc_text, re.I):
                 base_form_type = "1004C"
@@ -8577,6 +8579,16 @@ def extract_fields_from_pdf_offline(pdf_path):
             unified_fields["Invoice Attached"] = clean_data.get("Invoice Attached", "No")
             unified_fields["Invoice Present"] = clean_data.get("Invoice Present", "No")
             unified_fields["has_invoice"] = clean_data.get("has_invoice", False)
+
+            if base_form_type == "2090":
+                try:
+                    try:
+                        from api.pdf_extractor_2090_offline import enrich_2090_pdf_offline
+                    except ImportError:
+                        from .pdf_extractor_2090_offline import enrich_2090_pdf_offline  # type: ignore
+                    enrich_2090_pdf_offline(doc, full_doc_text, clean_data, clean_section_data, unified_fields)
+                except Exception as _err_2090_pdf:
+                    print(f"[pdf_extractor_offline] Form 2090 enrichment warning: {_err_2090_pdf}")
 
             # Link E&O Insurance details & preview
             eo_data = clean_data.get("EO") or clean_data.get("E&O") or clean_data.get("eo_data") or {}

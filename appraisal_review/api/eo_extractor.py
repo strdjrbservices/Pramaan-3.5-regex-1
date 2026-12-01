@@ -12,7 +12,72 @@ warnings.filterwarnings("ignore", message=".*pin_memory.*")
 warnings.filterwarnings("ignore", category=UserWarning, module="torch.*")
 
 _EASYOCR_READER = None
+_RAPIDOCR_READER = None
 _PYTESSERACT_AVAILABLE = None
+
+def get_rapidocr_reader():
+    global _RAPIDOCR_READER
+    if _RAPIDOCR_READER is None:
+        try:
+            from rapidocr_onnxruntime import RapidOCR
+            _RAPIDOCR_READER = RapidOCR()
+        except Exception as e:
+            print(f"[eo_extractor] RapidOCR unavailable ({e}), will use EasyOCR fallback")
+            _RAPIDOCR_READER = False
+    return _RAPIDOCR_READER if _RAPIDOCR_READER is not False else None
+
+def _run_ocr_boxes(img_np) -> list:
+    """Runs RapidOCR (primary) or EasyOCR (fallback) and returns [(bbox, text, conf), ...]."""
+    rapid = get_rapidocr_reader()
+    if rapid is not None:
+        try:
+            res, _ = rapid(img_np)
+            if res:
+                return [(item[0], str(item[1]), float(item[2])) for item in res if len(item) >= 3 and str(item[1]).strip()]
+        except Exception as e:
+            print(f"[eo_extractor] RapidOCR error: {e}")
+    reader = get_easyocr_reader()
+    if reader is not None:
+        try:
+            return list(reader.readtext(img_np, detail=1) or [])
+        except Exception as e:
+            print(f"[eo_extractor] EasyOCR error: {e}")
+    return []
+
+def _cv2_detect_row_strips(img_np) -> list:
+    """Uses OpenCV morphological horizontal line detection to split a form/table into clean horizontal bands."""
+    h, w = img_np.shape[:2]
+    try:
+        import cv2
+        gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY) if img_np.ndim == 3 else img_np
+        inv = cv2.bitwise_not(gray)
+        bw = cv2.adaptiveThreshold(inv, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY, 15, -2)
+        h_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (max(40, w // 4), 1))
+        h_lines = cv2.morphologyEx(bw, cv2.MORPH_OPEN, h_kernel)
+        row_proj = np.sum(h_lines > 0, axis=1)
+        line_ys = [y for y in range(h) if row_proj[y] > w * 0.20]
+        # Cluster nearby y-coordinates into distinct separator lines
+        seps = [0]
+        for y in line_ys:
+            if y - seps[-1] > max(35, int(h * 0.025)):
+                seps.append(y)
+        if h - seps[-1] > max(35, int(h * 0.025)):
+            seps.append(h)
+        if len(seps) >= 3:
+            bands = []
+            pad = 18
+            for i in range(len(seps) - 1):
+                y0 = max(0, seps[i] - pad)
+                y1 = min(h, seps[i + 1] + pad)
+                if y1 - y0 >= 30:
+                    bands.append((y0, y1))
+            if bands:
+                return bands
+    except Exception:
+        pass
+    mid = h // 2
+    ov = int(h * 0.06)
+    return [(0, min(h, mid + ov)), (max(0, mid - ov), h)]
 
 def _get_pytesseract():
     global _PYTESSERACT_AVAILABLE
@@ -67,12 +132,32 @@ def clean_ocr_text(t: str) -> str:
     t = re.sub(r'\bol\b', 'of', t, flags=re.I)
     t = re.sub(r'\bAmerlca\b', 'America', t)
     t = re.sub(r'\bIvelen\b|\bIrvelen\b|\bTvavelers\b|\bTraveiers\b', 'Travelers', t, flags=re.I)
-    t = re.sub(r'\bCasualtv\b|\bCasuaity\b', 'Casualty', t, flags=re.I)
-    t = re.sub(r'\bInsurancc\b|\bInsurarice\b|\bInsuranca\b|\bInsuranco\b', 'Insurance', t, flags=re.I)
-    t = re.sub(r'\bCompanv\b|\bCompamv\b|\bCompary\b', 'Company', t, flags=re.I)
+    t = re.sub(r'\bCasualtv\b|\bCasuaity\b|\bCasua\s*ty\b|\bCasualy\b', 'Casualty', t, flags=re.I)
+    t = re.sub(r'\bContnental\b', 'Continental', t, flags=re.I)
+    t = re.sub(r'\bInsurancc\b|\bInsurarice\b|\bInsuranca\b|\bInsuranco\b|\bInxuance\b|\bHnaarance\b|\bInsutance\b', 'Insurance', t, flags=re.I)
+    t = re.sub(r'\bCompanv\b|\bCompamv\b|\bCompary\b|\bCornany\b|\bComnany\b', 'Company', t, flags=re.I)
     t = re.sub(r'\bUndenvriters\b|\bUnderwnters\b', 'Underwriters', t, flags=re.I)
     t = re.sub(r'\bDeductiblc\b|\bDeductibie\b', 'Deductible', t, flags=re.I)
-    t = re.sub(r'\bLiabi1ity\b|\bLiabilitv\b', 'Liability', t, flags=re.I)
+    t = re.sub(r'\bLiabi1ity\b|\bLiabilitv\b|\bL[lhia]{1,4}b[a-z]{1,6}\b|\bLIABI[A-Z]{2,5}\b', 'Liability', t, flags=re.I)
+    t = re.sub(r'\b(?:L[li1]m[li1]t(s?)|Limt(s?)|Umits)\b', 'Limits', t, flags=re.I)
+    t = re.sub(r'\bCl[a-z]{1,3}m\b', 'Claim', t, flags=re.I)
+    t = re.sub(r'\bE[ae]dh\b|\bExch\b', 'Each', t, flags=re.I)
+    t = re.sub(r'ANDOMISSIONS', 'AND OMISSIONS', t, flags=re.I)
+    t = re.sub(r'\b(?:lnception|Incept1on|Inceplion|Inceptlon|Incepton|Inceptiorn)\b', 'Inception', t, flags=re.I)
+    t = re.sub(r'\bInceptonc(?=\d)', 'Inception: ', t, flags=re.I)
+    t = re.sub(r'\b(?:Expirat1on|Exp1ration|Expuallon|Expirallon|Explration|Expiralion|Exoitalion|Explralon)\b', 'Expiration', t, flags=re.I)
+    t = re.sub(r'POLICYPERIOD', 'POLICY PERIOD', t, flags=re.I)
+    t = re.sub(r'POLICYNUMBER', 'POLICY NUMBER', t, flags=re.I)
+    t = re.sub(r'POLICYEFF', 'POLICY EFF', t, flags=re.I)
+    t = re.sub(r'POLICYEXP', 'POLICY EXP', t, flags=re.I)
+    t = re.sub(r'NAMEDINSURED(?:ANDMAILINGADDRESS)?', 'NAMED INSURED AND MAILING ADDRESS', t, flags=re.I)
+    t = re.sub(r'ERRORSANDOMISSIONSLIABILITY', 'ERRORS AND OMISSIONS LIABILITY', t, flags=re.I)
+    t = re.sub(r'ERRORSANDOMISSIONS', 'ERRORS AND OMISSIONS', t, flags=re.I)
+    t = re.sub(r'\bD[eo]duc[a-z]{1,6}\b', 'Deductible', t, flags=re.I)
+    t = re.sub(r'\b(?:Pref[il1]?x|Prelu|Prebu)\b', 'Prefix', t, flags=re.I)
+    t = re.sub(r'\bPol[a-z]{1,4}\s*Num[a-z]{2,4}\b', 'Policy Number', t, flags=re.I)
+    t = re.sub(r'\bNANED\b', 'NAMED', t, flags=re.I)
+    t = re.sub(r'\bAdores[s5]\b|\bAdorcss\b', 'ADDRESS', t, flags=re.I)
     t = re.sub(r'\bGREATAMERICAN\b', 'Great American', t, flags=re.I)
     t = re.sub(r'\s*&\s*', ' & ', t)
     return t
@@ -170,6 +255,19 @@ def normalize_date_str(raw: str) -> str:
         if len(yr) == 2:
             yr = ("20" if int(yr) < 50 else "19") + yr
         return f"{int(mo):02d}/{int(da):02d}/{yr}"
+    # Match OCR missing-slash MMDD/YYYY (e.g. 0424/2026 or 0428,2026), MM/DD1YYYY (e.g. 04/2012027), MMDD1YYYY (042012027), or MMDDYYYY (04282020)
+    m_mmdd = re.match(r'^([0-1]\d)([0-3]\d)[/.,-](\d{4})$', clean)
+    if m_mmdd:
+        return f"{int(m_mmdd.group(1)):02d}/{int(m_mmdd.group(2)):02d}/{m_mmdd.group(3)}"
+    m_slash1 = re.match(r'^([0-1]?\d)[/.-]([0-3]\d)[1l|](\d{4})$', clean)
+    if m_slash1:
+        return f"{int(m_slash1.group(1)):02d}/{int(m_slash1.group(2)):02d}/{m_slash1.group(3)}"
+    m_9dig = re.match(r'^([0-1]\d)([0-3]\d)[1l|](20\d{2})$', clean)
+    if m_9dig:
+        return f"{int(m_9dig.group(1)):02d}/{int(m_9dig.group(2)):02d}/{m_9dig.group(3)}"
+    m_8dig = re.match(r'^([0-1]\d)([0-3]\d)(20\d{2})$', clean)
+    if m_8dig:
+        return f"{int(m_8dig.group(1)):02d}/{int(m_8dig.group(2)):02d}/{m_8dig.group(3)}"
     # Match Month DD, YYYY / DD-Mon-YYYY / YYYY-MM-DD
     for fmt in ("%B %d, %Y", "%b %d, %Y", "%B %d %Y", "%b %d %Y", "%d-%b-%Y", "%d %b %Y", "%Y-%m-%d"):
         try:
@@ -212,8 +310,10 @@ def is_valid_carrier(cand: str) -> bool:
     clean = cand.strip(' -:;,_"\'')
     if len(clean) < 3 or len(clean) > 80:
         return False
-    # Rejects purely numeric agency codes like '078990' or '969'
+    # Rejects purely numeric agency codes or City, State Zip lines like 'Holbrook; NY 11741'
     if re.match(r'^\d+$', clean) or re.match(r'^\d+[\s\-_]\d+', clean):
+        return False
+    if re.search(r'[A-Za-z]+[,;]\s*[A-Z]{2}\s+\d{5}', clean):
         return False
     if not re.search(r'[A-Za-z]{3,}', clean):
         return False
@@ -234,10 +334,11 @@ def clean_money_val(raw: str) -> str:
     if not raw:
         return ""
     clean = raw.strip(' -:;,_."\'')
+    clean = re.sub(r',\s+', ',', clean)
+    clean = re.sub(r'(\d)[.\s]+(\d{3})\b', r'\1,\2', clean)
+    clean = re.sub(r'(\d)[.\s]+(\d{3})\b', r'\1,\2', clean)
     if clean.startswith(('5', 'S')) and len(clean) > 1 and clean[1].isdigit():
         clean = '$' + clean[1:]
-    # Fix OCR thousands dot (e.g. $10.000 or $1.000.000 -> $10,000 / $1,000,000)
-    clean = re.sub(r'\.(?=\d{3}(?:\b|\.))', ',', clean)
     if not clean.startswith('$') and clean.replace(',', '').isdigit():
         clean = '$' + clean
     m = re.match(r'^\$?\s*(\d{1,3}(?:,\d{3})*|\d+)(?:\.\d{2})?$', clean)
@@ -255,11 +356,12 @@ def clean_carrier_val(raw: str) -> str:
         return ""
     c = re.sub(r'\s*(?:NAIC|N\.A\.I\.C\.?)\s*#?\s*\d+.*$', '', raw, flags=re.I)
     c = re.sub(r'^(?:[A-Z]*DECLARATIONS|[A-Z]*ARATIONS|RATIONS|CERTIFICATE\s+OF\s+INSURANCE)\s+', '', c.strip(), flags=re.I)
+    c = re.sub(r'^.*?\b[A-Z]{2}\s*\d{5}(?:-\d{4})?\s+(?=[A-Z])', '', c.strip())
     c = re.sub(r'\s+', ' ', c).strip(' -:;,_"\'')
     return c
 
 
-_DATE_PAT = r'(?:[0-1]?\d\s*[/.-]\s*[0-3]?\d\s*[/.-]\s*\d{2,4}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{1,2}[-\s][A-Za-z]{3}[-\s]\d{4})'
+_DATE_PAT = r'(?:[0-1]?\d\s*[/.-]\s*[0-3]?\d\s*[/.-]\s*\d{2,4}|[0-1]\d[0-3]\d[/.,-]\d{4}|[0-1]?\d[/.-][0-3]\d[1l|]\d{4}|[0-1]\d[0-3]\d[1l|]?20\d{2}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{1,2}[-\s][A-Za-z]{3}[-\s]\d{4})'
 
 
 def parse_eo_text(text: str, appraiser_hint: str = "") -> Dict[str, str]:
@@ -286,9 +388,9 @@ def parse_eo_text(text: str, appraiser_hint: str = "") -> Dict[str, str]:
     cleaned_text = clean_ocr_text(text)
 
     # 1. Dates — Priority 1: Explicit Policy Period / Coverage Period range
-    #    e.g. "Policy Period: From 11/07/2026 To 11/07/2027" or "Policy Period: 03/31/2026 to 03/31/2027"
+    #    e.g. "Policy Period: From 11/07/2026 To 11/07/2027" or "2. POLICY PERIOD: Inception: 04/26/2026 Expiration: 04/26/2027"
     m_range = re.search(
-        rf'(?:Policy\s*Period|Coverage\s*Period|Policy\s*Term)\s*[:\-]?\s*(?:From\s*[:\-_]?\s*)?[\s_\(\)A-Za-z,]*?({_DATE_PAT})[\s\S]{{0,95}}?(?:to|through|until|\-|–|\bTo\s*[:\-_]?)\s*[\s_\(\)A-Za-z,]*?({_DATE_PAT})',
+        rf'(?:Policy\s*Period|Coverage\s*Period|Policy\s*Term)\s*[:\-;]?\s*(?:(?:From|Inception(?:\s*Date)?)\s*[:\-_;]?\s*)?[\s_\(\)A-Za-z,:;]*?({_DATE_PAT})[\s\S]{{0,95}}?(?:to|through|until|\-|–|\bTo\s*[:\-_;]?|\bExpiration(?:\s*Date)?\s*[:\-_;]?)\s*[\s_\(\)A-Za-z,:;]*?({_DATE_PAT})',
         cleaned_text,
         re.I
     )
@@ -298,7 +400,7 @@ def parse_eo_text(text: str, appraiser_hint: str = "") -> Dict[str, str]:
 
     # 2. Dates — Priority 2: ACORD 25 / Multi-column Date Pattern: "<PolicyNumber> <DateFrom> <DateTo>"
     m_acord = re.search(
-        rf'(?:Professional\s*Liability|Errors\s*(?:and|&)\s*Omissions|E\s*[\/&]\s*O(?:\s*Insurance)?|Claims[\s\-]*Made)[\s\S]{{0,60}}?\b([A-Za-z0-9\-_/]{{5,28}})\s+({_DATE_PAT})\s+({_DATE_PAT})',
+        rf'(?:Professional\s*Liab(?:ility|\.)?|Errors\s*(?:and|&)\s*Omissions|E\s*[\/&]\s*O(?:\s*Insurance)?|Claims[\s\-]*Made)[\s\S]{{0,80}}?\b([A-Za-z0-9\-_/]{{5,28}})\s+({_DATE_PAT})\s+({_DATE_PAT})',
         cleaned_text,
         re.I
     )
@@ -333,7 +435,7 @@ def parse_eo_text(text: str, appraiser_hint: str = "") -> Dict[str, str]:
     # 4. Dates — Priority 4: Explicit Inception / Policy Eff / Expiration / Policy Exp labels
     if not res['Policy Period From']:
         m_inc = re.search(
-            rf'(?<!Retroactive\s)(?<!Prior\sActs\s)(?<!License\s)(?:Inception\s*Date|Inception|Policy\s*Period\s*From|Policy\s*Eff(?:\s*\(MM/DD/YYYY\))?|Policy\s*From|Term\s*From|Policy\s*Effective\s*Date|Effective\s*Date|Effective)\s*[:\-]?\s*({_DATE_PAT})',
+            rf'(?<!Retroactive\s)(?<!Prior\sActs\s)(?<!License\s)(?:Inception\s*Date|Inception|Policy\s*Period\s*From|Policy\s*Eff(?:\s*\(MM/DD/YYYY\))?|Policy\s*From|Term\s*From|Policy\s*Effective\s*Date|Effective\s*Date|Effective)\s*[:\-;.\s]*({_DATE_PAT})',
             cleaned_text,
             re.I
         )
@@ -342,7 +444,7 @@ def parse_eo_text(text: str, appraiser_hint: str = "") -> Dict[str, str]:
 
     if not res['Policy Period To']:
         m_exp = re.search(
-            rf'(?<!License\s)(?:Expiration\s*Date|Expiration|Exp\.?\s*Date|Policy\s*Period\s*To|Policy\s*Exp(?:\s*\(MM/DD/YYYY\))?|Policy\s*To|Term\s*To|Expires|End\s*Date)\s*[:\-]?\s*({_DATE_PAT})',
+            rf'(?<!License\s)(?:Expiration\s*Date|Expiration|Exp\.?\s*Date|Policy\s*Period\s*To|Policy\s*Exp(?:\s*\(MM/DD/YYYY\))?|Policy\s*To|Term\s*To|Expires|End\s*Date)\s*[:\-;.\s]*({_DATE_PAT})',
             cleaned_text,
             re.I
         )
@@ -364,7 +466,7 @@ def parse_eo_text(text: str, appraiser_hint: str = "") -> Dict[str, str]:
 
     if not res['E&O Insurance']:
         m_cna_ocr = re.search(
-            r'Prefix[\s\S]{0,80}?Policy\s*Number[\s\S]{0,120}?(?:0\d{4,}\s+\d{2,}\s+)?([A-Za-z]{2,5})\s+([0-9]{7,25})',
+            r'(?:Prefix|Policy\s*Number|Agency|Aqency)[\s\S]{0,120}?(?:\b\d{5,7}\s+\d{2,4}\s+)([A-Za-z]{2,5})\s+([0-9]{7,25})',
             cleaned_text,
             re.I
         )
@@ -418,13 +520,15 @@ def parse_eo_text(text: str, appraiser_hint: str = "") -> Dict[str, str]:
     )
     if m_named:
         same_line = m_named.group(1).strip(' -:;,\n\r_')
-        if same_line and not re.search(r'NAMED|INSURED|ADDRESS|NOTICE|POLICY|ITEM|MAILING|EFFECTIVE', same_line, re.I) and not re.match(r'^\d+\s+[A-Za-z]', same_line):
+        if same_line and not re.search(r'NAMED|INSURED|ADDRESS|NOTICE|POLICY|ITEM|MAILING|EFFECTIVE|ERRORS|OMISSIONS|LIABILITY|COVERAGE|ENTORS|OMIS|COROREGE', same_line, re.I) and not re.match(r'^\d+\s+[A-Za-z]', same_line):
             if re.match(r'^[A-Za-z][A-Za-z0-9\s.,:\'&\-/]{2,70}$', same_line):
                 res['E&O Insured'] = same_line
         if not res['E&O Insured']:
             cand_lines = [l.strip(' -:;,\n\r_') for l in cleaned_text[m_named.start():m_named.start()+400].splitlines()[1:] if l.strip(' -:;,\n\r_')]
             for l in cand_lines:
-                if not re.search(r'NAMED|INSURED|NOTICE|NQTICE|The\s+Errors|afforded|basis|policy|carefully|discuss|agent|broker|POLICY\s*PERIOD|Inception|Item\s*2|MAILING\s*ADDRESS', l, re.I):
+                if re.search(r'POLICY\s*PERIOD|ERRORS\s*(?:AND|&)\s*OMISSIONS|LIMIT\s*(?:OF|0)\s*LIABILITY|DEDUCTIBLE', l, re.I):
+                    break
+                if not re.search(r'NAMED|INSURED|NOTICE|NQTICE|The\s+Errors|Errors|Omissions|Liability|Entors|Omis|cororege|afforded|allardud|basis|policy|carefully|carafully|discuss|agent|broker|brokor|Inception|Item\s*2|MAILING\s*ADDRESS', l, re.I):
                     if re.match(r'^[A-Z][A-Za-z0-9\s.,:\'&\-/]{3,70}$', l) and not re.search(r'^\d+\s+[A-Za-z]', l):
                         res['E&O Insured'] = l
                         break
@@ -446,7 +550,7 @@ def parse_eo_text(text: str, appraiser_hint: str = "") -> Dict[str, str]:
         )
         if m_ins:
             cand_ins = m_ins.group(1).strip(" -:;,\n\r_")
-            if not re.search(r'(?:Certificate|Policy|Coverage|Limits|Item|Producer|Producer:|Date|Notice|Insurers?|Subrogation|Holder)', cand_ins, re.I):
+            if not re.search(r'(?:Certificate|Policy|Coverage|Limits|Item|Producer|Producer:|Date|Notice|Insurers?|Subrogation|Holder|Indicated)', cand_ins, re.I):
                 res['E&O Insured'] = cand_ins
 
     # 6d. Appraiser name hint fallback (when certificate lists appraiser without standard INSURED label, or to confirm)
@@ -496,9 +600,9 @@ def parse_eo_text(text: str, appraiser_hint: str = "") -> Dict[str, str]:
                     res['E&O Carrier'] = cand_c
                     break
 
-    # 8. E&O Limit of Liability (handling OCR substitutions where $ is scanned as 5/S or , as .)
+    # 8. E&O Limit of Liability (handling OCR substitutions where $ is scanned as 5/S or , as . or space)
     m_lim = re.search(
-        r'(?:Limits?\s*of\s*Liability|LIMIT\s*OF\s*LIABILITY|EACH\s*(?:CLAIM|OCCURRENCE)|PER\s*CLAIM|POLICY\s*LIMITS?|AGGREGATE\s*LIMIT)\b[\s\S]{0,65}?([$5S]?\s*[0-9]{1,3}(?:[,.][0-9]{3})+)',
+        r'(?:Limits?\s*(?:of|0|&|or)?\s*Liability|LIMIT\s*OF\s*LIABILITY|EACH\s*(?:CLAIM|OCCURRENCE)|PER\s*CLAIM|POLICY\s*LIMITS?|AGGREGATE(?:\s*LIMIT)?)\b[\s\S]{0,65}?([$5S]?\s*[0-9]{1,3}(?:(?:[,.]\s*|\s+)[0-9]{3})+)',
         cleaned_text,
         re.I
     )
@@ -507,7 +611,7 @@ def parse_eo_text(text: str, appraiser_hint: str = "") -> Dict[str, str]:
 
     # 9. E&O Deductible (non-greedy window so same-line or next-line values are captured cleanly)
     m_ded = re.search(
-        r'(?:Deductible|DEDUCTIBLE|Self[\-\s]*Insured\s*Retention|\bRetention\b|\bSIR\b)\b[\s\S]{0,55}?([$5S]?\s*[0-9]{1,3}(?:[,.][0-9]{3})+|\$\s*0\b|\bNone\b|\bNIL\b|\b[0-9]{3,6}\b)',
+        r'(?:Deductible|DEDUCTIBLE|Self[\-\s]*Insured\s*Retention|\bRetention\b|\bSIR\b)[\s\S]{0,55}?(?:\b1(?=[5S]\d{1,2}[,.]\s*\d{3}))?([$5S]?\s*[0-9]{1,3}(?:[,.]\s*[0-9]{3})+|\$\s*0\b|\bNone\b|\bNIL\b|\b[0-9]{3,6}\b)',
         cleaned_text,
         re.I
     )
@@ -632,7 +736,6 @@ def extract_eo_insurance_from_doc(doc: pymupdf.Document, use_ocr: bool = True, a
             if len(candidate_indices) >= 20:
                 break
 
-        reader = get_easyocr_reader()
         pytess = _get_pytesseract()
 
         for c_idx in candidate_indices:
@@ -640,22 +743,24 @@ def extract_eo_insurance_from_doc(doc: pymupdf.Document, use_ocr: bool = True, a
             try:
                 rect = p.rect
                 clip_rect = pymupdf.Rect(rect.x0, rect.y0, rect.x1, rect.y0 + rect.height * 0.60)
-                pix = p.get_pixmap(dpi=150, clip=clip_rect)
+                pix = p.get_pixmap(dpi=200, clip=clip_rect)
                 img = Image.open(io.BytesIO(pix.tobytes('png')))
 
                 header_ocr_text = ""
-                if reader is not None:
-                    res_boxes = reader.readtext(np.array(img), detail=0)
-                    header_ocr_text = " ".join(res_boxes)
+                res_boxes = _run_ocr_boxes(np.array(img))
+                if res_boxes:
+                    header_ocr_text = clean_ocr_text(" ".join(b[1] for b in res_boxes))
                 elif pytess is not None:
-                    header_ocr_text = pytess.image_to_string(img)
+                    header_ocr_text = clean_ocr_text(pytess.image_to_string(img))
 
                 if header_ocr_text and re.search(
                     r'\b(?:E\s*[\/&]\s*O|E\s+and\s+O|E-O)(?:\s*(?:Insurance|Coverage|Policy))?\b|'
-                    r'Errors\s*(?:and|&)\s*Omissions|'
+                    r'(?:Errors|Entors|Ettors)\s*(?:and|&|Wid)\s*Om[a-z]{3,12}|'
                     r'Certificate\s*of\s*(?:Liability\s*)?Insurance|'
-                    r'Professional\s*Liability|'
-                    r'Appraisers\s*Advantage',
+                    r'Professional\s*Liab(?:ility|\.)?|'
+                    r'Appraisers\s*Advantage|'
+                    r'(?:Policy\s*Period[\s\S]{0,60}(?:Named\s*Insured|Declarations|Continental\s*Casualty|Limits?\s*of\s*Liability))|'
+                    r'(?:Named\s*Insured[\s\S]{0,80}Policy\s*Period)',
                     header_ocr_text,
                     re.I
                 ):
@@ -704,27 +809,39 @@ def extract_eo_insurance_from_doc(doc: pymupdf.Document, use_ocr: bool = True, a
     if result.get('E&O Insurance') and result.get('Policy Period From') and result.get('Policy Period To') and result.get('E&O Carrier') and result.get('E&O Insured') and result.get('E&O Limit'):
         return result
 
-    # Step 3: If key fields are incomplete and page has images, run spatial OCR (if use_ocr is True)
+    # Step 3: If key fields are incomplete and page has images, run RapidOCR (200 DPI) + OpenCV row-strip fallback
     if use_ocr and len(page.get_images()) > 0:
-        reader = get_easyocr_reader()
         pytess = _get_pytesseract()
-        if reader is not None:
+        if get_rapidocr_reader() is not None or get_easyocr_reader() is not None:
             try:
                 pix = page.get_pixmap(dpi=200)
                 img = Image.open(io.BytesIO(pix.tobytes('png')))
-                ocr_boxes = reader.readtext(np.array(img), detail=1)
+                img_np = np.array(img)
+                ocr_boxes = _run_ocr_boxes(img_np)
+                # If full-page OCR missed key fields and OpenCV finds table/section bands, run targeted band OCR
+                if len(ocr_boxes) < 10:
+                    bands = _cv2_detect_row_strips(img_np)
+                    ocr_boxes = []
+                    for y0, y1 in bands:
+                        b_boxes = _run_ocr_boxes(img_np[y0:y1, :])
+                        for b_box, b_txt, b_prob in b_boxes:
+                            shifted_box = [[pt[0], pt[1] + y0] for pt in b_box]
+                            ocr_boxes.append((shifted_box, b_txt, b_prob))
 
                 spatial_ocr_text = _reconstruct_lines_from_ocr_boxes(ocr_boxes)
                 raw_ocr_text = '\n'.join(box_text.strip() for _, box_text, _ in ocr_boxes if box_text.strip())
                 policy_num_box = None
                 prefix_box = None
+                named_box = None
 
                 for bbox, box_text, prob in ocr_boxes:
                     t_clean = box_text.strip()
-                    if re.search(r'Policy\s*Number', t_clean, re.I):
+                    if re.search(r'Pol[a-z]{1,4}\s*Num', t_clean, re.I):
                         policy_num_box = bbox
-                    elif re.search(r'^Prefix$', t_clean, re.I):
+                    elif re.search(r'^(?:Pref[a-z]{0,3}x|Prelu)$', t_clean, re.I):
                         prefix_box = bbox
+                    elif re.search(r'NA[MN]ED\s*I[MN]SURED', t_clean, re.I):
+                        named_box = bbox
 
                 sparse_native = len((native_text or "").strip()) < 250
                 for txt_cand in (spatial_ocr_text, raw_ocr_text):
@@ -766,6 +883,72 @@ def extract_eo_insurance_from_doc(doc: pymupdf.Document, use_ocr: bool = True, a
 
                     if best_val:
                         result['E&O Insurance'] = f"{prefix_val} {best_val}".strip() if prefix_val else best_val
+
+                # Left-column Named Insured lookup below 'NAMED INSURED' header (avoids right-column Notice text)
+                if not result.get('E&O Insured') and named_box is not None:
+                    n_x0 = named_box[0][0]
+                    n_x1 = named_box[1][0]
+                    n_y1 = named_box[2][1]
+                    mid_x = img.width * 0.52
+                    cands = []
+                    for bbox, box_text, prob in ocr_boxes:
+                        t_val = box_text.strip()
+                        b_x0, b_y0 = bbox[0][0], bbox[0][1]
+                        if 5 <= (b_y0 - n_y1) <= 75 and b_x0 < mid_x and abs(b_x0 - n_x0) <= 80:
+                            if t_val and not re.match(r'^\d+\s+[A-Za-z]', t_val) and not re.search(r'NOTICE|POLICY|ERRORS|OMISSIONS|NAMED|INSURED|MAILING|ADDRESS|ADORESS', t_val, re.I):
+                                cands.append((b_y0, b_x0, t_val))
+                    if cands:
+                        cands.sort()
+                        result['E&O Insured'] = cands[0][2]
+
+                # Spatial row-based ACORD 25 / Professional Liability table extraction directly from OCR boxes
+                if not (result.get('E&O Insurance') and result.get('Policy Period From') and result.get('Policy Period To') and result.get('E&O Limit')):
+                    prof_boxes = [
+                        (bbox, txt.strip()) for bbox, txt, _ in ocr_boxes
+                        if re.search(r'Professional\s*Liab|Errors\s*(?:and|&)\s*Om|E\s*[\/&]\s*O\b', txt.strip(), re.I)
+                    ]
+                    for p_bbox, _ in prof_boxes:
+                        p_yc = (p_bbox[0][1] + p_bbox[2][1]) / 2.0
+                        p_h = max(abs(p_bbox[2][1] - p_bbox[0][1]), 16.0)
+                        row_boxes = [
+                            (bbox, txt.strip()) for bbox, txt, _ in ocr_boxes
+                            if txt.strip() and abs(((bbox[0][1] + bbox[2][1]) / 2.0) - p_yc) <= p_h * 1.4
+                        ]
+                        row_boxes.sort(key=lambda item: item[0][0][0])
+                        row_dates = []
+                        row_ltr = ""
+                        for r_bbox, r_txt in row_boxes:
+                            if not row_ltr and r_bbox[0][0] < p_bbox[0][0] and re.match(r'^[A-F]$', r_txt):
+                                row_ltr = r_txt
+                                continue
+                            for m_d in re.finditer(_DATE_PAT, r_txt):
+                                row_dates.append(normalize_date_str(m_d.group(0)))
+                            if not result.get('E&O Limit') and re.match(r'^[$5S]?\s*\d{1,3}(?:[,.]\s*\d{3})+$', r_txt):
+                                result['E&O Limit'] = clean_money_val(r_txt)
+                            elif not result.get('E&O Insurance'):
+                                for tok in r_txt.split():
+                                    tok_c = tok.strip(' :;,.')
+                                    if not re.match(_DATE_PAT + r'$', tok_c) and not re.match(r'^[$]?\d{1,3}(?:,\d{3})+$', tok_c) and is_valid_policy_number(tok_c):
+                                        result['E&O Insurance'] = tok_c
+                                        break
+                        if len(row_dates) >= 2:
+                            if not result.get('Policy Period From'):
+                                result['Policy Period From'] = row_dates[0]
+                            if not result.get('Policy Period To'):
+                                result['Policy Period To'] = row_dates[1]
+                        if row_ltr and not result.get('E&O Carrier'):
+                            for c_bbox, c_txt, _ in ocr_boxes:
+                                if re.search(rf'\bINSURER\s*{row_ltr}\b', c_txt.strip(), re.I):
+                                    c_yc = (c_bbox[0][1] + c_bbox[2][1]) / 2.0
+                                    car_parts = [
+                                        t2.strip() for b2, t2, _ in ocr_boxes
+                                        if b2[0][0] > c_bbox[1][0] - 5 and abs(((b2[0][1] + b2[2][1]) / 2.0) - c_yc) <= 22
+                                    ]
+                                    if car_parts:
+                                        cand_car = clean_carrier_val(" ".join(car_parts))
+                                        if is_valid_carrier(cand_car):
+                                            result['E&O Carrier'] = cand_car
+                                            break
 
             except Exception as e:
                 print(f"[eo_extractor] OCR extraction error: {e}")

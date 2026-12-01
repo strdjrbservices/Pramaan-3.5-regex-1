@@ -71,6 +71,12 @@ import Form1004C from './2.6/1004C';
 import Form1007 from './2.6/1007';
 import Form1004And1007 from './2.6/1004And1007';
 import Form1073 from './2.6/1073';
+import Form2090 from './2.6/2090';
+import {
+  HIDDEN_SECTIONS_2090,
+  HIDDEN_SECTIONS_2090_1007,
+  SALES_GRID_ROWS_2090,
+} from './2.6/form2090Config';
 import Form1025 from './2.6/1025';
 import Form1004D from './2.6/1004D';
 import Version1 from './Version1/Version1';
@@ -3518,77 +3524,17 @@ function Subject({ defaultFormType }) {
     }
   }
 
-  const has1004mc = !!(
-    data?.has_1004mc ||
-    data?.['1004MC Addendum'] === 'Present' ||
-    data?.['1004MC Addendum']?.startsWith?.('Present') ||
-    data?.['1004MC Present'] === 'Yes' ||
-    data?.Subject?.['1004MC Addendum'] === 'Present' ||
-    data?.Subject?.['1004MC Addendum']?.startsWith?.('Present') ||
-    data?.Subject?.['1004MC Present'] === 'Yes' ||
-    data?.Subject?.has_1004mc
-  );
-
-  if (has1004mc && !subjectFields.includes("1004MC Addendum")) {
-    const reportDataSrcIdx = subjectFields.indexOf('Report data source(s) used, offering price(s), and date(s)');
-    if (reportDataSrcIdx !== -1) {
-      subjectFields.splice(reportDataSrcIdx + 1, 0, "1004MC Addendum");
-    } else {
-      subjectFields.push("1004MC Addendum");
-    }
-  }
-
-  const hasUspapIdent = !!(
-    data?.has_uspap_identification ||
-    data?.['USPAP / Appraisal and Report Identification'] === 'Present' ||
-    data?.['USPAP / Appraisal and Report Identification']?.startsWith?.('Present') ||
-    data?.['Appraisal and Report Identification']?.startsWith?.('Present') ||
-    data?.['USPAP Reporting Option'] ||
-    data?.['This report was prepared under the following USPAP reporting option:\nAppraisal Report A written report prepared under Standards Rule 2-2(a).\nRestricted Appraisal Report A written report prepared under Standards Rule 2-2(b).'] ||
-    data?.Subject?.has_uspap_identification ||
-    data?.Subject?.['USPAP / Appraisal and Report Identification']?.startsWith?.('Present') ||
-    data?.Subject?.['Appraisal and Report Identification']?.startsWith?.('Present') ||
-    data?.Subject?.['USPAP Reporting Option']
-  );
-
-  if (hasUspapIdent && !subjectFields.includes("USPAP / Appraisal and Report Identification")) {
-    const mcIdx = subjectFields.indexOf("1004MC Addendum");
-    const reportDataSrcIdx = subjectFields.indexOf('Report data source(s) used, offering price(s), and date(s)');
-    const insertIdx = mcIdx !== -1 ? mcIdx + 1 : (reportDataSrcIdx !== -1 ? reportDataSrcIdx + 1 : subjectFields.length);
-    subjectFields.splice(insertIdx, 0, "USPAP / Appraisal and Report Identification");
-  }
-
-  const hasUadPages = Boolean(
-    data?.['UAD pages present in the report'] ||
-    data?.['UAD Pages Present in the Report'] ||
-    data?.has_uad_pages ||
-    data?.Subject?.['UAD pages present in the report'] ||
-    data?.Subject?.has_uad_pages
-  );
-
-  if (hasUadPages && !subjectFields.includes("UAD pages present in the report")) {
-    const uspapIdx = subjectFields.indexOf("USPAP / Appraisal and Report Identification");
-    const mcIdx = subjectFields.indexOf("1004MC Addendum");
-    const reportDataSrcIdx = subjectFields.indexOf('Report data source(s) used, offering price(s), and date(s)');
-    const insertIdx = uspapIdx !== -1 ? uspapIdx + 1 : (mcIdx !== -1 ? mcIdx + 1 : (reportDataSrcIdx !== -1 ? reportDataSrcIdx + 1 : subjectFields.length));
-    subjectFields.splice(insertIdx, 0, "UAD pages present in the report");
-    if (data?.['Limiting Conditions'] || data?.Subject?.['Limiting Conditions'] || data?.uad_details?.limiting_conditions_pages?.length) {
-      subjectFields.splice(insertIdx + 1, 0, "Statement of Assumptions and Limiting Conditions");
-    }
-    if (data?.["Appraiser's Certification"] || data?.Subject?.["Appraiser's Certification"] || data?.uad_details?.certification_pages?.length) {
-      subjectFields.splice(insertIdx + 2, 0, "Appraiser's Certification");
-    }
-  }
+  // 1004MC Addendum, USPAP / Appraisal and Report Identification, UAD pages,
+  // Statement of Assumptions and Limiting Conditions, and Appraiser's Certification
+  // are intentionally omitted from SubjectInfoCard (subjectFields) for all form types;
+  // they remain available in the top summary bar and dedicated sections.
 
   // Only check and display Rehab / High Budget Photo or Pages for form type 1004 Subject-To ARV w/ As-Is
   const is1004ArvAsIs = selectedFormType === '1004 Subject-To ARV w/ As-Is' || String(selectedFormType).includes('ARV');
   if (is1004ArvAsIs) {
     if (!subjectFields.includes("Rehab / High Budget Photo or Pages")) {
-      const uadIdx = subjectFields.indexOf("UAD pages present in the report");
-      const certIdx = subjectFields.indexOf("Appraiser's Certification");
-      const uspapIdx = subjectFields.indexOf("USPAP / Appraisal and Report Identification");
-      const mcIdx = subjectFields.indexOf("1004MC Addendum");
-      const insertIdx = certIdx !== -1 ? certIdx + 1 : (uadIdx !== -1 ? uadIdx + 1 : (uspapIdx !== -1 ? uspapIdx + 1 : (mcIdx !== -1 ? mcIdx + 1 : 0)));
+      const reportDataSrcIdx = subjectFields.indexOf('Report data source(s) used, offering price(s), and date(s)');
+      const insertIdx = reportDataSrcIdx !== -1 ? reportDataSrcIdx + 1 : 0;
       subjectFields.splice(insertIdx, 0, "Rehab / High Budget Photo or Pages");
     }
     const budgetPhotoVal = data?.['Rehab / High Budget Photo or Pages'] ||
@@ -6191,6 +6137,8 @@ function Subject({ defaultFormType }) {
           ? (salesGridRows1025 || salesGridRows)
           : (selectedFormType === '1073' || selectedFormType === '1073 + 1007')
           ? (salesGridRows1073 || salesGridRows)
+          : (selectedFormType === '2090' || selectedFormType === '2090 + 1007')
+          ? (SALES_GRID_ROWS_2090 || salesGridRows)
           : salesGridRows;
 
         const activeCompsPdf = comparableSales.filter(sale => {
@@ -6525,6 +6473,12 @@ function Subject({ defaultFormType }) {
       case '1073 + 1007':
         visibleSectionIds = baseSections.filter(id => !['comparable-rental-data', 'subject-rent-schedule', 'improvements-section', 'site-section', 'pud-info-section', 'sales-history-section'].includes(id));
         break;
+      case '2090':
+        visibleSectionIds = baseSections.filter(id => !HIDDEN_SECTIONS_2090.includes(id));
+        break;
+      case '2090 + 1007':
+        visibleSectionIds = baseSections.filter(id => !HIDDEN_SECTIONS_2090_1007.includes(id));
+        break;
       case '1007':
         visibleSectionIds = ['subject-info', 'rent-schedule-section', 'rent-schedule-reconciliation-section', 'appraiser-section', 'map-sketch-exhibits-section', 'photos-exhibits-section', 'raw-output'];
         break;
@@ -6657,6 +6611,10 @@ function Subject({ defaultFormType }) {
       case '1073':
       case '1073 + 1007':
         formComponent = <Form1073 {...props} allData={{ ...data, comparisonData, formType: selectedFormType, selectedFile: activeReportFile, xmlFile, reportFile: activeReportFile, FILE_PATH: activeReportFile?.name || data?.FILE_PATH || '' }} selectedFile={activeReportFile} />;
+        break;
+      case '2090':
+      case '2090 + 1007':
+        formComponent = <Form2090 {...props} salesGridRows2090={SALES_GRID_ROWS_2090} allData={{ ...data, comparisonData, formType: selectedFormType, selectedFile: activeReportFile, xmlFile, reportFile: activeReportFile, FILE_PATH: activeReportFile?.name || data?.FILE_PATH || '' }} selectedFile={activeReportFile} />;
         break;
       case '1007':
         formComponent = <Form1007 {...props} allData={{ ...data, comparisonData, formType: selectedFormType, selectedFile: activeReportFile, xmlFile, reportFile: activeReportFile, FILE_PATH: activeReportFile?.name || data?.FILE_PATH || '' }} selectedFile={activeReportFile} />;

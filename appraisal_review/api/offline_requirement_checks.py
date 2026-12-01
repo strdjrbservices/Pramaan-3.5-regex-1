@@ -3673,7 +3673,7 @@ def evaluate_client_requirements(pdf_path: str, extracted_data: Optional[Dict[st
             if m_ord:
                 ordered_prod = m_ord.group(1).strip()
         if not report_form:
-            m_form = re.search(r"Form\s*(?:1004[A-Z]?|1073|1025|2055|1004D)", full_text, re.I)
+            m_form = re.search(r"Form\s*(?:1004[A-Z]?|1073|1025|2055|2090|1004D)", full_text, re.I)
             if m_form:
                 report_form = m_form.group(0)
 
@@ -3681,8 +3681,8 @@ def evaluate_client_requirements(pdf_path: str, extracted_data: Optional[Dict[st
         if ordered_prod and report_form:
             norm_prod = re.sub(r"[^0-9a-zA-Z]", "", ordered_prod).upper()
             norm_form = re.sub(r"[^0-9a-zA-Z]", "", report_form).upper()
-            if any(num in norm_prod for num in ["1004", "1073", "1025", "2055", "1004D"]):
-                for form_num in ["1004", "1073", "1025", "2055", "1004D"]:
+            if any(num in norm_prod for num in ["1004", "1073", "1025", "2055", "2090", "1004D"]):
+                for form_num in ["1004", "1073", "1025", "2055", "2090", "1004D"]:
                     if form_num in norm_prod and form_num not in norm_form:
                         is_mismatch = True
                         break
@@ -4052,6 +4052,8 @@ def evaluate_client_requirements(pdf_path: str, extracted_data: Optional[Dict[st
                 report_form = "1007"
             elif _find_keyword_in_pages(pages_text, [r"Form\s*2055\b", r"Exterior-Only\s*Inspection"])[0]:
                 report_form = "2055"
+            elif _find_keyword_in_pages(pages_text, [r"Form\s*2090\b", r"Individual\s*Cooperative\s*Interest"])[0]:
+                report_form = "2090"
             elif _find_keyword_in_pages(pages_text, [r"Form\s*71[AB]\b", r"Commercial"])[0]:
                 report_form = "Commercial (71A/71B)"
 
@@ -4059,7 +4061,7 @@ def evaluate_client_requirements(pdf_path: str, extracted_data: Optional[Dict[st
         if order_prod and report_form:
             op_clean = re.sub(r"[^a-zA-Z0-9]", "", order_prod.lower())
             rf_clean = re.sub(r"[^a-zA-Z0-9]", "", report_form.lower())
-            forms_list = ["1004d", "1004", "1073", "1025", "1007", "2055", "71a", "71b"]
+            forms_list = ["1004d", "1004", "1073", "1025", "1007", "2055", "2090", "71a", "71b"]
             op_forms = [f for f in forms_list if f in op_clean]
             rf_forms = [f for f in forms_list if f in rf_clean]
             if op_forms and rf_forms and set(op_forms) != set(rf_forms):
@@ -6976,7 +6978,7 @@ def evaluate_escalation_check(pdf_path: str, extracted_data: Optional[Dict[str, 
 
     order_form_type = None
     if order_text:
-        m_oft = re.search(r"\b(1004\s*\+\s*1007|1025|1004D|1073|1004)\b", order_text, re.I)
+        m_oft = re.search(r"\b(1004\s*\+\s*1007|1025|1004D|1073|2090|1004)\b", order_text, re.I)
         if m_oft:
             order_form_type = m_oft.group(1).strip()
 

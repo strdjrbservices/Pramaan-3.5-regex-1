@@ -177,6 +177,10 @@ export const PhotosGallerySection = ({
 
       'Needs Review': 0,
 
+      'Blank / Empty': 0,
+
+      'Missing Label': 0,
+
       'Building Sketch': 0,
 
       'Maps & Aerials': 0,
@@ -193,7 +197,15 @@ export const PhotosGallerySection = ({
 
     photosList.forEach(p => {
       const norm = normalizeCategory(p.category, p);
-      if (p.match_status === 'unmatched' || p.match_confidence === 'low' || p.caption === 'Caption not found') {
+      const isBlank = Boolean(p.is_blank || p.slot_status === 'EMPTY_SLOT' || p.image_quality?.is_blank);
+      const isMissingLbl = !isBlank && Boolean(p.is_label_missing || p.slot_status === 'MISSING_LABEL' || p.caption === 'Caption not found');
+      if (isBlank) {
+        counts['Blank / Empty']++;
+      }
+      if (isMissingLbl) {
+        counts['Missing Label']++;
+      }
+      if (isBlank || isMissingLbl || p.match_status === 'unmatched' || p.match_confidence === 'low') {
         counts['Needs Review']++;
       }
       if (counts[norm] !== undefined) {
@@ -218,9 +230,18 @@ export const PhotosGallerySection = ({
 
         matchCat = true;
 
+      } else if (selectedCategory === 'Blank / Empty') {
+
+        matchCat = Boolean(p.is_blank || p.slot_status === 'EMPTY_SLOT' || p.image_quality?.is_blank);
+
+      } else if (selectedCategory === 'Missing Label') {
+
+        const isBlank = Boolean(p.is_blank || p.slot_status === 'EMPTY_SLOT' || p.image_quality?.is_blank);
+        matchCat = !isBlank && Boolean(p.is_label_missing || p.slot_status === 'MISSING_LABEL' || p.caption === 'Caption not found');
+
       } else if (selectedCategory === 'Needs Review') {
 
-        matchCat = p.match_status === 'unmatched' || p.match_confidence === 'low' || p.caption === 'Caption not found';
+        matchCat = Boolean(p.is_blank || p.slot_status === 'EMPTY_SLOT' || p.image_quality?.is_blank || p.is_label_missing || p.slot_status === 'MISSING_LABEL' || p.match_status === 'unmatched' || p.match_confidence === 'low' || p.caption === 'Caption not found');
 
       } else {
 
@@ -293,7 +314,15 @@ export const PhotosGallerySection = ({
       );
     }
 
+    const blankPhotosCount = photosList.filter(p => p.is_blank || p.slot_status === 'EMPTY_SLOT' || p.image_quality?.is_blank).length;
+    const missingLabelCount = photosList.filter(p => !(p.is_blank || p.slot_status === 'EMPTY_SLOT' || p.image_quality?.is_blank) && (p.is_label_missing || p.slot_status === 'MISSING_LABEL' || p.caption === 'Caption not found')).length;
     checks.push({ label: `Comparable Photos (${compPhotosCount} Found)`, pass: compPhotosCount >= 3 });
+    if (blankPhotosCount > 0) {
+      checks.push({ label: `${blankPhotosCount} Blank / Empty Photo Slot${blankPhotosCount > 1 ? 's' : ''} Detected`, pass: false });
+    }
+    if (missingLabelCount > 0) {
+      checks.push({ label: `${missingLabelCount} Photo${missingLabelCount > 1 ? 's' : ''} Missing Label`, pass: false });
+    }
 
     return checks;
 
@@ -549,6 +578,10 @@ export const PhotosGallerySection = ({
 
             { key: 'Needs Review', label: 'Needs Review' },
 
+            { key: 'Blank / Empty', label: 'Blank / Empty' },
+
+            { key: 'Missing Label', label: 'Missing Label' },
+
             { key: 'Building Sketch', label: 'Building Sketch' },
 
             { key: 'Maps & Aerials', label: 'Maps & Aerials' },
@@ -779,9 +812,9 @@ export const PhotosGallerySection = ({
 
 
 
-                    {/* Uncertain / Unmatched Review Badge Bottom Left */}
+                    {/* Blank / Empty Photo Slot Badge OR Uncertain / Unmatched Review Badge Bottom Left */}
 
-                    {(photo.match_status === 'unmatched' || photo.match_confidence === 'low' || photo.caption === 'Caption not found') && (
+                    {(photo.is_blank || photo.slot_status === 'EMPTY_SLOT' || photo.image_quality?.is_blank) ? (
 
                       <Chip
 
@@ -789,7 +822,39 @@ export const PhotosGallerySection = ({
 
                         icon={<WarningIcon sx={{ fontSize: '13px !important', color: '#fff !important' }} />}
 
-                        label="Review"
+                        label="Blank / Empty Slot"
+
+                        sx={{
+
+                          position: 'absolute',
+
+                          bottom: 8,
+
+                          left: 8,
+
+                          fontWeight: 700,
+
+                          fontSize: '0.65rem',
+
+                          backgroundColor: '#d32f2f',
+
+                          color: '#fff',
+
+                          boxShadow: '0 2px 4px rgba(0,0,0,0.3)'
+
+                        }}
+
+                      />
+
+                    ) : (photo.is_label_missing || photo.slot_status === 'MISSING_LABEL' || photo.match_status === 'unmatched' || photo.match_confidence === 'low' || photo.caption === 'Caption not found') && (
+
+                      <Chip
+
+                        size="small"
+
+                        icon={<WarningIcon sx={{ fontSize: '13px !important', color: '#fff !important' }} />}
+
+                        label={(photo.is_label_missing || photo.slot_status === 'MISSING_LABEL' || photo.caption === 'Caption not found') ? 'Missing Label' : 'Review'}
 
                         sx={{
 

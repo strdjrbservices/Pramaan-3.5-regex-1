@@ -4,6 +4,7 @@ export * as appraiserLenderValidation from './appraiserLenderValidation';
 export * as contractValidation from './contractValidation';
 export * as costApproachValidation from './costApproachValidation';
 export * as form1073Validation from './form1073Validation';
+export * as form2090Validation from './form2090Validation';
 export * as generalValidation from './generalValidation';
 export * as htmldatavaliadtion from './htmldatavaliadtion';
 export * as improvementsValidation from './improvementsValidation';

@@ -7877,6 +7877,10 @@ const isNoneChecked = (
             const eoObj = candidateEoObjects.find(obj => obj && typeof obj === 'object' && !Array.isArray(obj)) || {};
 
             // Dynamic resolver for E&O fields across all data layers - zero hardcoded values
+            // Generic non-prefixed keys (e.g. 'Effective Date', 'Expiration Date', 'Name') are only
+            // read from dedicated E&O objects (eoObj / eoPhoto.eo_data), never from CERTIFICATION/data
+            // where they represent Appraisal Effective Date or Appraiser License Expiration Date.
+            const _eoSpecificKeyRe = /^(?:E&O|E\/O|Policy\s*Period|Policy\s*Number|Policy\s*#|Certificate\s*Number|Inception\s*Date|Policy\s*From|Policy\s*To|Limit\s*of\s*Liability|Insurance\s*Carrier)/i;
             const getEoVal = (...fieldNames) => {
               for (const f of fieldNames) {
                 if (!f) continue;
@@ -7886,17 +7890,19 @@ const isNoneChecked = (
                 if (eoPhoto?.eo_data && typeof eoPhoto.eo_data === 'object' && eoPhoto.eo_data[f] && typeof eoPhoto.eo_data[f] === 'string' && eoPhoto.eo_data[f].trim() !== '') {
                   return eoPhoto.eo_data[f].trim();
                 }
-                if (data && typeof data === 'object' && data[f] && typeof data[f] === 'string' && data[f].trim() !== '') {
-                  return data[f].trim();
-                }
-                if (allData?.CERTIFICATION && typeof allData.CERTIFICATION === 'object' && allData.CERTIFICATION[f] && typeof allData.CERTIFICATION[f] === 'string' && allData.CERTIFICATION[f].trim() !== '') {
-                  return allData.CERTIFICATION[f].trim();
-                }
-                if (allData?.clean_data?.CERTIFICATION && typeof allData.clean_data.CERTIFICATION === 'object' && allData.clean_data.CERTIFICATION[f] && typeof allData.clean_data.CERTIFICATION[f] === 'string' && allData.clean_data.CERTIFICATION[f].trim() !== '') {
-                  return allData.clean_data.CERTIFICATION[f].trim();
-                }
-                if (allData && typeof allData === 'object' && allData[f] && typeof allData[f] === 'string' && allData[f].trim() !== '') {
-                  return allData[f].trim();
+                if (_eoSpecificKeyRe.test(f)) {
+                  if (data && typeof data === 'object' && data[f] && typeof data[f] === 'string' && data[f].trim() !== '') {
+                    return data[f].trim();
+                  }
+                  if (allData?.CERTIFICATION && typeof allData.CERTIFICATION === 'object' && allData.CERTIFICATION[f] && typeof allData.CERTIFICATION[f] === 'string' && allData.CERTIFICATION[f].trim() !== '') {
+                    return allData.CERTIFICATION[f].trim();
+                  }
+                  if (allData?.clean_data?.CERTIFICATION && typeof allData.clean_data.CERTIFICATION === 'object' && allData.clean_data.CERTIFICATION[f] && typeof allData.clean_data.CERTIFICATION[f] === 'string' && allData.clean_data.CERTIFICATION[f].trim() !== '') {
+                    return allData.clean_data.CERTIFICATION[f].trim();
+                  }
+                  if (allData && typeof allData === 'object' && allData[f] && typeof allData[f] === 'string' && allData[f].trim() !== '') {
+                    return allData[f].trim();
+                  }
                 }
               }
               return '';

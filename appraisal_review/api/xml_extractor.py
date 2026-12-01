@@ -1878,7 +1878,7 @@ def _detect_form_type_from_xml(root: ET.Element) -> str:
         
     # Check Cooperative 2090
     if "2090" in ct:
-        return "2090"
+        return "2090 + 1007" if has_1007 else "2090"
         
     # Check Exterior Coop 2095
     if "2095" in ct:
@@ -1965,6 +1965,8 @@ def _map_form_type(mismo_form: str) -> str:
         return "1007"
     if "2055" in mf:
         return "2055"
+    if "2090" in mf:
+        return "2090"
     if "ERC" in mf or "ECR" in mf:
         return "ERC"
     return mismo_form or "1004"
@@ -2839,10 +2841,13 @@ def _assess_photo_quality(pix: Any) -> Optional[Dict[str, Any]]:
                 gray = arr
             lap_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
             mean_bright = float(gray.mean())
+            std_dev = float(gray.std())
+            is_blank = bool(mean_bright > 245.0 and std_dev < 5.0)
             exposure = "underexposed" if mean_bright < 40.0 else ("overexposed" if mean_bright > 225.0 else "normal")
             quality.update({
                 "laplacian_variance": round(lap_var, 2),
                 "is_blurry": lap_var < 30.0,
+                "is_blank": is_blank,
                 "mean_brightness": round(mean_bright, 1),
                 "exposure": exposure
             })
@@ -2996,6 +3001,7 @@ def extract_photos_from_xml(
         "UNIFORM RESIDENTIAL APPRAISAL REPORT",
         "SMALL RESIDENTIAL INCOME PROPERTY",
         "INDIVIDUAL CONDOMINIUM UNIT",
+        "INDIVIDUAL COOPERATIVE INTEREST",
         "APPRAISER'S CERTIFICATION",
         "SUPERVISORY APPRAISER'S CERTIFICATION",
         "APPRAISER INDEPENDENCE CERTIFICATION",
@@ -3052,14 +3058,23 @@ def extract_photos_from_xml(
             continue
 
         # Check if page is an E&O Insurance Certificate exhibit (Full Canvas Pixmap Render + Structured Data Extraction)
+        is_scanned_insurance_header = (
+            ("INSURANCE" in raw_upper[:300] or "INSURANCE" in hdr_clip)
+            and "FORM SCNLGL" in raw_upper
+        )
         is_eo_page = (
-            any(k in raw_upper[:300] for k in ["E & O", "E&O", "ERRORS & OMISSIONS", "ERRORS AND OMISSIONS", "APPRAISER E&O", "E&O INSURANCE", "CERTIFICATE OF LIABILITY INSURANCE", "PROFESSIONAL LIABILITY"])
-            or any(k in hdr_clip for k in ["E & O", "E&O", "ERRORS & OMISSIONS", "APPRAISER E&O", "E&O INSURANCE", "CERTIFICATE OF LIABILITY INSURANCE"])
-        ) and (
-            any(ind in raw_upper for ind in [
-                "POLICY NUMBER", "POLICY #", "POLICY NO", "POLICY PERIOD", "EXPIRATION", "INCEPTION",
-                "LIMIT OF LIABILITY", "LIMITS", "DEDUCTIBLE", "INSURED", "CARRIER", "PRODUCER", "ACORD", "COVERAGE"
-            ]) or "E & O" in raw_upper[:200] or "E&O" in raw_upper[:200]
+            is_scanned_insurance_header
+            or (
+                (
+                    any(k in raw_upper[:300] for k in ["E & O", "E&O", "ERRORS & OMISSIONS", "ERRORS AND OMISSIONS", "APPRAISER E&O", "E&O INSURANCE", "CERTIFICATE OF LIABILITY INSURANCE", "PROFESSIONAL LIABILITY"])
+                    or any(k in hdr_clip for k in ["E & O", "E&O", "ERRORS & OMISSIONS", "APPRAISER E&O", "E&O INSURANCE", "CERTIFICATE OF LIABILITY INSURANCE"])
+                ) and (
+                    any(ind in raw_upper for ind in [
+                        "POLICY NUMBER", "POLICY #", "POLICY NO", "POLICY PERIOD", "EXPIRATION", "INCEPTION",
+                        "LIMIT OF LIABILITY", "LIMITS", "DEDUCTIBLE", "INSURED", "CARRIER", "PRODUCER", "ACORD", "COVERAGE"
+                    ]) or "E & O" in raw_upper[:200] or "E&O" in raw_upper[:200]
+                )
+            )
         ) and "USPAP" not in hdr_clip
 
         if is_eo_page:
@@ -3141,23 +3156,57 @@ def extract_photos_from_xml(
             photo_count += 1
             continue
 
+        is_fullpage_exhibit = (
+            "FORM SCNLGL" in raw_upper
+            or "FORM MAP.LOC" in raw_upper
+            or any(k in hdr_clip for k in ["PLAT MAP", "COMPARABLE SALES MAP", "AERIAL MAP", "LOCATION MAP", "FLOOD MAP", "ENGAGEMENT LETTER", "COVER LETTER"])
+            or any(k in raw_upper[:300] for k in ["PLAT MAP", "COMPARABLE SALES MAP", "AERIAL MAP", "LOCATION MAP", "ENGAGEMENT LETTER", "CMA MLS"])
+        ) and "USPAP" not in hdr_clip and not any(
+            k in raw_upper for k in ["PICPIX", "DLSTRNT", "SUBJECT PHOTO", "COMPARABLE PHOTO", "INTERIOR PHOTO"]
+        )
+
+        if is_fullpage_exhibit:
+            exhibit_cat = "Map" if any(k in raw_upper[:400] for k in ["MAP", "MAP.LOC", "AERIAL", "PLAT"]) else "General"
+            first_hdr_line = next((l.strip() for l in raw_text.splitlines() if l.strip() and "FORM " not in l.upper() and "ALAMODE" not in l.upper()), "")
+            exhibit_caption = f"{first_hdr_line} (Page {p_no})" if first_hdr_line else f"Exhibit (Page {p_no})"
+            b64_str = ""
+            if include_images:
+                pix = page.get_pixmap(dpi=max(dpi, 120))
+                b64_str = f"data:image/jpeg;base64,{base64.b64encode(pix.tobytes('jpeg')).decode('utf-8')}"
+            photos.append({
+                "page": p_no,
+                "category": exhibit_cat,
+                "caption": exhibit_caption,
+                "format": "jpeg",
+                "width": round(page.rect.width, 1),
+                "height": round(page.rect.height, 1),
+                "rect": [0, 0, round(page.rect.width, 1), round(page.rect.height, 1)],
+                "base64_preview": b64_str,
+                "raw_text": raw_text,
+            })
+            photo_count += 1
+            continue
+
+        is_photo_addendum_page = any(
+            k in raw_upper for k in ["PHOTO", "COMPARABLE", "SUBJECT PROPERTY", "RENTAL", "INTERIOR", "FORM PICPIX", "FORM DLSTRNT", "PICTURE"]
+        ) and not any(
+            k in raw_upper for k in ["TEXT ADDENDUM", "APPRAISAL ADDENDUM", "INVOICE", "ENGAGEMENT", "CERTIFICATION", "USPAP", "MARKET CONDITIONS"]
+        )
+
         img_infos = page.get_image_info(hashes=False, xrefs=True)
-        if not img_infos:
+        if not img_infos and not is_photo_addendum_page:
             continue
 
         # Collect placed image rectangles (keep strips with height >= 6 for merging)
         rects = []
         rect_xrefs = []
-        for item in img_infos:
+        for item in (img_infos or []):
             bbox = item.get("bbox")
             if bbox:
                 r = fitz.Rect(bbox)
                 if r.width >= 50 and r.height >= 6:
                     rects.append(r)
                     rect_xrefs.append((r, item.get("xref", 0)))
-
-        if not rects:
-            continue
 
         # Merge horizontal strips (ACI / ClickFORMS style strip tiling, height < 75px) & overlapping masks
         clusters = []
@@ -3167,8 +3216,13 @@ def extract_photos_from_xml(
             merged = False
             for idx_c, c in enumerate(clusters):
                 is_slice = (c.height < 75 or r.height < 75)
+                is_flush_fullwidth = (
+                    not is_photo_addendum_page
+                    and r.width >= page.rect.width * 0.70
+                    and r.y0 <= c.y1 + 4
+                )
                 overlaps = (r.y0 < c.y1 - 5)
-                if abs(c.x0 - r.x0) < 18 and abs(c.x1 - r.x1) < 18 and (overlaps or (is_slice and r.y0 <= c.y1 + 12)):
+                if abs(c.x0 - r.x0) < 18 and abs(c.x1 - r.x1) < 18 and (overlaps or is_flush_fullwidth or (is_slice and r.y0 <= c.y1 + 12)):
                     c.y1 = max(c.y1, r.y1)
                     if xref_id and xref_id not in cluster_xrefs[idx_c]:
                         cluster_xrefs[idx_c].append(xref_id)
@@ -3194,6 +3248,58 @@ def extract_photos_from_xml(
             (c, xlist) for c, xlist in zip(clusters, cluster_xrefs)
             if (c.width >= 55 and c.height >= 50 and (c.width * c.height) >= 3200)
         ]
+
+        # Detect empty/blank vector-bordered photo slots on photo addendum pages (e.g. "COMPARABLE SALE #6" with no image)
+        blank_frame_ids = set()
+        if is_photo_addendum_page or frame_pairs:
+            try:
+                drawings = page.get_drawings() or []
+                cand_empty_rects = []
+                for d in drawings:
+                    dr = d.get("rect")
+                    if not dr:
+                        continue
+                    dr_rect = fitz.Rect(dr)
+                    if (
+                        120.0 <= dr_rect.width <= page.rect.width * 0.80
+                        and 85.0 <= dr_rect.height <= page.rect.height * 0.65
+                        and dr_rect.y0 >= 75.0
+                        and dr_rect.y1 <= page.rect.height - 25.0
+                    ):
+                        # Collapse double-bordered frames
+                        is_dup = False
+                        for idx_e, er in enumerate(cand_empty_rects):
+                            inter = er & dr_rect
+                            min_a = min(er.get_area(), dr_rect.get_area())
+                            if min_a > 0 and (inter.get_area() / min_a) > 0.75:
+                                is_dup = True
+                                break
+                        if not is_dup:
+                            cand_empty_rects.append(dr_rect)
+
+                for dr_rect in cand_empty_rects:
+                    # Skip if an actual raster image already occupies this slot
+                    overlaps_img = any(
+                        ((fp[0] & dr_rect).get_area() / max(1.0, dr_rect.get_area())) > 0.20
+                        for fp in frame_pairs
+                    )
+                    if overlaps_img:
+                        continue
+                    # Skip if interior contains form/table text (an empty photo slot has <= 2 words inside)
+                    inside_words = page.get_text("words", clip=fitz.Rect(dr_rect.x0 + 6, dr_rect.y0 + 6, dr_rect.x1 - 6, dr_rect.y1 - 6)) or []
+                    if len(inside_words) > 2:
+                        continue
+                    # Verify there is adjacent photo label text (right, above, or below) so we don't match empty margins
+                    adj_right = page.get_text("words", clip=fitz.Rect(dr_rect.x1 - 5, max(75.0, dr_rect.y0 - 10), min(page.rect.width, dr_rect.x1 + 240), min(page.rect.height, dr_rect.y1 + 10))) or []
+                    adj_below = page.get_text("words", clip=fitz.Rect(max(0.0, dr_rect.x0 - 15), dr_rect.y1 - 2, min(page.rect.width, dr_rect.x1 + 15), min(page.rect.height, dr_rect.y1 + 45))) or []
+                    adj_above = page.get_text("words", clip=fitz.Rect(max(0.0, dr_rect.x0 - 15), max(75.0, dr_rect.y0 - 35), min(page.rect.width, dr_rect.x1 + 15), dr_rect.y0 + 2)) or []
+                    if not (adj_right or adj_below or adj_above):
+                        continue
+                    frame_pairs.append((dr_rect, []))
+                    blank_frame_ids.add(id(dr_rect))
+            except Exception:
+                pass
+
         photo_frames = [fp[0] for fp in frame_pairs]
         if not photo_frames:
             continue
@@ -3247,27 +3353,34 @@ def extract_photos_from_xml(
 
             # Check Layout A: Text to the right of photo (TOTAL & ACI 3-photo layouts, only when no right-hand photo neighbor)
             if not has_right_neighbor and frame.width < page.rect.width * 0.70:
+                right_limit = min(float(page.rect.width), frame.x1 + 380)
                 right_blocks = [
                     b for b in body_blocks
-                    if (frame.x1 - 35 <= b[0] <= frame.x1 + 240) and abs(b[1] - frame.y0) < 65
+                    if (frame.x1 - 35 <= b[0] <= right_limit) and abs(b[1] - frame.y0) < 65
                 ]
                 if right_blocks:
                     right_blocks.sort(key=lambda b: (abs(b[1] - frame.y0), b[0]))
                     for b in right_blocks:
                         txt = b[4].strip()
+                        lbl_lines = []
                         for line in txt.split("\n"):
                             line = line.strip()
-                            if not _is_boilerplate_photo_label(line):
-                                best_label = line
+                            if not line or _is_boilerplate_photo_label(line):
+                                continue
+                            if re.match(r'^(?:Appraised\s+(?:Date|Value)|Date\s+of|Sale\s+Price|Proximity|Address)\b', line, re.I):
                                 break
-                        if best_label:
+                            lbl_lines.append(line)
+                            if len(lbl_lines) >= 2:
+                                break
+                        if lbl_lines:
+                            best_label = " ".join(lbl_lines)
                             break
                 if not best_label and page_words:
                     best_label = _extract_words_in_band(
                         page_words,
                         frame.x1 - 10,
                         max(82.0, frame.y0 - 5),
-                        min(float(page.rect.width), frame.x1 + 240),
+                        right_limit,
                         frame.y1 + 5,
                     )
 
@@ -3512,9 +3625,14 @@ def extract_photos_from_xml(
                         category = comp_meta["category"]
                 comp_title = comp_meta.get("title") or ""
                 if comp_title:
-                    # Preserve specific Subject/Interior room & feature labels (e.g. "Living Room", "Kitchen", "Furnace")
-                    # instead of overwriting them with generic "Subject Photo - <address>"
-                    is_generic_subj_title = comp_title.lower().startswith("subject photo")
+                    # Preserve specific Subject/Interior room & feature labels (e.g. "Living Room", "Kitchen", "FRONT VIEW OF SUBJECT PROPERTY")
+                    # instead of overwriting them with generic "Subject Photo" or "Subject Property"
+                    comp_tl = comp_title.lower().strip()
+                    is_generic_subj_title = (
+                        comp_tl.startswith("subject photo")
+                        or comp_tl.startswith("general photo")
+                        or comp_tl in ("subject property", "subject", "general")
+                    )
                     if comp_meta.get("category") in ("Comparable", "Rental") or not has_explicit_label or not is_generic_subj_title:
                         best_label = comp_title
 
@@ -3527,7 +3645,9 @@ def extract_photos_from_xml(
                 category = "Subject"
 
             photo_count += 1
-            slot_status = "LABELED" if has_explicit_label else "MISSING_LABEL"
+            is_blank_slot = (id(frame) in blank_frame_ids) or bool(quality_metrics and quality_metrics.get("is_blank"))
+            is_label_missing = (not is_blank_slot) and (not has_explicit_label)
+            slot_status = "EMPTY_SLOT" if is_blank_slot else ("LABELED" if has_explicit_label else "MISSING_LABEL")
             final_lbl = mand_view_type or best_label
             normalized_lbl = _normalize_photo_label(final_lbl)
             norm_group_map = {
@@ -3559,6 +3679,8 @@ def extract_photos_from_xml(
                 "normalized_label": normalized_lbl,
                 "photo_group": photo_group,
                 "slot_status": slot_status,
+                "is_blank": is_blank_slot,
+                "is_label_missing": is_label_missing,
                 "category": category,
                 "page": p_no,
                 "base64_preview": base64_preview,
@@ -3572,6 +3694,12 @@ def extract_photos_from_xml(
                     "y1": round(frame.y1)
                 }
             }
+            if is_blank_slot:
+                photo_item["match_status"] = "empty_slot"
+                photo_item["match_confidence"] = "low"
+            elif is_label_missing:
+                photo_item["match_status"] = "unmatched"
+                photo_item["match_confidence"] = "low"
             if quality_metrics:
                 photo_item["image_quality"] = quality_metrics
             if mand_view_type:
@@ -9545,6 +9673,13 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         clean_data["Single Family Rent Schedule"] = single_family_rent_schedule
     if certification_section and any(certification_section.values()):
         clean_data["Certification"] = certification_section
+
+    if str(form_type).startswith("2090"):
+        try:
+            from .xml_extractor_2090 import apply_2090_xml_extraction
+            apply_2090_xml_extraction(root, fields, clean_data)
+        except Exception as _err_2090:
+            print(f"[xml_extractor] Form 2090 enrichment warning: {_err_2090}")
     if manufactured_home_section and any(manufactured_home_section.values()):
         clean_data["Manufactured Home"] = manufactured_home_section
         clean_data["MANUFACTURED_HOME"] = manufactured_home_section

@@ -732,6 +732,8 @@ def compare_report_to_html_offline(
             f_type = str(rep.get("form_type") or "").upper()
             if "1073" in f_type or "CONDO" in f_type:
                 return "Condominium"
+            if "2090" in f_type or "COOP" in f_type:
+                return "Cooperative"
             if "1025" in f_type or "MULTI" in f_type or "2-4" in f_type or "SMALL RESIDENTIAL" in f_type:
                 return "Multi-Unit Property"
             if "1004C" in f_type or "MANUFACTURED" in f_type:
