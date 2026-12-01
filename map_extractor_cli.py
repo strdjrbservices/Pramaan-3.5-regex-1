@@ -797,6 +797,9 @@ class MapExtractor:
 
                 # Cluster candidate room blocks into separate floor-plan panels so a single
                 # Basement/Garage label on one panel does not swallow unlabeled above-grade panels.
+                # Exclude exterior/outdoor blocks (Deck, Porch, Patio, Shed, etc.) so they cannot
+                # bridge adjacent panels (e.g. a Deck between Basement and 1st Floor).
+                _ext_bridge_pat = r'^(?:wood\s*|covered\s*|open\s*|enclosed\s*|screened\s*)?(?:deck|porch|patio|shed|balcony|terrace|gazebo|breezeway|pool)\b'
                 cand_blocks = []
                 for b in blocks:
                     if b[1] < cutoff_y:
@@ -804,7 +807,7 @@ class MapExtractor:
                         for l in b[4].split('\n'):
                             cl = re.sub(r'\[?\s*\-?\d+(?:\.\d+)?\s*sq\s*ft\s*\]?', '', l, flags=re.I).strip()
                             cl = re.sub(r'\s+\d+(?:\.\d+)?[\'\"]?\s*[x×]\s*\d+(?:\.\d+)?[\'\"]?$', '', cl, flags=re.I).strip()
-                            if cl and len(cl) <= 60 and not re.match(r'^[\d\.\s\'\"x\=\-\+\/]+$', cl) and not any(re.search(pat, cl, re.I) for pat in ignore_patterns):
+                            if cl and len(cl) <= 60 and not re.match(r'^[\d\.\s\'\"x\=\-\+\/]+$', cl) and not any(re.search(pat, cl, re.I) for pat in ignore_patterns) and not re.match(_ext_bridge_pat, cl, re.I):
                                 has_valid_line = True
                                 break
                         if has_valid_line:
@@ -814,6 +817,11 @@ class MapExtractor:
                     dx = max(0.0, max(b1[0], b2[0]) - min(b1[2], b2[2]))
                     dy = max(0.0, max(b1[1], b2[1]) - min(b1[3], b2[3]))
                     return (dx * dx + dy * dy) ** 0.5
+
+                def _anchor_in_panel(cl_box, anc):
+                    dx = max(0.0, max(cl_box[0], anc['x0']) - min(cl_box[2], anc['x1']))
+                    dy = max(0.0, max(cl_box[1], anc['y0']) - min(cl_box[3], anc['y1']))
+                    return dx <= 30.0 and dy <= 75.0
 
                 n_cb = len(cand_blocks)
                 parent = list(range(n_cb))
@@ -845,7 +853,7 @@ class MapExtractor:
                         )
                         cl_anchors = [
                             anc for anc in anchors
-                            if _box_gap(cl_box, (anc['x0'], anc['y0'], anc['x1'], anc['y1'])) <= 90.0
+                            if _anchor_in_panel(cl_box, anc)
                         ]
                         for b in cl_blocks:
                             if not cl_anchors:
