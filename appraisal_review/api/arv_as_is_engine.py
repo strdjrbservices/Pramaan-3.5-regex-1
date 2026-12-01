@@ -107,16 +107,29 @@ class ARVAsIsEngine:
                 has_as_is = False
                 for elem in root.iter():
                     for k, v in elem.attrib.items():
-                        if any(phrase in str(v).lower() for phrase in ["as is value", "as-is value", "as is market value", "as-is market value"]):
+                        v_low = str(v).lower()
+                        if any(phrase in v_low for phrase in [
+                            "as is value", "as-is value", "as is market value", "as-is market value",
+                            "after repair value", "after-repair value", "as-is & as-complete", "as is & as complete",
+                            "as-is and as-complete", "as is and as complete", "as-is addendum", "as is addendum"
+                        ]):
                             has_as_is = True
                             break
+                    if not has_as_is and elem.text and len(elem.text) < 20000:
+                        t_low = elem.text.lower()
+                        if any(phrase in t_low for phrase in [
+                            "as is value", "as-is value", "as is market value", "as-is market value",
+                            "after repair value", "after-repair value", "as-is & as-complete", "as is & as complete",
+                            "as-is and as-complete", "as is and as complete", "as-is addendum", "as is addendum"
+                        ]):
+                            has_as_is = True
                     if has_as_is:
                         break
 
                 if cond_type in ["SubjectToCompletion", "SubjectToRepairs"]:
                     if has_as_is:
-                        return True, 0.95, f"XML condition is {cond_type} and contains explicit As-Is value commentary"
-                    return True, 0.85, f"XML condition is {cond_type}"
+                        return True, 0.95, f"XML condition is {cond_type} and contains explicit As-Is/ARV value commentary"
+                    return False, 0.4, f"Standard Subject-To ({cond_type}) report without As-Is/ARV valuation"
             except Exception:
                 pass
 

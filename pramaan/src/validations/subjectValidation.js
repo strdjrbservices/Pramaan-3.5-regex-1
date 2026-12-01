@@ -1,5 +1,5 @@
 import { getSubjectRentFieldVal, parseMMDDYYYY, is1007Active, isBlankOrNA, isNA, isLeaseExpired, isBlankOrZeroOrNA } from './rentScheduleValidation';
-import { isPositiveAdu, isNegativeAdu, isUnitsAccessoryChecked, getAduFileCheckValue, getUnitsValue, isAduPresentInSalesGrid, checkAduSalesGridPresence } from './improvementsValidation';
+import { isPositiveAdu, isNegativeAdu, isUnitsAccessoryChecked, getAduFileCheckValue, getUnitsValue, getAduSalesGridStatus, checkAduSalesGridPresence } from './improvementsValidation';
 
 export { checkAduSalesGridPresence };
 
@@ -60,7 +60,7 @@ export const checkAssignmentTypeConsistency = (field, text, data) => {
 
     if (assignmentType.includes('purchase')) {
         const isAssistanceYes = String(contractData["Is there any financial assistance (loan charges, sale concessions, gift or downpayment assistance, etc.) to be paid by any party on behalf of the borrower?"] || '').trim().toLowerCase().includes('yes');
-        
+
         const isContractIncomplete = [
             "I did did not analyze the contract for sale for the subject purchase transaction. Explain the results of the analysis of the contract for sale or why the analysis was not performed.",
             "Contract Price $",
@@ -68,8 +68,8 @@ export const checkAssignmentTypeConsistency = (field, text, data) => {
             "Is property seller owner of public record?",
             "Is there any financial assistance (loan charges, sale concessions, gift or downpayment assistance, etc.) to be paid by any party on behalf of the borrower?"
         ].some(f => !contractData[f] || String(contractData[f]).trim() === '') ||
-        (!contractData["Data Source(s)"] && !contractData["Data Source(s) (Contract)"]) ||
-        (isAssistanceYes && (!contractData["If Yes, report the total dollar amount and describe the items to be paid"] || String(contractData["If Yes, report the total dollar amount and describe the items to be paid"]).trim() === ''));
+            (!contractData["Data Source(s)"] && !contractData["Data Source(s) (Contract)"]) ||
+            (isAssistanceYes && (!contractData["If Yes, report the total dollar amount and describe the items to be paid"] || String(contractData["If Yes, report the total dollar amount and describe the items to be paid"]).trim() === ''));
 
         if (isContractIncomplete) {
             return { isError: true, message: `Assignment Type is 'Purchase Transaction' then contract fields must be filled.` };
@@ -423,16 +423,25 @@ export const checkAduFileCheck = (field, text, data = {}) => {
                 message: `ADU is marked 'Yes', but Improvements section must be marked on 'One with Accessory Unit' (currently '${unitsVal || 'One'}').`
             };
         }
-        const hasAduInGrid = isAduPresentInSalesGrid(data);
-        if (!hasAduInGrid) {
+        const status = getAduSalesGridStatus(data);
+        const aduLabel = status.aduFieldLabel || 'ADU';
+        if (!status.hasAduRowInGrid) {
             return {
                 isError: true,
+                skipBlankFilter: true,
                 message: "ADU is marked 'Yes', but 'ADU' or 'Accessory Unit' field is not present in the Sales Comparison Grid."
+            };
+        }
+        if (!status.hasNonEmptySubjectAdu) {
+            return {
+                isError: true,
+                skipBlankFilter: true,
+                message: `ADU is marked 'Yes', and '${aduLabel}' is present in the Sales Comparison Grid, but Subject '${aduLabel}' is blank.`
             };
         }
         return {
             isMatch: true,
-            message: "Verified: ADU is marked 'Yes', Improvements section is marked on 'One with Accessory Unit', and ADU is present in the Sales Grid."
+            message: `Verified: ADU is marked 'Yes', Improvements section is marked on 'One with Accessory Unit', and '${aduLabel}' is present in the Sales Grid.`
         };
     }
 

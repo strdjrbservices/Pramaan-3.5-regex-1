@@ -568,10 +568,10 @@ function Subject({ defaultFormType }) {
       'Prior Service': [subjectValidation.checkPriorServicesDisclosure],
       'ADU File Check': [subjectValidation.checkAduFileCheck, improvementsValidation.checkAduSalesGridPresence, subjectValidation.checkPresence],
       'ADU Check': [subjectValidation.checkAduFileCheck, improvementsValidation.checkAduSalesGridPresence, subjectValidation.checkPresence],
-      'ADU': [improvementsValidation.checkAduSalesGridPresence, subjectValidation.checkAduFileCheck, subjectValidation.checkPresence],
+      'ADU': [improvementsValidation.checkAduGridCell, improvementsValidation.checkAduSalesGridPresence, subjectValidation.checkAduFileCheck, subjectValidation.checkPresence],
       'ADU Adjustment': [improvementsValidation.checkAduSalesGridPresence, salesComparisonValidation.checkExtraSalesGridFieldAdjustment],
-      'Accessory Unit': [improvementsValidation.checkAduSalesGridPresence, subjectValidation.checkPresence],
-      'Accessory Dwelling Unit': [improvementsValidation.checkAduSalesGridPresence, subjectValidation.checkPresence],
+      'Accessory Unit': [improvementsValidation.checkAduGridCell, improvementsValidation.checkAduSalesGridPresence, subjectValidation.checkPresence],
+      'Accessory Dwelling Unit': [improvementsValidation.checkAduGridCell, improvementsValidation.checkAduSalesGridPresence, subjectValidation.checkPresence],
       'FHA Case No.': [subjectValidation.checkFhaCaseNo],
       'FHA Case #': [subjectValidation.checkFhaCaseNo],
       'FHA Case Number': [subjectValidation.checkFhaCaseNo],
@@ -1749,7 +1749,11 @@ function Subject({ defaultFormType }) {
       let validationFns = customRegistry[lookupKey] || [];
       if (validationFns.length === 0 && typeof lookupField === 'string') {
         const lfLower = lookupField.toLowerCase();
-        if (lfLower.startsWith('other feature') || lfLower === 'other' || lfLower === 'other adjustment' || lfLower.includes('additional description') || lfLower.includes('additional adjustment')) {
+        if (improvementsValidation.isAduLabel(lookupField)) {
+          validationFns = (saleName === 'Subject' || (saleName && String(saleName).startsWith('Comp')))
+            ? [improvementsValidation.checkAduGridCell, salesComparisonValidation.checkExtraSalesGridFieldAdjustment]
+            : [improvementsValidation.checkAduSalesGridPresence, subjectValidation.checkAduFileCheck];
+        } else if (lfLower.startsWith('other feature') || lfLower === 'other' || lfLower === 'other adjustment' || lfLower.includes('additional description') || lfLower.includes('additional adjustment')) {
           validationFns = [salesComparisonValidation.checkExtraSalesGridFieldAdjustment];
         } else if (lfLower.includes('verification source')) {
           validationFns = [salesComparisonValidation.checkVerificationSources];
@@ -1970,6 +1974,40 @@ function Subject({ defaultFormType }) {
       }
     } catch (e) { }
 
+    try {
+      const isAduYes = improvementsValidation.isPositiveAdu(improvementsValidation.getAduFileCheckValue(allData)) ||
+        improvementsValidation.isUnitsAccessoryChecked(allData);
+      if (isAduYes) {
+        const aduStatus = improvementsValidation.getAduSalesGridStatus(allData);
+        const aduLabel = aduStatus.aduFieldLabel || 'ADU';
+        const aduPresenceRes = improvementsValidation.checkAduSalesGridPresence(aduLabel, '', allData);
+        if (aduPresenceRes && aduPresenceRes.isError) {
+          const properSection = aduPresenceRes.section || 'Sales Comparison';
+          const actualFieldName = aduPresenceRes.field || aduLabel;
+          const errKey = `${properSection.toLowerCase()}|${actualFieldName.toLowerCase()}|${aduPresenceRes.message.toLowerCase()}`;
+          if (!seenErrorKeys.has(errKey)) {
+            seenErrorKeys.add(errKey);
+            errors.push([properSection, actualFieldName, aduPresenceRes.message, ['Subject', actualFieldName]]);
+          }
+        }
+        comparableSales.forEach(saleName => {
+          const compObj = allData[saleName] || allData.SALES_GRID?.[saleName] || {};
+          const compVal = compObj[aduLabel] ?? '';
+          const cellRes = improvementsValidation.checkAduGridCell(aduLabel, compVal, allData, [saleName, aduLabel], saleName);
+          if (cellRes && cellRes.isError) {
+            const properSection = cellRes.section || 'Sales Comparison';
+            const actualFieldName = cellRes.field || aduLabel;
+            const formattedFieldName = `${actualFieldName} (${saleName})`;
+            const errKey = `${properSection.toLowerCase()}|${actualFieldName.toLowerCase()}|${cellRes.message.toLowerCase()}`;
+            if (!seenErrorKeys.has(errKey)) {
+              seenErrorKeys.add(errKey);
+              errors.push([properSection, formattedFieldName, cellRes.message, [saleName, actualFieldName]]);
+            }
+          }
+        });
+      }
+    } catch (e) { }
+
     const isV1Form = isV1FormType;
 
 
@@ -2144,7 +2182,11 @@ function Subject({ defaultFormType }) {
       let validationFns = customRegistry[lookupKey] || [];
       if (validationFns.length === 0 && typeof lookupField === 'string') {
         const lfLower = lookupField.toLowerCase();
-        if (lfLower.startsWith('other feature') || lfLower === 'other' || lfLower === 'other adjustment' || lfLower.includes('additional description') || lfLower.includes('additional adjustment')) {
+        if (improvementsValidation.isAduLabel(lookupField)) {
+          validationFns = (saleName === 'Subject' || (saleName && String(saleName).startsWith('Comp')))
+            ? [improvementsValidation.checkAduGridCell, salesComparisonValidation.checkExtraSalesGridFieldAdjustment]
+            : [improvementsValidation.checkAduSalesGridPresence, subjectValidation.checkAduFileCheck];
+        } else if (lfLower.startsWith('other feature') || lfLower === 'other' || lfLower === 'other adjustment' || lfLower.includes('additional description') || lfLower.includes('additional adjustment')) {
           validationFns = [salesComparisonValidation.checkExtraSalesGridFieldAdjustment];
         } else if (lfLower.includes('verification source')) {
           validationFns = [salesComparisonValidation.checkVerificationSources];
@@ -4736,7 +4778,8 @@ function Subject({ defaultFormType }) {
     setModalContent(null);
 
     if (file) {
-      if (file.name.toLowerCase().endsWith('.xml')) {
+      const isAppraisalV1 = selectedFormType === 'Appraisal Version #1' || selectedFormType === 'Version 1';
+      if (file.name.toLowerCase().endsWith('.xml') || (isAppraisalV1 && file.name.toLowerCase().endsWith('.zip'))) {
         setXmlFile(file);
         setExtractionSource('xml');
         startFileUploadTimer(file.name);
@@ -4767,8 +4810,13 @@ function Subject({ defaultFormType }) {
   const onXmlFileChange = (e) => {
     const file = e.target.files && e.target.files[0];
     if (file) {
-      if (!file.name.toLowerCase().endsWith('.xml')) {
-        setNotification({ open: true, message: 'Please select a valid XML file.', severity: 'error' });
+      const isAppraisalV1 = selectedFormType === 'Appraisal Version #1' || selectedFormType === 'Version 1';
+      if (!file.name.toLowerCase().endsWith('.xml') && !(isAppraisalV1 && file.name.toLowerCase().endsWith('.zip'))) {
+        setNotification({
+          open: true,
+          message: isAppraisalV1 ? 'Please select a valid XML or UAD 3.6 ZIP file.' : 'Please select a valid XML file.',
+          severity: 'error'
+        });
         return;
       }
       setData({});
@@ -4885,8 +4933,13 @@ function Subject({ defaultFormType }) {
       return false;
     }
     const name = activeFile.name.toLowerCase();
-    if (!name.endsWith('.pdf') && !name.endsWith('.xml')) {
-      setNotification({ open: true, message: 'Only PDF and XML files are supported.', severity: 'error' });
+    const isAppraisalV1 = selectedFormType === 'Appraisal Version #1' || selectedFormType === 'Version 1';
+    if (!name.endsWith('.pdf') && !name.endsWith('.xml') && !(isAppraisalV1 && name.endsWith('.zip'))) {
+      setNotification({
+        open: true,
+        message: isAppraisalV1 ? 'Only PDF, XML, and ZIP files are supported.' : 'Only PDF and XML files are supported.',
+        severity: 'error'
+      });
       return false;
     }
     return true;
@@ -5468,7 +5521,7 @@ function Subject({ defaultFormType }) {
 
     let detectedFormType = selectedFormType || '1004';
     const isV1 = detectedFormType === 'Appraisal Version #1' || detectedFormType === 'Version 1';
-    const isXmlFile = activeFile.name ? activeFile.name.toLowerCase().endsWith('.xml') : false;
+    const isXmlFile = activeFile.name ? (activeFile.name.toLowerCase().endsWith('.xml') || activeFile.name.toLowerCase().endsWith('.zip')) : false;
     const initialCategories = isXmlFile ? ['SUMMARY'] : (isV1 ? ['SUMMARY', 'SUBJECT'] : ['SUBJECT']);
     setLoading(true);
     setExtractionAttempted(true);
@@ -6766,12 +6819,12 @@ function Subject({ defaultFormType }) {
                             onChange: onFileChange
                           },
                           {
-                            label: 'XML',
+                            label: (selectedFormType === 'Appraisal Version #1' || selectedFormType === 'Version 1') ? 'XML / ZIP' : 'XML',
                             icon: <CodeIcon fontSize="medium" />,
                             file: xmlFile,
                             onClick: () => xmlFileInputRef.current.click(),
                             inputRef: xmlFileInputRef,
-                            accept: '.xml',
+                            accept: (selectedFormType === 'Appraisal Version #1' || selectedFormType === 'Version 1') ? '.xml,.zip' : '.xml',
                             onChange: onXmlFileChange
                           },
                           {

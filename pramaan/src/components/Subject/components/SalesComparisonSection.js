@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { EditableField } from './FormComponents';
 import { Tooltip, IconButton, Paper, Box, Typography, Table, TableBody, TableCell, TableContainer, TableHead, TableRow } from '@mui/material';
 import { getOpinionOfMarketValue, getComparableSalesPrices, evaluateBracketing, getSubjectExpectedActualAge } from '../../../validations/salesComparisonValidation';
+import { isPositiveAdu, getAduFileCheckValue, isUnitsAccessoryChecked, isAduLabel } from '../../../validations/improvementsValidation';
 import LibraryBooksIcon from '@mui/icons-material/LibraryBooks';
 
 
@@ -130,13 +131,20 @@ const SalesComparisonSection = ({
       }
     });
 
+    const isAduYes = isPositiveAdu(getAduFileCheckValue(fullData)) || isUnitsAccessoryChecked(fullData);
+
     // Check which candidate rows are already in salesGridRows
     const existingKeys = new Set(salesGridRows.map(r => (r.valueKey || r.label || '').trim().toLowerCase()));
 
     // Filter to ONLY those candidates that have extracted non-empty data in Subject or any Comparable Sale
+    // Exception: if ADU is 'Yes', always keep ADU rows even if all cells are blank so the user sees them and any blank errors.
     const extractedCustomRows = uniqueCandidates.filter(cand => {
       const normVal = (cand.valueKey || cand.label || '').trim().toLowerCase();
       if (existingKeys.has(normVal)) return false;
+
+      if (isAduYes && (isAduLabel(cand.label) || isAduLabel(cand.valueKey))) {
+        return true;
+      }
 
       const valKey = cand.valueKey;
       const adjKey = cand.adjustmentKey;
@@ -156,6 +164,14 @@ const SalesComparisonSection = ({
         return String(compVal).trim() !== '' || String(compAdj).trim() !== '';
       });
     });
+
+    if (isAduYes) {
+      const hasAduRowAlready = salesGridRows.some(r => isAduLabel(r?.label) || isAduLabel(r?.valueKey)) ||
+        extractedCustomRows.some(r => isAduLabel(r?.label) || isAduLabel(r?.valueKey));
+      if (!hasAduRowAlready) {
+        extractedCustomRows.push({ label: "ADU", valueKey: "ADU", adjustmentKey: "ADU Adjustment" });
+      }
+    }
 
     if (extractedCustomRows.length === 0) {
       return salesGridRows;

@@ -3371,7 +3371,7 @@ class MapExtractor:
             sketches_data.append(sketch_info)
 
         # Fallback to XML pre-extracted sketches if detect_sketch_pages found none
-        if not sketches_data and is_xml_embedded and refs.get("xml_sketches"):
+        if process_sketches and not sketches_data and is_xml_embedded and refs.get("xml_sketches"):
             sketches_data = refs.get("xml_sketches")
 
         return {

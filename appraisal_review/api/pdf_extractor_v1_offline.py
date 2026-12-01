@@ -3235,9 +3235,20 @@ def classify_and_caption_photo(raw_caption: str, page_text: str, p_idx: int, bbo
 def extract_photos_and_exhibits(doc) -> List[Dict[str, Any]]:
     """
     Extracts all visual photos and exhibits (Subject Front/Rear/Street, Comps, Interior, Maps, Sketches)
-    across multiple pages, determines exact captions from adjacent text bounding boxes,
+    across multiple pages, determines exact captions/labels from adjacent text bounding boxes,
     and encodes them as base64 images for PhotosGallerySection.
     """
+    try:
+        try:
+            from .uad36_photo_engine import extract_uad36_pdf_photos
+        except (ImportError, ValueError):
+            from uad36_photo_engine import extract_uad36_pdf_photos
+        engine_photos = extract_uad36_pdf_photos(doc, dpi=150)
+        if engine_photos:
+            return engine_photos
+    except Exception:
+        pass
+
     extracted_photos: List[Dict[str, Any]] = []
     try:
         for p_idx, page in enumerate(doc):

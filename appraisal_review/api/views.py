@@ -681,6 +681,30 @@ def health(request):
     return Response({"status": "ok"})
 
 
+def _unpack_uad36_zip(zip_path, dest_dir):
+    """Safely extracts a UAD 3.6 ZIP package and returns (xml_path, pdf_path)."""
+    import zipfile
+    xml_path = None
+    pdf_path = None
+    dest_real = os.path.realpath(dest_dir)
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for member in zf.infolist():
+            if member.is_dir() or "__MACOSX" in member.filename:
+                continue
+            target_path = os.path.realpath(os.path.join(dest_dir, member.filename))
+            if not target_path.startswith(dest_real + os.sep) and target_path != dest_real:
+                continue
+            os.makedirs(os.path.dirname(target_path), exist_ok=True)
+            with zf.open(member) as src, open(target_path, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+            low = member.filename.lower()
+            if low.endswith(".xml") and not os.path.basename(low).startswith(".") and xml_path is None:
+                xml_path = target_path
+            elif low.endswith(".pdf") and not os.path.basename(low).startswith(".") and pdf_path is None:
+                pdf_path = target_path
+    return xml_path, pdf_path
+
+
 def _save_temp_file(file, custom_name=None):
     """Helper function to save uploaded file, preserving original filename in a dedicated temp folder."""
     filename = custom_name or getattr(file, "name", None) or "upload.tmp"
@@ -947,13 +971,36 @@ def extract_pdf(request):
             )
         is_xml = file.name.lower().endswith(".xml")
         is_pdf = file.name.lower().endswith(".pdf")
-        if not (is_pdf or is_xml):
+        is_zip = file.name.lower().endswith(".zip")
+        form_type_norm = str(form_type or "").strip().lower()
+        is_v1_form = form_type_norm in ("appraisal version #1", "version 1", "uad 3.6")
+        if is_zip and form_type and not is_v1_form:
             return Response(
-                {"detail": "Only PDF and XML files are supported"},
+                {"detail": "ZIP upload is only supported for Appraisal Version #1"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not (is_pdf or is_xml or is_zip):
+            return Response(
+                {"detail": "Only PDF and XML files are supported" if not is_v1_form else "Only PDF, XML, and ZIP files are supported"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         tmp_path = _save_temp_file(file)
+        zip_companion_pdf = None
+        if is_zip:
+            z_xml, z_pdf = _unpack_uad36_zip(tmp_path, os.path.dirname(tmp_path))
+            if z_xml:
+                tmp_path = z_xml
+                is_xml = True
+                zip_companion_pdf = z_pdf
+            elif z_pdf:
+                tmp_path = z_pdf
+                is_pdf = True
+            else:
+                return Response(
+                    {"detail": "ZIP archive does not contain an XML or PDF appraisal file"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
         try:
             # Parse extracted_data if provided by client
@@ -1067,7 +1114,7 @@ def extract_pdf(request):
             if is_xml:
                 # Save companion PDF if provided by client or in request
                 companion_pdf = request.FILES.get("companion_pdf") or request.FILES.get("pdf_file")
-                companion_pdf_path = None
+                companion_pdf_path = zip_companion_pdf
                 if companion_pdf:
                     try:
                         c_dir = os.path.dirname(tmp_path)
@@ -1094,6 +1141,7 @@ def extract_pdf(request):
                         os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                         os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
                         os.path.dirname(os.path.abspath(tmp_path)),
+                        os.path.join(os.path.expanduser("~"), "Downloads"),
                     ]
                     for sdir in search_dirs:
                         if not sdir or not os.path.isdir(sdir):
@@ -1302,7 +1350,7 @@ def compare_pdf_to_xml(request):
         else:
             pdf_data = extract_fields_from_pdf_offline(pdf_tmp_path)
 
-        xml_data = extract_fields_from_xml(xml_tmp_path)
+        xml_data = extract_fields_from_xml(xml_tmp_path, companion_pdf_path=pdf_tmp_path)
 
         pdf_fields = pdf_data.get("fields", {})
         xml_fields = xml_data.get("fields", {})
@@ -1369,8 +1417,6 @@ def compare_pdf_to_xml(request):
     finally:
         if pdf_tmp_path and os.path.exists(pdf_tmp_path):
             os.remove(pdf_tmp_path)
-        if old_tmp_path and os.path.exists(old_tmp_path):
-            os.remove(old_tmp_path)
         if xml_tmp_path and os.path.exists(xml_tmp_path):
             os.remove(xml_tmp_path)
 
@@ -1719,6 +1765,12 @@ def extract_photos_view(request):
     tmp_companion_path = None
     if uploaded_file:
         tmp_path = _save_temp_file(uploaded_file)
+        if tmp_path.lower().endswith(".zip"):
+            z_xml, z_pdf = _unpack_uad36_zip(tmp_path, os.path.dirname(tmp_path))
+            if z_xml:
+                tmp_path = z_xml
+            if z_pdf and not tmp_companion_path:
+                tmp_companion_path = z_pdf
         if companion_file:
             try:
                 temp_dir = os.path.dirname(tmp_path)
@@ -1733,6 +1785,19 @@ def extract_photos_view(request):
                     shutil.copyfile(tmp_companion_path, alt_path)
             except Exception as c_err:
                 logger.warning(f"Could not save companion PDF for photo extraction: {c_err}")
+        elif getattr(uploaded_file, "name", None):
+            orig_stem = os.path.splitext(os.path.basename(uploaded_file.name))[0]
+            for sdir in [
+                os.path.dirname(os.path.abspath(tmp_path)),
+                os.getcwd(),
+                os.path.join(os.path.expanduser("~"), "Downloads"),
+            ]:
+                if not sdir or not os.path.isdir(sdir):
+                    continue
+                cand = os.path.join(sdir, f"{orig_stem}.pdf")
+                if os.path.exists(cand):
+                    tmp_companion_path = cand
+                    break
     else:
         tmp_path = file_path
         if not tmp_path or not os.path.exists(tmp_path):
@@ -2133,6 +2198,7 @@ def extract_hud_ocr_view(request):
                         os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                         os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
                         os.path.dirname(os.path.abspath(tmp_path)),
+                        os.path.join(os.path.expanduser("~"), "Downloads"),
                     ]
                     for sdir in search_dirs:
                         if not sdir or not os.path.isdir(sdir):

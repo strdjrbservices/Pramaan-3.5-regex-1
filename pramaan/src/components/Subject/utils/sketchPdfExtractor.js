@@ -20,12 +20,14 @@ export const LEVEL_PATTERNS = [
   { regex: /\blower\s*level\b/i, name: 'Lower Level' },
   { regex: /\bmain\s*level\b/i, name: 'Main Level' },
   { regex: /\bupper\s*level\b/i, name: 'Upper Level' },
-  { regex: /\b(?:first|1st)\s*(?:floor|flcor|level)\b/i, name: '1st Floor' },
-  { regex: /\b(?:second|2nd)\s*(?:floor|flcor|foor|level)\b/i, name: '2nd Floor' },
-  { regex: /\b(?:third|3rd)\s*(?:floor|flcor|level)\b/i, name: '3rd Floor' },
-  { regex: /\b(?:fourth|4th)\s*(?:floor|flcor|level)\b/i, name: '4th Floor' },
+  { regex: /\b(?:first|1st)\s*(?:floor|flcor|level)\b|\b(?:floor|flr|lvl|level)\s*1\b/i, name: '1st Floor' },
+  { regex: /\b(?:second|2nd)\s*(?:floor|flcor|foor|level)\b|\b(?:floor|flr|lvl|level)\s*2\b/i, name: '2nd Floor' },
+  { regex: /\b(?:third|3rd)\s*(?:floor|flcor|level)\b|\b(?:floor|flr|lvl|level)\s*3\b/i, name: '3rd Floor' },
+  { regex: /\b(?:fourth|4th)\s*(?:floor|flcor|level)\b|\b(?:floor|flr|lvl|level)\s*4\b/i, name: '4th Floor' },
   { regex: /\bbasement\b/i, name: 'Basement' },
-  { regex: /\battic\b/i, name: 'Attic' }
+  { regex: /\battic\b/i, name: 'Attic' },
+  { regex: /\b(?:adu|a\.d\.u\.|accessory\s+dwelling(?:\s+unit)?|accessory\s+unit|guest\s+house|in[\s-]*law\s+suite)\b/i, name: 'ADU' },
+  { regex: /\b(?:\d+\s*car\s*(?:attached|detached)?\s*)?garage\b|\bcarport\b/i, name: 'Garage' }
 ];
 
 export const CATEGORY_RULES = {
@@ -58,11 +60,12 @@ export const CATEGORY_RULES = {
     { regex: /(?<!fin\s)(?<!finished\s)(?<!unfin\s)(?<!unfinished\s)\b(?:bth|ba)\s*\d*\b/i, name: 'Bath' }
   ],
   basement: [
-    { regex: /\b(?:fin(?:ished)?\s*(?:basement|base|bsmt|bmst|ba))\b/i, name: 'Finished Basement' },
-    { regex: /\b(?:unfin(?:ished)?\s*(?:basement|base|bsmt|bmst|ba))\b/i, name: 'Unfinished Basement' },
-    { regex: /\b(?:walk[\s-]*out\s*basement|daylight\s*basement|cellar|basement|bsmt)\b/i, name: 'Basement' }
+    { regex: /\b(?:fin(?:ished)?\s*(?:basement|base|bsmt|bmst|ba))\b(?!\s*room)/i, name: 'Finished Basement' },
+    { regex: /\b(?:unfin(?:ished)?\s*(?:basement|base|bsmt|bmst|ba))\b(?!\s*room)/i, name: 'Unfinished Basement' },
+    { regex: /\b(?:walk[\s-]*out\s*basement|daylight\s*basement|cellar|basement|bsmt)\b(?!\s*room)/i, name: 'Basement' }
   ],
   living: [
+    { regex: /\b(?:bsmt|basement)\s*(?:rec\s*)?room\b/i, name: 'Rec Room' },
     { regex: /\b(?:formal\s+)?(?:living(?:\s*room|\s*rm|\s*r|\s*area)?|livira|lr\b|l\/r\b|l\.r\.?)\b/i, name: 'Living Room' },
     { regex: /\b(?:family(?:\s*room|\s*rm|\s*r|\s*area)?|fam(?:\s*room|\s*rm)?|fr\b|f\/r\b)\b/i, name: 'Family Room' },
     { regex: /\bgreat\s*room\b/i, name: 'Great Room' },
@@ -95,7 +98,7 @@ export const CATEGORY_RULES = {
     { regex: /\b(?:un(?:cov(?:ered)?|cvd)\s*deck)\b/i, name: 'Uncovered Deck' },
     { regex: /\b(?:wood(?:en)?|composite|trex)\s*deck\b/i, name: 'Wood Deck' },
     { regex: /\bdeck\b/i, name: 'Deck' },
-    { regex: /\bpatio\b/i, name: 'Patio' },
+    { regex: /\bpati+o+\b/i, name: 'Patio' },
     { regex: /\bbalcony\b/i, name: 'Balcony' },
     { regex: /\b(?:terrace|veranda|lanai)\b/i, name: 'Terrace / Lanai' },
     { regex: /\b(?:courtyard|breezeway)\b/i, name: 'Courtyard / Breezeway' },
@@ -606,7 +609,9 @@ export const parseSketchRooms = (sketchItem, data = null, allData = null) => {
           .replace(/\s+\d+(?:\.\d+)?['"]?\s*[x×]\s*\d+(?:\.\d+)?['"]?$/i, '')
           .trim();
         if (!cleaned || cleaned.length < 2 || cleaned.length > 60 || /^[\d.\s'"x=+\-/]+$/i.test(cleaned)) continue;
-        if (/^(?:borrower|file\s*no|property\s*address|case\s*no|lender|appraiser|client|scale|date|page\s*\d|total\s*sketch|living\s*area|non-living\s*area|gross\s*living\s*area|gla)\b/i.test(cleaned)) continue;
+        if (/^(?:borrower|file\s*no|property\s*address|case\s*no|lender|appraiser|client|scale|date|page\s*\d|total\s*sketch|living\s*area|non-living\s*area|gross\s*living\s*area|gla|city|county|state|zip\s*code|building\s*sketch|serial\s*#|form\s+)/i.test(cleaned)) continue;
+        if (/(?:esign\.|https?:\/\/|\.com\/|\.org\/|serial\s*#|\b(?:llc|inc|corp|mortgage|bank|alamode|clickforms)\b)/i.test(cleaned)) continue;
+        if (/^[A-Z]{2}$/.test(cleaned)) continue;
         const lvlMatch = LEVEL_PATTERNS.find(lp => lp.regex.test(cleaned));
         if (lvlMatch) {
           curLvl = lvlMatch.name;
@@ -624,7 +629,7 @@ export const parseSketchRooms = (sketchItem, data = null, allData = null) => {
             break;
           }
         }
-        const isDynamicLabel = matchedCat || (/[a-zA-Z]{2,}/.test(norm) && norm.split(/\s+/).length <= 8 && !/^\d+\s+[A-Za-z]/.test(norm));
+        const isDynamicLabel = Boolean(matchedCat);
         if (isDynamicLabel) {
           if (!directLabels.includes(norm)) directLabels.push(norm);
           const cat = matchedCat || 'other';
@@ -703,10 +708,21 @@ export const parseSketchRooms = (sketchItem, data = null, allData = null) => {
         hasAny: (bsmtRr + bsmtBr + bsmtFullBa + bsmtHalfBa + bsmtO) > 0
       };
 
+  const LEVEL_ORDER = {
+    'Main Level': 0, '1st Floor': 1, '2nd Floor': 2, '3rd Floor': 3, '4th Floor': 4,
+    'Upper Level': 5, 'Attic': 6, 'Lower Level': 7, 'Basement': 8,
+    'Garage': 9, 'ADU': 10, 'Exterior / Outdoor': 11
+  };
+  const sortedByLevel = {};
+  Object.keys(byLevel)
+    .filter(k => Array.isArray(byLevel[k]) && byLevel[k].length > 0)
+    .sort((a, b) => (LEVEL_ORDER[a] ?? 99) - (LEVEL_ORDER[b] ?? 99) || a.localeCompare(b))
+    .forEach(k => { sortedByLevel[k] = byLevel[k]; });
+
   return {
     labels: uniqueLabels,
     byCategory,
-    byLevel,
+    byLevel: sortedByLevel,
     summary: {
       bedroom_count: bedCount,
       bathroom_count: bathCount,

@@ -77,17 +77,31 @@ export const isUnitsAccessoryChecked = (data = {}, textVal = null) => {
     return isPositiveAdu(accUnitRaw) || isOneWithAccessoryUnit(accUnitRaw);
 };
 
-export const isAduPresentInSalesGrid = (data = {}) => {
-    if (!data || typeof data !== 'object') return false;
+export const isAduLabel = (lbl) => {
+    if (!lbl) return false;
+    const s = String(lbl).trim().toLowerCase();
+    if (s === 'adu file check' || s === 'adu check') return false;
+    if (s.endsWith('adjustment') || s.endsWith('adj')) return false;
+    return s === 'adu' ||
+        s.includes('accessory unit') ||
+        s.includes('accessory dwelling') ||
+        /\badu\b/i.test(s);
+};
 
-    const isAduLabel = (lbl) => {
-        if (!lbl) return false;
-        const s = String(lbl).trim().toLowerCase();
-        return s === 'adu' ||
-            s.includes('accessory unit') ||
-            s.includes('accessory dwelling') ||
-            /\badu\b/i.test(s);
-    };
+export const getAduSalesGridStatus = (data = {}) => {
+    if (!data || typeof data !== 'object') {
+        return {
+            hasAduRowInGrid: false,
+            hasNonEmptySubjectAdu: false,
+            hasAnyNonEmptyAduValue: false,
+            aduFieldLabel: ''
+        };
+    }
+
+    let hasAduRowInGrid = false;
+    let hasNonEmptySubjectAdu = false;
+    let hasAnyNonEmptyAduValue = false;
+    let aduFieldLabel = '';
 
     // 1. Check custom rows arrays
     const customRows = [
@@ -100,30 +114,37 @@ export const isAduPresentInSalesGrid = (data = {}) => {
         ...(Array.isArray(data?.SALES_GRID?.salesGridRows) ? data.SALES_GRID.salesGridRows : []),
     ];
 
-    if (customRows.some(r => isAduLabel(r?.label) || isAduLabel(r?.valueKey))) {
-        return true;
+    const matchedCustomRow = customRows.find(r => isAduLabel(r?.label) || isAduLabel(r?.valueKey));
+    if (matchedCustomRow) {
+        hasAduRowInGrid = true;
+        aduFieldLabel = matchedCustomRow.label || matchedCustomRow.valueKey || 'ADU';
     }
 
-    // 2. Helper to check if a sales grid column object (Subject or Comp) contains an ADU field
-    const checkObjHasAduField = (obj) => {
-        if (!obj || typeof obj !== 'object') return false;
+    const inspectObj = (obj, isSubjectObj = false) => {
+        if (!obj || typeof obj !== 'object') return;
         for (const [k, v] of Object.entries(obj)) {
             if (isAduLabel(k)) {
+                hasAduRowInGrid = true;
+                if (!aduFieldLabel) aduFieldLabel = k;
                 const valStr = typeof v === 'object' && v !== null ? (v.value ?? v.comment ?? '') : v;
                 if (valStr !== undefined && valStr !== null && String(valStr).trim() !== '') {
-                    return true;
+                    hasAnyNonEmptyAduValue = true;
+                    if (isSubjectObj) {
+                        hasNonEmptySubjectAdu = true;
+                    }
                 }
             }
         }
-        return false;
     };
 
-    // Check Subject in sales grid sources
-    if (checkObjHasAduField(data?.SALES_GRID?.Subject)) return true;
-    if (checkObjHasAduField(data?.['Sales Grid']?.Subject)) return true;
-    if (checkObjHasAduField(data?.SALES_GRID?.subject)) return true;
-    if (checkObjHasAduField(data?.Subject)) return true;
-    if (checkObjHasAduField(data?.SALES_GRID)) return true;
+    // 2. Check Subject in sales grid sources
+    inspectObj(data?.SALES_GRID?.Subject, true);
+    inspectObj(data?.['Sales Grid']?.Subject, true);
+    inspectObj(data?.SALES_GRID?.subject, true);
+    inspectObj(data?.sales_grid?.Subject, true);
+    inspectObj(data?.Subject, true);
+    inspectObj(data?.SUBJECT, true);
+    inspectObj(data?.SALES_GRID, false);
 
     // 3. Check all Comparable Sales
     const gridSources = [data?.SALES_GRID, data?.['Sales Grid'], data];
@@ -131,7 +152,7 @@ export const isAduPresentInSalesGrid = (data = {}) => {
         if (src && typeof src === 'object') {
             for (const [key, compObj] of Object.entries(src)) {
                 if (/^(?:comparable|comp|sale)\s*(?:sale\s*)?#?\d+/i.test(key) || key.startsWith('COMPARABLE SALE')) {
-                    if (checkObjHasAduField(compObj)) return true;
+                    inspectObj(compObj, false);
                 }
             }
         }
@@ -141,11 +162,21 @@ export const isAduPresentInSalesGrid = (data = {}) => {
     const compSales = data?.comparableSales || data?.SALES_GRID?.comparableSales || [];
     if (Array.isArray(compSales)) {
         for (const comp of compSales) {
-            if (checkObjHasAduField(comp)) return true;
+            inspectObj(comp, false);
         }
     }
 
-    return false;
+    return {
+        hasAduRowInGrid,
+        hasNonEmptySubjectAdu,
+        hasAnyNonEmptyAduValue,
+        aduFieldLabel
+    };
+};
+
+export const isAduPresentInSalesGrid = (data = {}) => {
+    const status = getAduSalesGridStatus(data);
+    return status.hasAduRowInGrid && status.hasAnyNonEmptyAduValue;
 };
 
 export const checkAduSalesGridPresence = (field, arg2, arg3, arg4, arg5) => {
@@ -169,24 +200,80 @@ export const checkAduSalesGridPresence = (field, arg2, arg3, arg4, arg5) => {
     const isAduYes = isPositiveAdu(rawAduVal) || isUnitsAccessoryChecked(allData, textVal);
 
     if (isAduYes) {
-        const hasAduInGrid = isAduPresentInSalesGrid(allData);
-        if (hasAduInGrid) {
+        const status = getAduSalesGridStatus(allData);
+        const aduLabel = status.aduFieldLabel || 'ADU';
+        if (!status.hasAduRowInGrid) {
             return {
-                isMatch: true,
+                isError: true,
+                skipBlankFilter: true,
                 section: "Sales Comparison Approach",
                 field: "ADU",
-                message: "Verified: ADU is marked 'Yes' and 'ADU' or 'Accessory Unit' is present in the Sales Comparison Grid."
+                message: "ADU is marked 'Yes', but 'ADU' or 'Accessory Unit' field is not present in the Sales Comparison Grid."
+            };
+        }
+        if (!status.hasNonEmptySubjectAdu) {
+            return {
+                isError: true,
+                skipBlankFilter: true,
+                section: "Sales Comparison Approach",
+                field: aduLabel,
+                message: `ADU is marked 'Yes', and '${aduLabel}' is present in the Sales Comparison Grid, but Subject '${aduLabel}' is blank.`
             };
         }
         return {
-            isError: true,
+            isMatch: true,
             section: "Sales Comparison Approach",
-            field: "ADU",
-            message: "ADU is marked 'Yes', but 'ADU' or 'Accessory Unit' field is not present in the Sales Comparison Grid."
+            field: aduLabel,
+            message: `Verified: ADU is marked 'Yes' and '${aduLabel}' is present in the Sales Comparison Grid.`
         };
     }
 
     return { isMatch: true };
+};
+
+export const checkAduGridCell = (field, arg2, arg3, arg4, arg5) => {
+    if (!isAduLabel(field)) return null;
+
+    let allData = null;
+    let saleName = null;
+    let textVal = null;
+
+    if (arg3 && typeof arg3 === 'object' && !arg3.hasOwnProperty('prototype') && !Array.isArray(arg3)) {
+        allData = arg3;
+        saleName = arg5;
+        if (!saleName && typeof arg4 === 'string') saleName = arg4;
+        if (!saleName && Array.isArray(arg4) && arg4.length > 0) saleName = arg4[0];
+        textVal = arg2;
+    } else {
+        allData = arg2 || {};
+        saleName = arg3;
+        if (typeof arg4 === 'string') saleName = arg4;
+    }
+
+    const isAduYes = isPositiveAdu(getAduFileCheckValue(allData)) || isUnitsAccessoryChecked(allData);
+    if (!isAduYes) return null;
+
+    let val = textVal;
+    if (val === null || val === undefined) {
+        const targetObj = (!saleName || saleName === 'Subject')
+            ? (allData?.SALES_GRID?.Subject || allData?.['Sales Grid']?.Subject || allData?.Subject || {})
+            : (allData?.[saleName] || allData?.SALES_GRID?.[saleName] || {});
+        val = targetObj?.[field] ?? '';
+    }
+    const strVal = typeof val === 'object' && val !== null ? (val.value ?? val.comment ?? '') : val;
+
+    if (String(strVal ?? '').trim() === '') {
+        const prefix = (!saleName || saleName === 'Subject') ? 'Subject' : saleName;
+        return {
+            isError: true,
+            skipBlankFilter: true,
+            section: 'Sales Comparison',
+            field: String(field),
+            message: `ADU is marked 'Yes', so ${prefix} '${field}' in the Sales Comparison Grid cannot be blank.`
+        };
+    }
+
+    return null;
 };
 
 export const checkUnits = (field, text, data = {}) => {

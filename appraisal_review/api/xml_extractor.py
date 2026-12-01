@@ -1900,10 +1900,15 @@ def _detect_form_type_from_xml(root: ET.Element) -> str:
                     break
 
         if is_subject_to:
+            arv_pat = re.compile(
+                r"after[\s-]*repair[\s-]*value|as[\s-]*is\s*(?:&|and)\s*as[\s-]*complete|"
+                r"as[\s-]*is\s+addendum|as[\s-]*is(?:\s+market)?\s+value\s*(?:is|of|:|=)?\s*\$[\d,]+",
+                re.I,
+            )
             has_as_is = False
             for elem in root.iter():
                 for k, v in elem.attrib.items():
-                    if any(phrase in str(v).lower() for phrase in ["as is value", "as-is value", "as is market value", "as-is market value", "as-is addendum"]):
+                    if arv_pat.search(str(v)):
                         has_as_is = True
                         break
                 if has_as_is:
@@ -1916,7 +1921,7 @@ def _detect_form_type_from_xml(root: ET.Element) -> str:
                         pdf_bytes = base64.b64decode(embedded_doc.text.strip())
                         emb_doc = fitz.open(stream=pdf_bytes, filetype="pdf")
                         for p in emb_doc:
-                            if re.search(r"as[\s-]*is\s+value|as[\s-]*is\s+market\s+value|\"as-is\"\s+value|as-is\s+addendum", p.get_text(), re.I):
+                            if arv_pat.search(p.get_text()):
                                 has_as_is = True
                                 break
                     except Exception:
@@ -2883,9 +2888,15 @@ def extract_photos_from_xml(
     if 'MISMOReferenceModelIdentifier="3.6' in xml_text or "Appraisal Version" in xml_text or "<VALUATION_RESPONSE>" in xml_text or "<DEAL_SETS>" in xml_text:
         try:
             try:
-                from .uad36_extractor import extract_photos_from_uad36_xml
+                from .uad36_photo_engine import extract_photos_from_uad36_xml
             except (ImportError, ValueError):
-                from uad36_extractor import extract_photos_from_uad36_xml
+                try:
+                    from uad36_photo_engine import extract_photos_from_uad36_xml
+                except ImportError:
+                    try:
+                        from .uad36_extractor import extract_photos_from_uad36_xml
+                    except (ImportError, ValueError):
+                        from uad36_extractor import extract_photos_from_uad36_xml
             return extract_photos_from_uad36_xml(
                 xml_path_or_bytes,
                 max_photos=max_photos,
@@ -3094,7 +3105,16 @@ def extract_photos_from_xml(
 
             sk_details = {}
             try:
-                from map_extractor_cli import MapExtractor
+                try:
+                    from map_extractor_cli import MapExtractor
+                except ImportError:
+                    try:
+                        from appraisal_review.map_extractor_cli import MapExtractor
+                    except ImportError:
+                        _parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                        if _parent_dir not in sys.path:
+                            sys.path.insert(0, _parent_dir)
+                        from map_extractor_cli import MapExtractor
                 _ext = MapExtractor(save_images=False)
                 sk_details = _ext.process_sketch_page(page, p_no, "Building Sketch", "xml_embedded_doc")
             except Exception as sk_err:
@@ -3121,7 +3141,7 @@ def extract_photos_from_xml(
             photo_count += 1
             continue
 
-        img_infos = page.get_image_info(xrefs=True)
+        img_infos = page.get_image_info(hashes=False, xrefs=True)
         if not img_infos:
             continue
 
@@ -3347,8 +3367,8 @@ def extract_photos_from_xml(
                             best_label = cand_lbl
                             break
 
-            # Check Layout F: Targeted OCR force fallback for rasterized/scanned label strips
-            if not best_label and include_images and cv2 is not None and np is not None:
+            # Check Layout F: Targeted OCR force fallback only for scanned/rasterized pages with no vector text
+            if not best_label and include_images and len(page_words) < 5 and cv2 is not None and np is not None:
                 try:
                     if ocr_extractor is None:
                         try:
@@ -3488,9 +3508,15 @@ def extract_photos_from_xml(
             ])):
                 comp_meta = extract_comp_photo_metadata(page, frame, body_blocks, reference_records=reference_records)
                 if comp_meta.get("category") and comp_meta.get("category") != "General":
-                    category = comp_meta["category"]
-                if comp_meta.get("title"):
-                    best_label = comp_meta["title"]
+                    if not (has_explicit_label and category == "Interior" and comp_meta.get("category") == "Subject"):
+                        category = comp_meta["category"]
+                comp_title = comp_meta.get("title") or ""
+                if comp_title:
+                    # Preserve specific Subject/Interior room & feature labels (e.g. "Living Room", "Kitchen", "Furnace")
+                    # instead of overwriting them with generic "Subject Photo - <address>"
+                    is_generic_subj_title = comp_title.lower().startswith("subject photo")
+                    if comp_meta.get("category") in ("Comparable", "Rental") or not has_explicit_label or not is_generic_subj_title:
+                        best_label = comp_title
 
             # Check Mandatory Subject View
             mand_res = classify_subject_view_label(best_label, page_context=raw_text[:300])
@@ -6155,7 +6181,7 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
             for page in pdf_doc:
                 pt = page.get_text() or ""
                 if "USPAP" in pt.upper() or "APPRAISAL AND REPORT IDENTIFICATION" in pt.upper() or "APPRAISER:" in pt.upper():
-                    for img_info in page.get_image_info(xrefs=True):
+                    for img_info in page.get_image_info(hashes=False, xrefs=True):
                         bbox = img_info.get("bbox", ())
                         if bbox and len(bbox) >= 4 and bbox[1] > 700:
                             xref = img_info.get("xref")
@@ -9895,7 +9921,7 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
     fields["GLA Photo Count"] = photo_room_counts["gla_display"]
     fields["Total Rooms Photo Count"] = str(photo_room_counts["total_room_count"])
 
-    if "Subject" in clean_data and isinstance(clean_data["Subject"], dict):
+    if isinstance(clean_data.get("Subject"), dict):
         clean_data["Subject"]["photo_room_counts"] = photo_room_counts
         clean_data["Subject"]["Bedroom Photo Count"] = str(photo_room_counts["bedroom_count"])
         clean_data["Subject"]["Bathroom Photo Count"] = photo_room_counts["bathroom_display"]
@@ -10281,12 +10307,8 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         if x_path:
             is_arv, conf, _ = ARVAsIsEngine.is_arv_as_is_report(x_path, xml_tree=tree)
         else:
-            # Check XML tree
-            cond_node = tree.find(".//RECONCILIATION")
-            if cond_node is not None:
-                c_type = cond_node.get("_ConditionType", "")
-                if c_type in ["SubjectToCompletion", "SubjectToRepairs"]:
-                    is_arv = True
+            # Check XML tree for explicit As-Is/ARV valuation content (not merely SubjectToRepairs/Completion)
+            is_arv = (form_type == "1004 Subject-To ARV w/ As-Is")
 
         if is_arv:
             form_type = "1004 Subject-To ARV w/ As-Is"

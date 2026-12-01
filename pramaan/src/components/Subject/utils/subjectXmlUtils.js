@@ -66,21 +66,24 @@ export const detectFormTypeFromXmlString = (xmlString) => {
       return '203k-FHA';
     }
     if (combined.includes('1004') || combined.includes('URAR') || combined.includes('FRE70')) {
+      // Strip base64 <DOCUMENT>/<EMBEDDED_FILE> payloads before text keyword matching
+      const xmlNoBinary = xmlString.replace(/<(?:DOCUMENT|EMBEDDED_FILE)\b[^>]*>[\s\S]*?<\/(?:DOCUMENT|EMBEDDED_FILE)>/gi, '');
+
       const isSubjectTo =
-        xmlString.includes('SubjectToCompletion') ||
-        xmlString.includes('SubjectToRepairs') ||
-        /subject\s+to\s+completion/i.test(xmlString) ||
-        /subject\s+to\s+the\s+following\s+repairs/i.test(xmlString);
+        xmlNoBinary.includes('SubjectToCompletion') ||
+        xmlNoBinary.includes('SubjectToRepairs') ||
+        /subject\s+to\s+completion/i.test(xmlNoBinary) ||
+        /subject\s+to\s+the\s+following\s+repairs/i.test(xmlNoBinary);
 
       const isAsIsOrArv =
-        /as[\s_-]*is["'\s]+(?:market\s+)?value/i.test(xmlString) ||
-        /"as[\s_-]*is"\s*(?:market\s+)?value/i.test(xmlString) ||
-        /as[\s_-]*is\s*(?:&|and)\s*as[\s_-]*complete/i.test(xmlString) ||
-        /as[\s_-]*is\s*addendum/i.test(xmlString) ||
-        /\barv\b/i.test(xmlString) ||
-        /after\s*repair\s*value/i.test(xmlString);
+        /as[\s_-]*is["'\s]+(?:market\s+)?value/i.test(xmlNoBinary) ||
+        /"as[\s_-]*is"\s*(?:market\s+)?value/i.test(xmlNoBinary) ||
+        /as[\s_-]*is\s*(?:&|and)\s*as[\s_-]*complete/i.test(xmlNoBinary) ||
+        /as[\s_-]*is\s*addendum/i.test(xmlNoBinary) ||
+        /\barv\b/i.test(xmlNoBinary) ||
+        /after\s*repair\s*value/i.test(xmlNoBinary);
 
-      if (isSubjectTo || isAsIsOrArv) {
+      if (isSubjectTo && isAsIsOrArv) {
         return '1004 Subject-To ARV w/ As-Is';
       }
       return has1007 ? '1004 + 1007' : '1004';

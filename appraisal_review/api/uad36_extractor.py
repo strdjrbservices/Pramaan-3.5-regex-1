@@ -14,6 +14,21 @@ except ImportError:
         fitz = None
 
 try:
+    from .uad36_photo_engine import (
+        extract_photos_from_uad36_xml as _engine_extract_photos_from_uad36_xml,
+        _generate_photo_svg_preview as _engine_generate_photo_svg_preview,
+    )
+except (ImportError, ValueError):
+    try:
+        from uad36_photo_engine import (
+            extract_photos_from_uad36_xml as _engine_extract_photos_from_uad36_xml,
+            _generate_photo_svg_preview as _engine_generate_photo_svg_preview,
+        )
+    except Exception:
+        _engine_extract_photos_from_uad36_xml = None
+        _engine_generate_photo_svg_preview = None
+
+try:
     from .pdf_extractor_v1_offline import extract_photos_and_exhibits
 except (ImportError, ValueError):
     try:
@@ -255,6 +270,15 @@ def extract_photos_from_uad36_xml(
     reference_records: Optional[Dict[str, Any]] = None,
     companion_pdf_path: Optional[str] = None
 ) -> List[Dict[str, Any]]:
+    if _engine_extract_photos_from_uad36_xml is not None:
+        return _engine_extract_photos_from_uad36_xml(
+            xml_path_or_bytes,
+            max_photos=max_photos,
+            dpi=dpi,
+            include_images=include_images,
+            reference_records=reference_records,
+            companion_pdf_path=companion_pdf_path,
+        )
     """
     Extracts all visual photos, exhibits, building sketches, and maps from a UAD 3.6 XML appraisal report.
     Resolves:
@@ -2715,6 +2739,99 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
                     subject_data["Smoke detector comment"] = smk_comm
                     improvements_data["Smoke detector comment"] = smk_comm
 
+    # -------------------------------------------------------------
+    # UAD 3.6 Validation Checks (ANSI, Exposure, Prior Service, E&O, Invoice)
+    # -------------------------------------------------------------
+    # 1. ANSI Measurement Standard
+    meas_std = ""
+    for el in root.iter():
+        if _local_tag(el) == "MeasurementStandardPublisherType" and el.text:
+            meas_std = el.text.strip()
+            break
+    if meas_std:
+        ansi_val = "ANSI (American National Standards Institute)" if "american" in meas_std.lower() or "ansi" in meas_std.lower() else meas_std
+        combined_fields["ANSI"] = ansi_val
+        subject_data["ANSI"] = ansi_val
+        improvements_data["ANSI"] = ansi_val
+
+    # 2. Exposure Comment
+    exp_low = ""
+    exp_high = ""
+    exp_type = ""
+    for el in root.iter():
+        t_el = _local_tag(el)
+        if t_el == "MarketingOrExposureLowRangeDaysCount" and el.text:
+            exp_low = el.text.strip()
+        elif t_el == "MarketingOrExposureHighRangeDaysCount" and el.text:
+            exp_high = el.text.strip()
+        elif t_el == "MarketingOrExposureTimeType" and el.text:
+            exp_type = el.text.strip()
+    if exp_low or exp_high:
+        range_str = f"{exp_low}-{exp_high} days" if (exp_low and exp_high) else f"{exp_low or exp_high} days"
+        exp_val = f"Reasonable Exposure Time: {range_str}"
+        combined_fields["Exposure Comment"] = exp_val
+        combined_fields["Exposure comment"] = exp_val
+        subject_data["Exposure Comment"] = exp_val
+        reconciliation_data["Reasonable Exposure Time"] = range_str
+
+    # 3. Prior Service Comment (3-Year Disclosure)
+    prior_ind = ""
+    for el in root.iter():
+        if _local_tag(el) == "AppraiserPriorServicesPerformedIndicator" and el.text:
+            prior_ind = el.text.strip().lower()
+            break
+    if prior_ind in ("false", "no", "0"):
+        prior_val = "I have not performed any services regarding the subject property within the three years preceding this assignment."
+    elif prior_ind in ("true", "yes", "1"):
+        prior_val = "I have performed services regarding the subject property within the three years preceding this assignment."
+    else:
+        prior_val = ""
+    if prior_val:
+        combined_fields["Prior Service Comment"] = prior_val
+        combined_fields["Prior service comment"] = prior_val
+        subject_data["Prior Service Comment"] = prior_val
+        reconciliation_data["Prior Service Comment"] = prior_val
+
+    # 4. E&O Insurance & Invoice detection from extracted_photos
+    eo_photo = next(
+        (
+            p for p in (extracted_photos or [])
+            if (p.get("category") or "").lower() == "e&o insurance"
+            or any(k in (p.get("caption") or p.get("label") or "").lower() for k in ["e&o", "e & o", "errors & omissions", "errors and omissions", "insurance certificate"])
+        ),
+        None,
+    )
+    if eo_photo:
+        eo_page = eo_photo.get("page", "")
+        combined_fields["E&O"] = "Present"
+        combined_fields["E&O Present"] = "Present"
+        combined_fields["E&O Attached"] = "Yes"
+        combined_fields["has_eo"] = True
+        if eo_page:
+            combined_fields["E&O Page"] = str(eo_page)
+        reconciliation_data["E&O"] = "Present"
+        reconciliation_data["E&O Present"] = "Present"
+        reconciliation_data["E&O Attached"] = "Yes"
+        reconciliation_data["has_eo"] = True
+
+    inv_photo = next(
+        (
+            p for p in (extracted_photos or [])
+            if (p.get("category") or "").lower() == "invoice"
+            or "invoice" in (p.get("caption") or p.get("label") or "").lower()
+        ),
+        None,
+    )
+    if inv_photo:
+        combined_fields["Invoice Attached"] = "Yes"
+        combined_fields["Invoice Present"] = "Present"
+        reconciliation_data["Invoice Attached"] = "Yes"
+        reconciliation_data["Invoice Present"] = "Present"
+        subject_data["Invoice Attached"] = "Yes"
+    else:
+        combined_fields.setdefault("Invoice Attached", "No")
+        combined_fields.setdefault("Invoice Present", "Absent")
+
     combined_fields["EXTRACTED_PHOTOS"] = extracted_photos
     combined_fields["extracted_photos"] = extracted_photos
     combined_fields["MANDATORY_SUBJECT_PHOTOS"] = mandatory_subject_photos
@@ -2941,7 +3058,12 @@ def build_map_exhibits_analysis_from_uad36(
             matched_g = next((rc for rc in rental_comps if rc["comp_num"] == c_num), None)
             comp_photos.append({
                 "comp_num": c_num,
+                "comp_number": c_num,
                 "label": f"Rental Comp #{c_num}",
+                "title": cp.get("title") or f"Rental Comp #{c_num}",
+                "caption": cp.get("caption") or f"Rental Comp #{c_num}",
+                "category": "Rental",
+                "is_rental": True,
                 "item_type": "Rental",
                 "street": cp.get("address") or (matched_g.get("street") if matched_g else ""),
                 "address": cp.get("address") or (matched_g.get("address") if matched_g else ""),
@@ -2956,7 +3078,12 @@ def build_map_exhibits_analysis_from_uad36(
             matched_g = next((sc for sc in sales_comps if sc["comp_num"] == c_num), None)
             comp_photos.append({
                 "comp_num": c_num,
+                "comp_number": c_num,
                 "label": f"Comparable Sale #{c_num}",
+                "title": cp.get("title") or f"Comparable Sale #{c_num}",
+                "caption": cp.get("caption") or f"Comparable Sale #{c_num}",
+                "category": "Comparable",
+                "is_rental": False,
                 "item_type": "Comparable",
                 "street": cp.get("address") or (matched_g.get("street") if matched_g else ""),
                 "address": cp.get("address") or (matched_g.get("address") if matched_g else ""),
@@ -2989,7 +3116,7 @@ def build_map_exhibits_analysis_from_uad36(
     comp_pins: List[Dict[str, Any]] = []
     for sc in sales_comps:
         c_num = sc["comp_num"]
-        matched_p = next((p for p in comp_photos if p["comp_num"] == c_num), None)
+        matched_p = next((p for p in comp_photos if p["comp_num"] == c_num and p.get("item_type") != "Rental"), None)
         pin = {
             "item_type": "Comparable",
             "label": f"Comparable #{c_num}",
@@ -3022,6 +3149,7 @@ def build_map_exhibits_analysis_from_uad36(
         loc_r_pins = []
         if rental_comps:
             for rc in rental_comps:
+                matched_rp = next((p for p in comp_photos if p["comp_num"] == rc["comp_num"] and p.get("item_type") == "Rental"), None)
                 loc_r_pins.append({
                     "item_type": "Rental",
                     "label": f"Rental #{rc['comp_num']}",
@@ -3036,6 +3164,7 @@ def build_map_exhibits_analysis_from_uad36(
                     "page_number": loc_page,
                     "source_file": file_name,
                     "grid_data": rc["grid_data"],
+                    "photo_data": matched_rp,
                     "status": "Verified from Rental Schedule"
                 })
 
@@ -3092,6 +3221,7 @@ def build_map_exhibits_analysis_from_uad36(
             r_pins = []
             if is_rental_map:
                 for rc in rental_comps:
+                    matched_rp = next((p for p in comp_photos if p["comp_num"] == rc["comp_num"] and p.get("item_type") == "Rental"), None)
                     r_pins.append({
                         "item_type": "Rental",
                         "label": f"Rental #{rc['comp_num']}",
@@ -3106,6 +3236,7 @@ def build_map_exhibits_analysis_from_uad36(
                         "page_number": om_page,
                         "source_file": file_name,
                         "grid_data": rc["grid_data"],
+                        "photo_data": matched_rp,
                         "status": "Verified from Rental Schedule"
                     })
 

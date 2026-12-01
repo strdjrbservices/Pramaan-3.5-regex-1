@@ -387,12 +387,28 @@ const getComparablePhotoData = (compInfo, compIndex, scanResult, allData, data) 
   
   const allCandidatePhotos = [
     ...(compPhotosList || []).filter(Boolean),
-    ...allPhotos.filter(p => p && (p.category === 'Comparable' || p.category === 'Rental' || (p.comp_number && p.address) || p.sale_price || p.rent_amount || p.monthly_rent))
+    ...allPhotos.filter(p => p && (
+      p.category === 'Comparable' ||
+      p.category === 'Comparable property' ||
+      p.category === 'Rental' ||
+      p.category === 'Rental property' ||
+      p.is_rental ||
+      ((p.comp_number || p.comp_num) && p.address) ||
+      p.sale_price ||
+      p.rent_amount ||
+      p.monthly_rent
+    ))
   ];
 
   const compPhotos = allCandidatePhotos.filter(p => {
     if (!p) return false;
-    const pIsRental = p.category === 'Rental' || p.is_rental || /rental/i.test(p.title || '') || /rental/i.test(p.caption || '');
+    const pIsRental = p.category === 'Rental' ||
+      p.category === 'Rental property' ||
+      p.item_type === 'Rental' ||
+      p.is_rental ||
+      /rental/i.test(p.title || '') ||
+      /rental/i.test(p.caption || '') ||
+      /rental/i.test(p.label || '');
     return isRental ? pIsRental : !pIsRental;
   });
 
@@ -2412,7 +2428,7 @@ export const MapAndSketchExhibitsSection = ({
               }
             });
 
-            const newSketches = result.sketches || [];
+            const newSketches = stage.key === 'building_sketch' ? (result.sketches || []) : [];
             const hasRealNew = newSketches.some(ns => ns.page_number > 1 || !ns.is_vector_exhibit);
             const existingSketches = (prev?.sketches || []).filter(s => {
               if (hasRealNew && (s.is_vector_exhibit || s.page_number === 1)) return false;
@@ -2422,7 +2438,12 @@ export const MapAndSketchExhibitsSection = ({
             newSketches.forEach(ns => {
               const idx = mergedSketches.findIndex(s => s.page_number === ns.page_number);
               if (idx >= 0) {
-                mergedSketches[idx] = ns;
+                const existing = mergedSketches[idx];
+                const newScore = (ns.room_labels?.length || 0) + (ns.areas?.length || 0) * 2;
+                const oldScore = (existing.room_labels?.length || 0) + (existing.areas?.length || 0) * 2;
+                if (newScore >= oldScore || !existing.image_preview) {
+                  mergedSketches[idx] = ns;
+                }
               } else {
                 mergedSketches.push(ns);
               }
