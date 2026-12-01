@@ -50,9 +50,13 @@ except ImportError:
         fitz: Any = None
 
 import warnings
+import threading
 
 # OCR Engines
 _GLOBAL_EASYOCR_READER = None
+_GLOBAL_RAPIDOCR_READER = None
+_EASYOCR_LOCK = threading.Lock()
+_RAPIDOCR_LOCK = threading.Lock()
 
 try:
     with warnings.catch_warnings():
@@ -86,50 +90,77 @@ class MapExtractor:
             os.makedirs(self.images_dir, exist_ok=True)
 
         self._easyocr_reader = None
+        self._rapidocr_reader = None
         self._init_ocr()
 
-    def _init_ocr(self):
-        """Initializes available OCR engine (EasyOCR or PyTesseract). Reuses singleton to avoid memory overhead."""
+    def _get_rapidocr_reader(self):
+        global _GLOBAL_RAPIDOCR_READER
+        if _GLOBAL_RAPIDOCR_READER is None:
+            with _RAPIDOCR_LOCK:
+                if _GLOBAL_RAPIDOCR_READER is None:
+                    try:
+                        from rapidocr_onnxruntime import RapidOCR
+                        _GLOBAL_RAPIDOCR_READER = RapidOCR()
+                    except Exception:
+                        _GLOBAL_RAPIDOCR_READER = False
+        return _GLOBAL_RAPIDOCR_READER if _GLOBAL_RAPIDOCR_READER is not False else None
+
+    def _get_easyocr_reader(self):
         global _GLOBAL_EASYOCR_READER
-        if self.ocr_engine_type in ["auto", "easyocr"] and easyocr is not None:
-            try:
+        if _GLOBAL_EASYOCR_READER is None and easyocr is not None:
+            with _EASYOCR_LOCK:
                 if _GLOBAL_EASYOCR_READER is None:
-                    # Look for model weights in local workspace first to work offline and in sandboxed environments
-                    cur_dir = os.path.dirname(os.path.abspath(__file__))
-                    ws_dir = os.path.dirname(cur_dir)
-                    cand_dirs = [
-                        os.path.join(ws_dir, ".easyocr", "model"),
-                        os.path.join(ws_dir, ".easyocr_models"),
-                        os.path.join(os.path.dirname(ws_dir), ".easyocr_models"),
-                        os.path.join(cur_dir, ".easyocr", "model"),
-                        os.path.join(os.getcwd(), ".easyocr", "model"),
-                        os.path.join(os.getcwd(), ".easyocr_models"),
-                        os.path.expanduser(r"~\.EasyOCR\model")
-                    ]
-                    m_dir = next((d for d in cand_dirs if os.path.exists(d)), None)
-                    with warnings.catch_warnings():
-                        warnings.filterwarnings("ignore", category=UserWarning)
-                        warnings.filterwarnings("ignore", category=FutureWarning)
-                        if m_dir:
-                            net_dir = os.path.join(os.path.dirname(m_dir), "user_network")
-                            try:
-                                os.makedirs(net_dir, exist_ok=True)
-                            except Exception:
-                                net_dir = os.path.join(tempfile.gettempdir(), ".easyocr_user_network")
-                                os.makedirs(net_dir, exist_ok=True)
-                            _GLOBAL_EASYOCR_READER = easyocr.Reader(['en'], gpu=False, verbose=False, model_storage_directory=m_dir, user_network_directory=net_dir, download_enabled=False)
-                        else:
-                            temp_u = os.path.join(tempfile.gettempdir(), ".easyocr_user_network")
-                            try:
-                                os.makedirs(temp_u, exist_ok=True)
-                            except Exception:
-                                pass
-                            _GLOBAL_EASYOCR_READER = easyocr.Reader(['en'], gpu=False, verbose=False, user_network_directory=temp_u)
-                self._easyocr_reader = _GLOBAL_EASYOCR_READER
+                    try:
+                        cur_dir = os.path.dirname(os.path.abspath(__file__))
+                        ws_dir = os.path.dirname(cur_dir)
+                        cand_dirs = [
+                            os.path.join(ws_dir, ".easyocr", "model"),
+                            os.path.join(ws_dir, ".easyocr_models"),
+                            os.path.join(os.path.dirname(ws_dir), ".easyocr_models"),
+                            os.path.join(cur_dir, ".easyocr", "model"),
+                            os.path.join(os.getcwd(), ".easyocr", "model"),
+                            os.path.join(os.getcwd(), ".easyocr_models"),
+                            os.path.join(os.path.expanduser("~"), ".EasyOCR", "model"),
+                        ]
+                        m_dir = next((d for d in cand_dirs if os.path.exists(d)), None)
+                        with warnings.catch_warnings():
+                            warnings.filterwarnings("ignore", category=UserWarning)
+                            warnings.filterwarnings("ignore", category=FutureWarning)
+                            if m_dir:
+                                net_dir = os.path.join(os.path.dirname(m_dir), "user_network")
+                                try:
+                                    os.makedirs(net_dir, exist_ok=True)
+                                except Exception:
+                                    net_dir = os.path.join(tempfile.gettempdir(), ".easyocr_user_network")
+                                    os.makedirs(net_dir, exist_ok=True)
+                                _GLOBAL_EASYOCR_READER = easyocr.Reader(['en'], gpu=False, verbose=False, model_storage_directory=m_dir, user_network_directory=net_dir, download_enabled=False)
+                            else:
+                                temp_u = os.path.join(tempfile.gettempdir(), ".easyocr_user_network")
+                                try:
+                                    os.makedirs(temp_u, exist_ok=True)
+                                except Exception:
+                                    pass
+                                _GLOBAL_EASYOCR_READER = easyocr.Reader(['en'], gpu=False, verbose=False, user_network_directory=temp_u)
+                    except Exception as e:
+                        print(f"Notice: EasyOCR initialization warning: {e}")
+                        _GLOBAL_EASYOCR_READER = False
+        return _GLOBAL_EASYOCR_READER if _GLOBAL_EASYOCR_READER is not False else None
+
+    def _init_ocr(self):
+        """Initializes available OCR engine (RapidOCR primary, EasyOCR or PyTesseract fallback). Reuses singleton to avoid memory overhead."""
+        if self.ocr_engine_type == "auto":
+            rapid = self._get_rapidocr_reader()
+            if rapid is not None:
+                self._rapidocr_reader = rapid
+                self.active_engine = "rapidocr"
+                return
+
+        if self.ocr_engine_type in ["auto", "easyocr"] and easyocr is not None:
+            reader = self._get_easyocr_reader()
+            if reader is not None:
+                self._easyocr_reader = reader
                 self.active_engine = "easyocr"
                 return
-            except Exception as e:
-                print(f"Notice: EasyOCR initialization warning: {e}")
 
         # Check PyTesseract
         if pytesseract is not None:
@@ -166,11 +197,43 @@ class MapExtractor:
         else:
             resized = img_bgr
 
-        # 1. Try EasyOCR if available
-        if self.active_engine == "easyocr" and self._easyocr_reader is not None:
+        # 1. Try RapidOCR (fast ONNX CPU) if available
+        if self._rapidocr_reader is not None:
+            try:
+                res, _ = self._rapidocr_reader(resized)
+                results = []
+                if res:
+                    for item in res:
+                        if len(item) >= 3:
+                            txt_clean = str(item[1]).strip()
+                            if txt_clean:
+                                results.append((txt_clean, float(item[2])))
+                if len(results) >= 2:
+                    return results
+                gray = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
+                clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+                enhanced = clahe.apply(gray)
+                res_enh, _ = self._rapidocr_reader(enhanced)
+                enh_results = []
+                if res_enh:
+                    for item in res_enh:
+                        if len(item) >= 3:
+                            txt_clean = str(item[1]).strip()
+                            if txt_clean:
+                                enh_results.append((txt_clean, float(item[2])))
+                if len(enh_results) > len(results):
+                    return enh_results
+                if results:
+                    return results
+            except Exception:
+                pass
+
+        # 2. Try EasyOCR if explicitly requested or RapidOCR returned nothing
+        easy_reader = self._easyocr_reader or (self._get_easyocr_reader() if self.ocr_engine_type == "easyocr" else None)
+        if easy_reader is not None:
             try:
                 rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
-                res = self._easyocr_reader.readtext(rgb)
+                res = easy_reader.readtext(rgb)
                 results = []
                 for _, text, prob in res:
                     txt_clean = text.strip()
@@ -183,7 +246,7 @@ class MapExtractor:
                 gray = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
                 clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
                 enhanced = clahe.apply(gray)
-                res_enh = self._easyocr_reader.readtext(enhanced)
+                res_enh = easy_reader.readtext(enhanced)
                 enh_results = []
                 for _, text, prob in res_enh:
                     txt_clean = text.strip()
@@ -230,11 +293,27 @@ class MapExtractor:
         if img_bgr is None or img_bgr.size == 0:
             return []
 
+        if self._rapidocr_reader is not None:
+            try:
+                res, _ = self._rapidocr_reader(img_bgr)
+                rapid_results = []
+                if res:
+                    for item in res:
+                        if len(item) >= 3:
+                            txt_clean = str(item[1]).strip()
+                            if txt_clean:
+                                rapid_results.append((item[0], txt_clean, float(item[2])))
+                if rapid_results:
+                    return rapid_results
+            except Exception:
+                pass
+
         easy_results = []
-        if self.active_engine == "easyocr" and self._easyocr_reader is not None:
+        easy_reader = self._easyocr_reader or (self._get_easyocr_reader() if self.ocr_engine_type == "easyocr" else None)
+        if easy_reader is not None:
             try:
                 rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
-                res = self._easyocr_reader.readtext(rgb, min_size=10, text_threshold=0.5, low_text=0.3)
+                res = easy_reader.readtext(rgb, min_size=10, text_threshold=0.5, low_text=0.3)
                 for box, text, prob in res:
                     txt_clean = text.strip()
                     if txt_clean:
@@ -1422,7 +1501,7 @@ class MapExtractor:
                 # Run high-DPI OCR on the drawing canvas only for room labels
                 if need_room_ocr:
                     canvas_rect = fitz.Rect(10, 65, page.rect.width - 10, canvas_bottom_y)
-                    canvas_pix = page.get_pixmap(clip=canvas_rect, dpi=300)
+                    canvas_pix = page.get_pixmap(clip=canvas_rect, dpi=200)
                     c_arr = np.frombuffer(canvas_pix.tobytes("jpeg"), np.uint8)
                     c_bgr = cv2.imdecode(c_arr, cv2.IMREAD_COLOR)
                     if c_bgr is not None and c_bgr.size > 0:
