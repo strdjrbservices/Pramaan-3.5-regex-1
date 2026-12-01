@@ -2,6 +2,7 @@ import os
 import io
 import re
 import datetime
+import threading
 import warnings
 from typing import Dict, Any, Optional
 import pymupdf
@@ -14,16 +15,20 @@ warnings.filterwarnings("ignore", category=UserWarning, module="torch.*")
 _EASYOCR_READER = None
 _RAPIDOCR_READER = None
 _PYTESSERACT_AVAILABLE = None
+_EASYOCR_LOCK = threading.Lock()
+_RAPIDOCR_LOCK = threading.Lock()
 
 def get_rapidocr_reader():
     global _RAPIDOCR_READER
     if _RAPIDOCR_READER is None:
-        try:
-            from rapidocr_onnxruntime import RapidOCR
-            _RAPIDOCR_READER = RapidOCR()
-        except Exception as e:
-            print(f"[eo_extractor] RapidOCR unavailable ({e}), will use EasyOCR fallback")
-            _RAPIDOCR_READER = False
+        with _RAPIDOCR_LOCK:
+            if _RAPIDOCR_READER is None:
+                try:
+                    from rapidocr_onnxruntime import RapidOCR
+                    _RAPIDOCR_READER = RapidOCR()
+                except Exception as e:
+                    print(f"[eo_extractor] RapidOCR unavailable ({e}), will use EasyOCR fallback")
+                    _RAPIDOCR_READER = False
     return _RAPIDOCR_READER if _RAPIDOCR_READER is not False else None
 
 def _run_ocr_boxes(img_np) -> list:
@@ -92,31 +97,33 @@ def _get_pytesseract():
 def get_easyocr_reader():
     global _EASYOCR_READER
     if _EASYOCR_READER is None:
-        try:
-            import easyocr
-            cur_dir = os.path.dirname(os.path.abspath(__file__))
-            ws_dir = os.path.dirname(os.path.dirname(cur_dir))
-            cand_dirs = [
-                os.path.join(ws_dir, ".easyocr_models"),
-                os.path.join(os.getcwd(), ".easyocr_models"),
-                os.path.join(ws_dir, ".easyocr", "model"),
-                os.path.join(os.path.dirname(cur_dir), ".easyocr", "model"),
-                os.path.join(os.getcwd(), ".easyocr", "model"),
-                os.path.expanduser(r"~\.EasyOCR\model")
-            ]
-            m_dir = next((d for d in cand_dirs if os.path.exists(d)), None)
-            if m_dir:
-                net_dir = os.path.join(m_dir, "user_network")
+        with _EASYOCR_LOCK:
+            if _EASYOCR_READER is None:
                 try:
-                    os.makedirs(net_dir, exist_ok=True)
-                except Exception:
-                    pass
-                _EASYOCR_READER = easyocr.Reader(['en'], gpu=False, model_storage_directory=m_dir, user_network_directory=net_dir if os.path.exists(net_dir) else None, download_enabled=False)
-            else:
-                _EASYOCR_READER = easyocr.Reader(['en'], gpu=False)
-        except Exception as e:
-            print(f"[eo_extractor] Error initializing EasyOCR: {e}")
-            _EASYOCR_READER = False
+                    import easyocr
+                    cur_dir = os.path.dirname(os.path.abspath(__file__))
+                    ws_dir = os.path.dirname(os.path.dirname(cur_dir))
+                    cand_dirs = [
+                        os.path.join(ws_dir, ".easyocr_models"),
+                        os.path.join(os.getcwd(), ".easyocr_models"),
+                        os.path.join(ws_dir, ".easyocr", "model"),
+                        os.path.join(os.path.dirname(cur_dir), ".easyocr", "model"),
+                        os.path.join(os.getcwd(), ".easyocr", "model"),
+                        os.path.join(os.path.expanduser("~"), ".EasyOCR", "model"),
+                    ]
+                    m_dir = next((d for d in cand_dirs if os.path.exists(d)), None)
+                    if m_dir:
+                        net_dir = os.path.join(m_dir, "user_network")
+                        try:
+                            os.makedirs(net_dir, exist_ok=True)
+                        except Exception:
+                            pass
+                        _EASYOCR_READER = easyocr.Reader(['en'], gpu=False, model_storage_directory=m_dir, user_network_directory=net_dir if os.path.exists(net_dir) else None, download_enabled=False)
+                    else:
+                        _EASYOCR_READER = easyocr.Reader(['en'], gpu=False)
+                except Exception as e:
+                    print(f"[eo_extractor] Error initializing EasyOCR: {e}")
+                    _EASYOCR_READER = False
     return _EASYOCR_READER if _EASYOCR_READER is not False else None
 
 
@@ -1019,13 +1026,12 @@ def extract_eo_copy_data(page, p_no: int, use_ocr: bool = True, appraiser_hint: 
         not res.get("E&O Limit")
     )
     if use_ocr and needs_ocr and len(page.get_images()) > 0:
-        reader = get_easyocr_reader()
-        pytess = _get_pytesseract()
-        if reader is not None:
-            try:
-                pix = page.get_pixmap(dpi=200)
-                img = Image.open(io.BytesIO(pix.tobytes("png")))
-                ocr_boxes = reader.readtext(np.array(img), detail=1)
+        ocr_boxes = []
+        try:
+            pix = page.get_pixmap(dpi=200)
+            img = Image.open(io.BytesIO(pix.tobytes("png")))
+            ocr_boxes = _run_ocr_boxes(np.array(img))
+            if ocr_boxes:
                 spatial_ocr_text = _reconstruct_lines_from_ocr_boxes(ocr_boxes)
                 raw_ocr_text = "\n".join(box_text.strip() for _, box_text, _ in ocr_boxes if box_text.strip())
                 sparse_native = len((raw_text or "").strip()) < 250
@@ -1035,18 +1041,21 @@ def extract_eo_copy_data(page, p_no: int, use_ocr: bool = True, appraiser_hint: 
                         for k, v in ocr_parsed.items():
                             if v and (not res.get(k) or sparse_native):
                                 res[k] = v
-            except Exception as e:
-                print(f"[eo_extractor] OCR error on page {p_no}: {e}")
-        elif pytess is not None:
-            try:
-                pix = page.get_pixmap(dpi=150)
-                img = Image.open(io.BytesIO(pix.tobytes("png")))
-                tess_text = pytess.image_to_string(img)
-                tess_parsed = parse_eo_text(tess_text, appraiser_hint=appraiser_hint)
-                for k, v in tess_parsed.items():
-                    if not res.get(k) and v:
-                        res[k] = v
-            except Exception as e:
-                print(f"[eo_extractor] PyTesseract error on page {p_no}: {e}")
+        except Exception as e:
+            print(f"[eo_extractor] OCR error on page {p_no}: {e}")
+
+        if not ocr_boxes:
+            pytess = _get_pytesseract()
+            if pytess is not None:
+                try:
+                    pix = page.get_pixmap(dpi=150)
+                    img = Image.open(io.BytesIO(pix.tobytes("png")))
+                    tess_text = pytess.image_to_string(img)
+                    tess_parsed = parse_eo_text(tess_text, appraiser_hint=appraiser_hint)
+                    for k, v in tess_parsed.items():
+                        if not res.get(k) and v:
+                            res[k] = v
+                except Exception as e:
+                    print(f"[eo_extractor] PyTesseract error on page {p_no}: {e}")
 
     return res
