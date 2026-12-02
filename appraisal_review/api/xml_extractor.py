@@ -6,6 +6,7 @@ import base64
 import io
 import tempfile
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 import xml.etree.ElementTree as ET
 from typing import Dict, Any, Optional, Tuple, List
 
@@ -2390,6 +2391,7 @@ def _extract_photos_with_pdfplumber(
         return []
 
     photos = []
+    pending_photo_jobs = []
     photo_count = 0
     try:
         with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
@@ -2992,6 +2994,7 @@ def extract_photos_from_xml(
             pass
 
     photos = []
+    pending_photo_jobs = []
     photo_count = 0
     plumber_doc = None  # Lazy-opened only if PyMuPDF word/block matching misses a label
     ocr_extractor = None  # Lazy-loaded only if vector + pdfplumber matching misses a label
@@ -3123,18 +3126,19 @@ def extract_photos_from_xml(
 
             sk_details = {}
             try:
-                try:
-                    from map_extractor_cli import MapExtractor
-                except ImportError:
+                if ocr_extractor is None:
                     try:
-                        from appraisal_review.map_extractor_cli import MapExtractor
-                    except ImportError:
-                        _parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-                        if _parent_dir not in sys.path:
-                            sys.path.insert(0, _parent_dir)
                         from map_extractor_cli import MapExtractor
-                _ext = MapExtractor(save_images=False)
-                sk_details = _ext.process_sketch_page(page, p_no, "Building Sketch", "xml_embedded_doc")
+                    except ImportError:
+                        try:
+                            from appraisal_review.map_extractor_cli import MapExtractor
+                        except ImportError:
+                            _parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                            if _parent_dir not in sys.path:
+                                sys.path.insert(0, _parent_dir)
+                            from map_extractor_cli import MapExtractor
+                    ocr_extractor = MapExtractor(save_images=False)
+                sk_details = ocr_extractor.process_sketch_page(page, p_no, "Building Sketch", "xml_embedded_doc")
             except Exception as sk_err:
                 pass
 
@@ -3442,7 +3446,21 @@ def extract_photos_from_xml(
                                 best_label = line
                                 break
 
-            # Check Layout D: pdfplumber targeted crop fallback if vector text was fragmented
+            # Check Layout E (fast PyMuPDF word-level & inside-frame caption search) BEFORE pdfplumber
+            if not best_label and page_words:
+                expanded_bands = [
+                    (frame.x0 - 45, frame.y1 - 8, frame.x1 + 45, min(float(page.rect.height), next_row_y0 + 8, frame.y1 + 95)),
+                    (frame.x0 - 45, max(82.0, prev_row_y1 - 8, frame.y0 - 50), frame.x1 + 45, frame.y0 + 8),
+                    (frame.x0 + 2, frame.y1 - frame.height * 0.25, frame.x1 - 2, frame.y1),
+                ]
+                for bx0, by0, bx1, by1 in expanded_bands:
+                    if bx1 > bx0 + 10 and by1 > by0 + 5:
+                        cand_lbl = _extract_words_in_band(page_words, bx0, by0, bx1, by1)
+                        if cand_lbl and not _is_boilerplate_photo_label(cand_lbl):
+                            best_label = cand_lbl
+                            break
+
+            # Check Layout D: pdfplumber targeted crop fallback only if PyMuPDF word matching missed
             if not best_label and pdfplumber is not None and pdf_bytes:
                 try:
                     if plumber_doc is None:
@@ -3468,20 +3486,6 @@ def extract_photos_from_xml(
                                 break
                 except Exception:
                     pass
-
-            # Check Layout E: Expanded word-level & inside-frame caption search (force extraction)
-            if not best_label and page_words:
-                expanded_bands = [
-                    (frame.x0 - 45, frame.y1 - 8, frame.x1 + 45, min(float(page.rect.height), next_row_y0 + 8, frame.y1 + 95)),
-                    (frame.x0 - 45, max(82.0, prev_row_y1 - 8, frame.y0 - 50), frame.x1 + 45, frame.y0 + 8),
-                    (frame.x0 + 2, frame.y1 - frame.height * 0.25, frame.x1 - 2, frame.y1),
-                ]
-                for bx0, by0, bx1, by1 in expanded_bands:
-                    if bx1 > bx0 + 10 and by1 > by0 + 5:
-                        cand_lbl = _extract_words_in_band(page_words, bx0, by0, bx1, by1)
-                        if cand_lbl and not _is_boilerplate_photo_label(cand_lbl):
-                            best_label = cand_lbl
-                            break
 
             # Check Layout F: Targeted OCR force fallback only for scanned/rasterized pages with no vector text
             if not best_label and include_images and len(page_words) < 5 and cv2 is not None and np is not None:
@@ -3578,29 +3582,28 @@ def extract_photos_from_xml(
                     else:
                         best_label = "Additional Exhibit"
 
-            # Render image & run OpenCV quality verification (native xref pixmap when single-xref, else clip pixmap)
+            # Render image pixmaps on main thread; defer OpenCV quality check & JPEG/base64 encoding to ThreadPoolExecutor
             base64_preview = ""
             quality_metrics = None
             w_px, h_px = round(frame.width), round(frame.height)
+            _pix = None
+            _q_pix = None
             if include_images:
                 try:
-                    pix = page.get_pixmap(clip=frame, dpi=dpi)
-                    w_px, h_px = pix.width, pix.height
-                    q_pix = pix
+                    _pix = page.get_pixmap(clip=frame, dpi=dpi)
+                    w_px, h_px = _pix.width, _pix.height
+                    _q_pix = _pix
                     if len(frame_xrefs) == 1 and frame_xrefs[0]:
                         try:
                             native_pix = fitz.Pixmap(doc, frame_xrefs[0])
                             if native_pix.n - native_pix.alpha > 3:
                                 native_pix = fitz.Pixmap(fitz.csRGB, native_pix)
-                            q_pix = native_pix
+                            _q_pix = native_pix
                         except Exception:
-                            q_pix = pix
-                    quality_metrics = _assess_photo_quality(q_pix)
-                    img_bytes = pix.tobytes("jpeg", jpg_quality=70)
-                    b64_enc = base64.b64encode(img_bytes).decode("ascii")
-                    base64_preview = f"data:image/jpeg;base64,{b64_enc}"
+                            _q_pix = _pix
                 except Exception:
-                    pass
+                    _pix = None
+                    _q_pix = None
 
             is_hud_page = any(k in raw_upper for k in [
                 "HUD CERTIFICATION", "HUD PLATE", "DATA PLATE", "COMPLIANCE CERTIFICATE", "HUD CERTIFICATE"
@@ -3713,9 +3716,10 @@ def extract_photos_from_xml(
             # Dynamic sketch extraction directly from the sketch page canvas
             if category in ["Sketch", "Building Sketch"] or "SKETCH" in raw_upper or "FLOOR PLAN" in raw_upper or "FLOORPLAN" in raw_upper:
                 try:
-                    from map_extractor_cli import MapExtractor
-                    _extractor = MapExtractor(save_images=False)
-                    sk_data = _extractor.process_sketch_page(page, p_no, "Building Sketch", "xml_embedded_doc")
+                    if ocr_extractor is None:
+                        from map_extractor_cli import MapExtractor
+                        ocr_extractor = MapExtractor(save_images=False)
+                    sk_data = ocr_extractor.process_sketch_page(page, p_no, "Building Sketch", "xml_embedded_doc")
                     photo_item["category"] = "Building Sketch"
                     photo_item["caption"] = "Building Sketch / Floor Plan"
                     photo_item["gla"] = sk_data.get("gla")
@@ -3757,6 +3761,47 @@ def extract_photos_from_xml(
                     photo_item["caption"] = f"{best_label} - {display_addr}"
 
             photos.append(photo_item)
+            if _pix is not None:
+                pending_photo_jobs.append((photo_item, _pix, _q_pix, (id(frame) in blank_frame_ids), has_explicit_label))
+
+    if pending_photo_jobs:
+        def _process_photo_job(job):
+            itm, px, q_px, frame_is_blank, explicit_lbl = job
+            qm = None
+            b64_prev = ""
+            try:
+                qm = _assess_photo_quality(q_px)
+            except Exception:
+                qm = None
+            try:
+                img_bytes = px.tobytes("jpeg", jpg_quality=70)
+                b64_prev = f"data:image/jpeg;base64,{base64.b64encode(img_bytes).decode('ascii')}"
+            except Exception:
+                b64_prev = ""
+            is_blank = frame_is_blank or bool(qm and qm.get("is_blank"))
+            label_missing = (not is_blank) and (not explicit_lbl)
+            itm["base64_preview"] = b64_prev
+            itm["image_data"] = b64_prev
+            itm["is_blank"] = is_blank
+            itm["is_label_missing"] = label_missing
+            itm["slot_status"] = "EMPTY_SLOT" if is_blank else ("LABELED" if explicit_lbl else "MISSING_LABEL")
+            if is_blank:
+                itm["match_status"] = "empty_slot"
+                itm["match_confidence"] = "low"
+            elif label_missing:
+                itm["match_status"] = "unmatched"
+                itm["match_confidence"] = "low"
+            else:
+                itm.pop("match_status", None)
+                itm.pop("match_confidence", None)
+            if qm:
+                itm["image_quality"] = qm
+
+        if len(pending_photo_jobs) == 1:
+            _process_photo_job(pending_photo_jobs[0])
+        else:
+            with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 2, len(pending_photo_jobs))) as pool:
+                list(pool.map(_process_photo_job, pending_photo_jobs))
 
     # Final pass to ensure all Subject and Interior photos have the verified Subject property address
     sub_ref = (reference_records.get("subject") or {}) if reference_records else {}
