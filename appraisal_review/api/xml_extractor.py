@@ -8170,7 +8170,7 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
                     emb_pdf = cand_pdf
 
                 if not eo_found:
-                    eo_info = extract_eo_insurance_from_doc(cand_pdf, use_ocr=extract_images, appraiser_hint=appraiser_name)
+                    eo_info = extract_eo_insurance_from_doc(cand_pdf, use_ocr=True, appraiser_hint=appraiser_name)
                     if eo_info.get("E&O") == "Present":
                         eo_found = True
                         certification_section["E&O"] = "Present"
@@ -8631,13 +8631,14 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         if isinstance(refs_for_photos, dict) and appraiser_name:
             refs_for_photos["appraiser_name"] = appraiser_name
 
-        extracted_photos = extract_photos_from_xml(
-            xml_path_or_bytes,
-            max_photos=100,
-            dpi=72,
-            include_images=extract_images,
-            reference_records=refs_for_photos
-        )
+        if extract_images:
+            extracted_photos = extract_photos_from_xml(
+                xml_path_or_bytes,
+                max_photos=100,
+                dpi=72,
+                include_images=True,
+                reference_records=refs_for_photos
+            )
         if not water_heater_comment and extracted_photos:
             wh_photo = _extract_water_heater_comment(extracted_photos=extracted_photos)
             if wh_photo:

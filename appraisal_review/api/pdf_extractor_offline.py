@@ -7495,7 +7495,7 @@ def detect_form_pages(doc) -> Dict[str, Any]:
     return indices
 
 
-def extract_fields_from_pdf_offline(pdf_path):
+def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
     """
     100% Offline, Deterministic, Zero-Cloud Form 1004 & Exhibits Extractor.
     Extracts all fields, photos, sketches, and maps in < 0.25 seconds.
@@ -7669,7 +7669,7 @@ def extract_fields_from_pdf_offline(pdf_path):
                         pud_sec["PUD Fees (per year)"] = subj_sec["HOA $"] if subj_sec.get("HOA $") else "Yes"
 
             # Extract Photo Addenda
-            extracted_photos = extract_photos_and_captions(doc, pdf_path)
+            extracted_photos = extract_photos_and_captions(doc, pdf_path) if extract_images else []
 
             # Enrich SALES_GRID and COMPARABLE_RENTAL_DATA with any additional comparables discovered on Photo pages
             if "SALES_GRID" not in data or not isinstance(data["SALES_GRID"], dict):

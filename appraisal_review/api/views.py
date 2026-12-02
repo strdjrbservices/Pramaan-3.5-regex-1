@@ -1110,6 +1110,9 @@ def extract_pdf(request):
             ]):
                 return Response(evaluate_fha_requirements(tmp_path, extracted_data=extracted_data_obj))
 
+            skip_photos = str(request.data.get("skip_photos", "false")).strip().lower() in ("true", "1", "yes")
+            extract_images = not skip_photos
+
             # 7. XML Field Extraction (When not a specialized check request)
             if is_xml:
                 # Save companion PDF if provided by client or in request
@@ -1174,7 +1177,7 @@ def extract_pdf(request):
                 if is_arv_xml:
                     return Response(extract_arv_as_is_full_dataset(tmp_path, companion_pdf_path=companion_pdf_path))
 
-                xml_result = extract_fields_from_xml(tmp_path, companion_pdf_path=companion_pdf_path)
+                xml_result = extract_fields_from_xml(tmp_path, extract_images=extract_images, companion_pdf_path=companion_pdf_path)
                 if xml_result.get("status") == "success":
                     return Response(xml_result)
                 return Response(
@@ -1222,16 +1225,16 @@ def extract_pdf(request):
                         return Response(offline_data)
                 
                 if "VERSION" in form_type_str or "URAR" in form_type_str or form_type_str in ["APPRAISAL VERSION #1", "APPRAISAL VERSION #5", "VERSION 1", "VERSION 5"]:
-                    offline_data = extract_fields_from_pdf_v1_offline(tmp_path)
+                    offline_data = extract_fields_from_pdf_v1_offline(tmp_path, extract_images=extract_images)
                     if offline_data.get("status") == "success":
                         return Response(offline_data)
                 
-                offline_data = extract_fields_from_pdf_offline(tmp_path)
+                offline_data = extract_fields_from_pdf_offline(tmp_path, extract_images=extract_images)
                 if offline_data.get("status") == "success":
                     return Response(offline_data)
 
                 # Auto-fallback to Version 1 / 5 URAR offline if Form 1004 did not match
-                offline_data = extract_fields_from_pdf_v1_offline(tmp_path)
+                offline_data = extract_fields_from_pdf_v1_offline(tmp_path, extract_images=extract_images)
                 if offline_data.get("status") == "success":
                     return Response(offline_data)
 
@@ -1807,13 +1810,28 @@ def extract_photos_view(request):
             )
 
     try:
-        photos = extract_photos_from_xml(
-            tmp_path,
-            max_photos=max_photos,
-            dpi=dpi,
-            include_images=include_images,
-            companion_pdf_path=tmp_companion_path
-        )
+        if tmp_path.lower().endswith(".pdf"):
+            import pymupdf as fitz
+            from .pdf_extractor_offline import extract_photos_and_captions
+            from .pdf_extractor_v1_offline import extract_photos_and_exhibits
+            _doc = fitz.open(tmp_path)
+            try:
+                _p_text = (_doc[0].get_text() if len(_doc) > 0 else "") + (_doc[1].get_text() if len(_doc) > 1 else "")
+                is_v1 = bool(
+                    re.search(r"Appraisal\s+Version\s+(#?\w+)", _p_text, re.IGNORECASE)
+                    or ("Fannie Mae | Freddie Mac" in _p_text and "Uniform Residential Appraisal Report" in _p_text)
+                )
+                photos = extract_photos_and_exhibits(_doc) if is_v1 else extract_photos_and_captions(_doc, tmp_path)
+            finally:
+                _doc.close()
+        else:
+            photos = extract_photos_from_xml(
+                tmp_path,
+                max_photos=max_photos,
+                dpi=dpi,
+                include_images=include_images,
+                companion_pdf_path=tmp_companion_path
+            )
         cats = sorted(list(set(p.get("category", "General") for p in photos)))
         return Response({
             "status": "success",

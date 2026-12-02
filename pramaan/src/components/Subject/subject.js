@@ -4643,6 +4643,7 @@ function Subject({ defaultFormType }) {
     setData({});
     setExtractionAttempted(false);
     setLastExtractionTime(null);
+    photosFetchKeyRef.current = '';
     setRawExtractedData('');
     setPromptAnalysisResponse(null);
     setSubmittedPrompt('');
@@ -4708,6 +4709,7 @@ function Subject({ defaultFormType }) {
     setData({});
     setExtractionAttempted(false);
     setLastExtractionTime(null);
+    photosFetchKeyRef.current = '';
     setRawExtractedData('');
     setPromptAnalysisResponse(null);
     setSubmittedPrompt('');
@@ -4901,6 +4903,43 @@ function Subject({ defaultFormType }) {
     }, 1000);
   };
 
+  const photosFetchKeyRef = useRef('');
+
+  const fetchPhotosAsync = async (activeFile, currentSource) => {
+    if (!activeFile) return;
+    const key = `${activeFile.name || 'file'}_${activeFile.size || 0}_${currentSource}`;
+    if (photosFetchKeyRef.current === key) return;
+    photosFetchKeyRef.current = key;
+    try {
+      const photoForm = new FormData();
+      photoForm.append('file', activeFile);
+      if (currentSource === 'xml' && selectedFile && selectedFile !== xmlFile) {
+        photoForm.append('companion_pdf', selectedFile);
+      }
+      const res = await fetch(`${API_BASE_URL}/api/extract-photos/`, {
+        method: 'POST',
+        body: photoForm
+      });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (Array.isArray(json.photos)) {
+        const photoFields = {
+          EXTRACTED_PHOTOS: json.photos,
+          extracted_photos: json.photos
+        };
+        setData(prev => ({ ...prev, ...photoFields }));
+        if (currentSource === 'xml') {
+          setXmlExtractedData(prev => ({ ...prev, ...photoFields }));
+        } else {
+          setPdfExtractedData(prev => ({ ...prev, ...photoFields }));
+        }
+      }
+    } catch (err) {
+      console.warn('Background photo extraction warning:', err);
+      photosFetchKeyRef.current = '';
+    }
+  };
+
   const callExtractionAPI = async (formType, category, onRetry, sourceOverride) => {
     setExtractionProgress(10);
     const retries = 3;
@@ -4916,6 +4955,9 @@ function Subject({ defaultFormType }) {
         formData.append('form_type', formType);
         if (category) {
           formData.append('category', category);
+        }
+        if (category !== 'EXTRACTED_PHOTOS') {
+          formData.append('skip_photos', 'true');
         }
         if (currentSource === 'xml' && selectedFile && selectedFile !== xmlFile) {
           formData.append('companion_pdf', selectedFile);
@@ -5449,6 +5491,9 @@ function Subject({ defaultFormType }) {
           setNotification({ open: true, message: p.reason.message || `An unknown error occurred during extraction.`, severity: 'error' });
         }
       });
+      if (!category || categories.includes('EXTRACTED_PHOTOS')) {
+        fetchPhotosAsync(activeFile, currentSource);
+      }
     } catch (e) {
       setNotification({ open: true, message: e.message || 'An unexpected error occurred during extraction.', severity: 'error' });
     } finally {
@@ -5483,6 +5528,7 @@ function Subject({ defaultFormType }) {
         formData.append('file', activeFile);
         formData.append('form_type', detectedFormType);
         formData.append('category', category);
+        formData.append('skip_photos', 'true');
         if (currentSource === 'xml' && selectedFile && selectedFile !== xmlFile) {
           formData.append('companion_pdf', selectedFile);
         }
@@ -5508,7 +5554,8 @@ function Subject({ defaultFormType }) {
     setLoading(false);
     if (timerRef.current) clearInterval(timerRef.current);
 
-    // Automatically trigger and output all requirement checks (State, Client, Escalation) upon file upload
+    // Load photos/exhibits and requirement checks in parallel in the background
+    fetchPhotosAsync(activeFile, currentSource);
     const payloadFields = extractedDataResult?.fields || {};
     setTimeout(() => {
       triggerAutoRequirementChecks(activeFile, payloadFields, detectedFormType);

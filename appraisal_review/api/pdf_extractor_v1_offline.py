@@ -3335,7 +3335,7 @@ def extract_photos_and_exhibits(doc) -> List[Dict[str, Any]]:
 # PRIMARY ENTRY POINT: 100% OFFLINE EXTRACTION
 # =========================================================================
 
-def extract_fields_from_pdf_v1_offline(pdf_path: str) -> Dict[str, Any]:
+def extract_fields_from_pdf_v1_offline(pdf_path: str, extract_images: bool = True) -> Dict[str, Any]:
     """
     Pure Python & Regex-based Offline Extractor for Appraisal Version #1 / #5
     (Fannie Mae | Freddie Mac September 2024 Uniform Residential Appraisal Reports).
@@ -3380,7 +3380,7 @@ def extract_fields_from_pdf_v1_offline(pdf_path: str) -> Dict[str, Any]:
     certification_data = extract_v1_certification_section(page_cert, full_doc_text, summary_data)
 
     # 4. Extract visual photos and exhibits
-    extracted_photos = extract_photos_and_exhibits(doc)
+    extracted_photos = extract_photos_and_exhibits(doc) if extract_images else []
 
     # 5. Build clean sales grid and section dictionary (strictly separate Subject and Sales Grid)
     clean_sales_grid: Dict[str, Any] = {}
