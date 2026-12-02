@@ -50,9 +50,13 @@ except ImportError:
         fitz: Any = None
 
 import warnings
+import threading
 
 # OCR Engines
 _GLOBAL_EASYOCR_READER = None
+_GLOBAL_RAPIDOCR_READER = None
+_EASYOCR_LOCK = threading.Lock()
+_RAPIDOCR_LOCK = threading.Lock()
 
 try:
     with warnings.catch_warnings():
@@ -86,50 +90,77 @@ class MapExtractor:
             os.makedirs(self.images_dir, exist_ok=True)
 
         self._easyocr_reader = None
+        self._rapidocr_reader = None
         self._init_ocr()
 
-    def _init_ocr(self):
-        """Initializes available OCR engine (EasyOCR or PyTesseract). Reuses singleton to avoid memory overhead."""
+    def _get_rapidocr_reader(self):
+        global _GLOBAL_RAPIDOCR_READER
+        if _GLOBAL_RAPIDOCR_READER is None:
+            with _RAPIDOCR_LOCK:
+                if _GLOBAL_RAPIDOCR_READER is None:
+                    try:
+                        from rapidocr_onnxruntime import RapidOCR
+                        _GLOBAL_RAPIDOCR_READER = RapidOCR()
+                    except Exception:
+                        _GLOBAL_RAPIDOCR_READER = False
+        return _GLOBAL_RAPIDOCR_READER if _GLOBAL_RAPIDOCR_READER is not False else None
+
+    def _get_easyocr_reader(self):
         global _GLOBAL_EASYOCR_READER
-        if self.ocr_engine_type in ["auto", "easyocr"] and easyocr is not None:
-            try:
+        if _GLOBAL_EASYOCR_READER is None and easyocr is not None:
+            with _EASYOCR_LOCK:
                 if _GLOBAL_EASYOCR_READER is None:
-                    # Look for model weights in local workspace first to work offline and in sandboxed environments
-                    cur_dir = os.path.dirname(os.path.abspath(__file__))
-                    ws_dir = os.path.dirname(cur_dir)
-                    cand_dirs = [
-                        os.path.join(ws_dir, ".easyocr", "model"),
-                        os.path.join(ws_dir, ".easyocr_models"),
-                        os.path.join(os.path.dirname(ws_dir), ".easyocr_models"),
-                        os.path.join(cur_dir, ".easyocr", "model"),
-                        os.path.join(os.getcwd(), ".easyocr", "model"),
-                        os.path.join(os.getcwd(), ".easyocr_models"),
-                        os.path.expanduser(r"~\.EasyOCR\model")
-                    ]
-                    m_dir = next((d for d in cand_dirs if os.path.exists(d)), None)
-                    with warnings.catch_warnings():
-                        warnings.filterwarnings("ignore", category=UserWarning)
-                        warnings.filterwarnings("ignore", category=FutureWarning)
-                        if m_dir:
-                            net_dir = os.path.join(os.path.dirname(m_dir), "user_network")
-                            try:
-                                os.makedirs(net_dir, exist_ok=True)
-                            except Exception:
-                                net_dir = os.path.join(tempfile.gettempdir(), ".easyocr_user_network")
-                                os.makedirs(net_dir, exist_ok=True)
-                            _GLOBAL_EASYOCR_READER = easyocr.Reader(['en'], gpu=False, verbose=False, model_storage_directory=m_dir, user_network_directory=net_dir, download_enabled=False)
-                        else:
-                            temp_u = os.path.join(tempfile.gettempdir(), ".easyocr_user_network")
-                            try:
-                                os.makedirs(temp_u, exist_ok=True)
-                            except Exception:
-                                pass
-                            _GLOBAL_EASYOCR_READER = easyocr.Reader(['en'], gpu=False, verbose=False, user_network_directory=temp_u)
-                self._easyocr_reader = _GLOBAL_EASYOCR_READER
+                    try:
+                        cur_dir = os.path.dirname(os.path.abspath(__file__))
+                        ws_dir = os.path.dirname(cur_dir)
+                        cand_dirs = [
+                            os.path.join(ws_dir, ".easyocr", "model"),
+                            os.path.join(ws_dir, ".easyocr_models"),
+                            os.path.join(os.path.dirname(ws_dir), ".easyocr_models"),
+                            os.path.join(cur_dir, ".easyocr", "model"),
+                            os.path.join(os.getcwd(), ".easyocr", "model"),
+                            os.path.join(os.getcwd(), ".easyocr_models"),
+                            os.path.join(os.path.expanduser("~"), ".EasyOCR", "model"),
+                        ]
+                        m_dir = next((d for d in cand_dirs if os.path.exists(d)), None)
+                        with warnings.catch_warnings():
+                            warnings.filterwarnings("ignore", category=UserWarning)
+                            warnings.filterwarnings("ignore", category=FutureWarning)
+                            if m_dir:
+                                net_dir = os.path.join(os.path.dirname(m_dir), "user_network")
+                                try:
+                                    os.makedirs(net_dir, exist_ok=True)
+                                except Exception:
+                                    net_dir = os.path.join(tempfile.gettempdir(), ".easyocr_user_network")
+                                    os.makedirs(net_dir, exist_ok=True)
+                                _GLOBAL_EASYOCR_READER = easyocr.Reader(['en'], gpu=False, verbose=False, model_storage_directory=m_dir, user_network_directory=net_dir, download_enabled=False)
+                            else:
+                                temp_u = os.path.join(tempfile.gettempdir(), ".easyocr_user_network")
+                                try:
+                                    os.makedirs(temp_u, exist_ok=True)
+                                except Exception:
+                                    pass
+                                _GLOBAL_EASYOCR_READER = easyocr.Reader(['en'], gpu=False, verbose=False, user_network_directory=temp_u)
+                    except Exception as e:
+                        print(f"Notice: EasyOCR initialization warning: {e}")
+                        _GLOBAL_EASYOCR_READER = False
+        return _GLOBAL_EASYOCR_READER if _GLOBAL_EASYOCR_READER is not False else None
+
+    def _init_ocr(self):
+        """Initializes available OCR engine (RapidOCR primary, EasyOCR or PyTesseract fallback). Reuses singleton to avoid memory overhead."""
+        if self.ocr_engine_type == "auto":
+            rapid = self._get_rapidocr_reader()
+            if rapid is not None:
+                self._rapidocr_reader = rapid
+                self.active_engine = "rapidocr"
+                return
+
+        if self.ocr_engine_type in ["auto", "easyocr"] and easyocr is not None:
+            reader = self._get_easyocr_reader()
+            if reader is not None:
+                self._easyocr_reader = reader
                 self.active_engine = "easyocr"
                 return
-            except Exception as e:
-                print(f"Notice: EasyOCR initialization warning: {e}")
 
         # Check PyTesseract
         if pytesseract is not None:
@@ -166,11 +197,43 @@ class MapExtractor:
         else:
             resized = img_bgr
 
-        # 1. Try EasyOCR if available
-        if self.active_engine == "easyocr" and self._easyocr_reader is not None:
+        # 1. Try RapidOCR (fast ONNX CPU) if available
+        if self._rapidocr_reader is not None:
+            try:
+                res, _ = self._rapidocr_reader(resized)
+                results = []
+                if res:
+                    for item in res:
+                        if len(item) >= 3:
+                            txt_clean = str(item[1]).strip()
+                            if txt_clean:
+                                results.append((txt_clean, float(item[2])))
+                if len(results) >= 2:
+                    return results
+                gray = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
+                clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+                enhanced = clahe.apply(gray)
+                res_enh, _ = self._rapidocr_reader(enhanced)
+                enh_results = []
+                if res_enh:
+                    for item in res_enh:
+                        if len(item) >= 3:
+                            txt_clean = str(item[1]).strip()
+                            if txt_clean:
+                                enh_results.append((txt_clean, float(item[2])))
+                if len(enh_results) > len(results):
+                    return enh_results
+                if results:
+                    return results
+            except Exception:
+                pass
+
+        # 2. Try EasyOCR if explicitly requested or RapidOCR returned nothing
+        easy_reader = self._easyocr_reader or (self._get_easyocr_reader() if self.ocr_engine_type == "easyocr" else None)
+        if easy_reader is not None:
             try:
                 rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
-                res = self._easyocr_reader.readtext(rgb)
+                res = easy_reader.readtext(rgb)
                 results = []
                 for _, text, prob in res:
                     txt_clean = text.strip()
@@ -183,7 +246,7 @@ class MapExtractor:
                 gray = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
                 clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
                 enhanced = clahe.apply(gray)
-                res_enh = self._easyocr_reader.readtext(enhanced)
+                res_enh = easy_reader.readtext(enhanced)
                 enh_results = []
                 for _, text, prob in res_enh:
                     txt_clean = text.strip()
@@ -230,11 +293,27 @@ class MapExtractor:
         if img_bgr is None or img_bgr.size == 0:
             return []
 
+        if self._rapidocr_reader is not None:
+            try:
+                res, _ = self._rapidocr_reader(img_bgr)
+                rapid_results = []
+                if res:
+                    for item in res:
+                        if len(item) >= 3:
+                            txt_clean = str(item[1]).strip()
+                            if txt_clean:
+                                rapid_results.append((item[0], txt_clean, float(item[2])))
+                if rapid_results:
+                    return rapid_results
+            except Exception:
+                pass
+
         easy_results = []
-        if self.active_engine == "easyocr" and self._easyocr_reader is not None:
+        easy_reader = self._easyocr_reader or (self._get_easyocr_reader() if self.ocr_engine_type == "easyocr" else None)
+        if easy_reader is not None:
             try:
                 rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
-                res = self._easyocr_reader.readtext(rgb, min_size=10, text_threshold=0.5, low_text=0.3)
+                res = easy_reader.readtext(rgb, min_size=10, text_threshold=0.5, low_text=0.3)
                 for box, text, prob in res:
                     txt_clean = text.strip()
                     if txt_clean:
@@ -516,11 +595,13 @@ class MapExtractor:
             (r'\blower\s*level\b', 'Lower Level'),
             (r'\bmain\s*level\b', 'Main Level'),
             (r'\bupper\s*level\b', 'Upper Level'),
-            (r'\b(?:first|1st)\s*(?:floor|flcor|level)\b', '1st Floor'),
-            (r'\b(?:second|2nd)\s*(?:floor|flcor|foor|level)\b', '2nd Floor'),
-            (r'\b(?:third|3rd)\s*(?:floor|flcor|level)\b', '3rd Floor'),
+            (r'\b(?:first|1st)\s*(?:floor|flcor|level)\b|\b(?:floor|flr|lvl|level)\s*1\b', '1st Floor'),
+            (r'\b(?:second|2nd)\s*(?:floor|flcor|foor|level)\b|\b(?:floor|flr|lvl|level)\s*2\b', '2nd Floor'),
+            (r'\b(?:third|3rd)\s*(?:floor|flcor|level)\b|\b(?:floor|flr|lvl|level)\s*3\b', '3rd Floor'),
+            (r'\b(?:fourth|4th)\s*(?:floor|flcor|level)\b|\b(?:floor|flr|lvl|level)\s*4\b', '4th Floor'),
             (r'\bbasement\b', 'Basement'),
             (r'\battic\b', 'Attic'),
+            (r'\b(?:adu|a\.d\.u\.|accessory\s+dwelling(?:\s+unit)?|accessory\s+unit|guest\s+house|in[\s-]*law\s+suite)\b', 'ADU'),
         ]
 
         ROOM_CATEGORIES = {
@@ -553,11 +634,12 @@ class MapExtractor:
                 (r'(?<!fin\s)(?<!finished\s)(?<!unfin\s)(?<!unfinished\s)\b(?:bth|ba)\s*\d*\b', 'Bath'),
             ],
             'basement': [
-                (r'\b(?:fin(?:ished)?\s*(?:basement|base|bsmt|bmst|ba))\b', 'Finished Basement'),
-                (r'\b(?:unfin(?:ished)?\s*(?:basement|base|bsmt|bmst|ba))\b', 'Unfinished Basement'),
-                (r'\b(?:walk[\s-]*out\s*basement|daylight\s*basement|cellar|basement|bsmt)\b', 'Basement'),
+                (r'\b(?:fin(?:ished)?\s*(?:basement|base|bsmt|bmst|ba))\b(?!\s*room)', 'Finished Basement'),
+                (r'\b(?:unfin(?:ished)?\s*(?:basement|base|bsmt|bmst|ba))\b(?!\s*room)', 'Unfinished Basement'),
+                (r'\b(?:walk[\s-]*out\s*basement|daylight\s*basement|cellar|basement|bsmt)\b(?!\s*room)', 'Basement'),
             ],
             'living': [
+                (r'\b(?:bsmt|basement)\s*(?:rec\s*)?room\b', 'Rec Room'),
                 (r'\b(?:formal\s+)?(?:living(?:\s*room|\s*rm|\s*r|\s*area)?|livira|lr\b|l\/r\b|l\.r\.?)\b', 'Living Room'),
                 (r'\b(?:family(?:\s*room|\s*rm|\s*r|\s*area)?|fam(?:\s*room|\s*rm)?|fr\b|f\/r\b)\b', 'Family Room'),
                 (r'\bgreat\s*room\b', 'Great Room'),
@@ -590,7 +672,7 @@ class MapExtractor:
                 (r'\b(?:un(?:cov(?:ered)?|cvd)\s*deck)\b', 'Uncovered Deck'),
                 (r'\b(?:wood(?:en)?|composite|trex)\s*deck\b', 'Wood Deck'),
                 (r'\bdeck\b', 'Deck'),
-                (r'\bpatio\b', 'Patio'),
+                (r'\bpati+o+\b', 'Patio'),
                 (r'\bbalcony\b', 'Balcony'),
                 (r'\b(?:terrace|veranda|lanai)\b', 'Terrace / Lanai'),
                 (r'\b(?:courtyard|breezeway)\b', 'Courtyard / Breezeway'),
@@ -635,7 +717,8 @@ class MapExtractor:
         ignore_patterns = [
             r'^\s*[\d\.\s\'\"x\=\-\+\/\[\]]+\s*$',
             r'^\s*(?:total\s*sketch|area\s*calculations|calculation\s*details|uniform\s*residential)\b',
-            r'^\s*(?:borrower|file\s*no|property\s*address|case\s*no|lender|ice\s*lender|appraiser|client|scale|date|page\s*\d|sketch\s*by|comments)\b',
+            r'^\s*(?:borrower|file\s*no|property\s*address|case\s*no|fha\/va\s*case\s*no|lender|ice\s*lender|appraiser|client|scale|date|page\s*\d|sketch\s*by|comments|building\s*sketch|not\s*drawn\s*to\s*scale|form\s+[a-z0-9.]+)\b',
+            r'^\s*(?:city|county|state|zip\s*code)\s*$',
             r'^\s*(?:living\s*area|non-living\s*area|total\s*living\s*area|gross\s*living\s*area|gla)\b',
             r'^\s*\d+(?:\.\d+)?\s*(?:ft|in|sq\s*ft|sf|ft2)\b',
             r'^\s*\d+(?:\.\d+)?\s*[\'\"]?\s*[x×]\s*\d+(?:\.\d+)?',
@@ -755,9 +838,30 @@ class MapExtractor:
         # Check if page has vector blocks or custom OCR blocks for high-precision spatial level clustering
         blocks = None
         cutoff_y = (page.rect.height - 20) if (page is not None and hasattr(page, "rect")) else 1000
+        header_cutoff_y = 0.0
         if page is not None and hasattr(page, "get_text"):
             try:
-                blocks = page.get_text("blocks")
+                # Extract line-level bounding boxes from dict so horizontally separated labels
+                # in the same PyMuPDF block (e.g. 'Bedroom\nBedroom\n' across floor 2 & floor 3)
+                # retain their exact individual coordinates.
+                page_dict = page.get_text("dict")
+                line_blocks = []
+                for blk in page_dict.get("blocks", []):
+                    if blk.get("type", 0) != 0:
+                        continue
+                    for ln in blk.get("lines", []):
+                        spans = ln.get("spans", [])
+                        txt_ln = "".join(sp.get("text", "") for sp in spans).strip()
+                        bbox = ln.get("bbox")
+                        if txt_ln and bbox:
+                            line_blocks.append((bbox[0], bbox[1], bbox[2], bbox[3], txt_ln))
+                blocks = line_blocks if line_blocks else page.get_text("blocks")
+
+                # Detect form header region (y0 < 105) containing Borrower / Property Address / Lender metadata
+                top_txt = " ".join(b[4] for b in blocks if b[1] < 105).upper()
+                if any(k in top_txt for k in ["BORROWER", "PROPERTY ADDRESS", "LENDER/CLIENT", "BUILDING SKETCH", "FHA/VA"]):
+                    header_cutoff_y = 105.0
+
                 for b in blocks:
                     if re.search(stop_pat, b[4], re.I):
                         cutoff_y = min(cutoff_y, b[1] - 5)
@@ -771,23 +875,29 @@ class MapExtractor:
 
         if blocks:
             try:
+                # Filter blocks strictly to the drawing canvas (below form header, above summary table)
+                canvas_blocks = [b for b in blocks if header_cutoff_y <= b[1] < cutoff_y]
+
                 anchors = []
-                for b in blocks:
-                    if b[1] < cutoff_y:  # Ignore bottom calculation summary table
-                        txt_block = b[4].strip()
-                        for lvl in ['First Floor', '1st Floor', 'Main Level', 'Second Floor', '2nd Floor', 'Third Floor', '3rd Floor', 'Basement', 'Detached', 'Attached', 'Garage', '2 Car Detached']:
-                            if re.search(r'\b' + re.escape(lvl) + r'\b', txt_block, re.I):
-                                norm = ('1st Floor' if re.search(r'first|1st|main', lvl, re.I) 
-                                        else ('2nd Floor' if re.search(r'second|2nd', lvl, re.I)
-                                        else ('3rd Floor' if re.search(r'third|3rd', lvl, re.I)
-                                        else ('Basement' if 'basement' in lvl.lower()
-                                        else 'Garage'))))
-                                anchors.append({
-                                    'level': norm,
-                                    'cx': (b[0] + b[2]) / 2,
-                                    'cy': (b[1] + b[3]) / 2,
-                                    'x0': b[0], 'y0': b[1], 'x1': b[2], 'y1': b[3]
-                                })
+                for b in canvas_blocks:
+                    txt_block = b[4].strip()
+                    matched_anchor_lvl = None
+                    for lvl_pat, lvl_name in LEVEL_PATTERNS:
+                        if re.search(lvl_pat, txt_block, re.I):
+                            matched_anchor_lvl = lvl_name
+                            break
+                    if not matched_anchor_lvl:
+                        for gar_lvl in ['2 Car Detached', 'Detached', 'Attached', 'Garage']:
+                            if re.search(r'\b' + re.escape(gar_lvl) + r'\b', txt_block, re.I):
+                                matched_anchor_lvl = 'Garage'
+                                break
+                    if matched_anchor_lvl:
+                        anchors.append({
+                            'level': matched_anchor_lvl,
+                            'cx': (b[0] + b[2]) / 2,
+                            'cy': (b[1] + b[3]) / 2,
+                            'x0': b[0], 'y0': b[1], 'x1': b[2], 'y1': b[3]
+                        })
 
                 if any(a['level'] == '2nd Floor' for a in anchors) and not any(a['level'] == '1st Floor' for a in anchors):
                     min_x = min([a['cx'] for a in anchors if a['level'] == '2nd Floor'])
@@ -801,17 +911,16 @@ class MapExtractor:
                 # bridge adjacent panels (e.g. a Deck between Basement and 1st Floor).
                 _ext_bridge_pat = r'^(?:wood\s*|covered\s*|open\s*|enclosed\s*|screened\s*)?(?:deck|porch|patio|shed|balcony|terrace|gazebo|breezeway|pool)\b'
                 cand_blocks = []
-                for b in blocks:
-                    if b[1] < cutoff_y:
-                        has_valid_line = False
-                        for l in b[4].split('\n'):
-                            cl = re.sub(r'\[?\s*\-?\d+(?:\.\d+)?\s*sq\s*ft\s*\]?', '', l, flags=re.I).strip()
-                            cl = re.sub(r'\s+\d+(?:\.\d+)?[\'\"]?\s*[x×]\s*\d+(?:\.\d+)?[\'\"]?$', '', cl, flags=re.I).strip()
-                            if cl and len(cl) <= 60 and not re.match(r'^[\d\.\s\'\"x\=\-\+\/]+$', cl) and not any(re.search(pat, cl, re.I) for pat in ignore_patterns) and not re.match(_ext_bridge_pat, cl, re.I):
-                                has_valid_line = True
-                                break
-                        if has_valid_line:
-                            cand_blocks.append(b)
+                for b in canvas_blocks:
+                    has_valid_line = False
+                    for l in b[4].split('\n'):
+                        cl = re.sub(r'\[?\s*\-?\d+(?:\.\d+)?\s*sq\s*ft\s*\]?', '', l, flags=re.I).strip()
+                        cl = re.sub(r'\s+\d+(?:\.\d+)?[\'\"]?\s*[x×]\s*\d+(?:\.\d+)?[\'\"]?$', '', cl, flags=re.I).strip()
+                        if cl and len(cl) <= 60 and not re.match(r'^[\d\.\s\'\"x\=\-\+\/]+$', cl) and not any(re.search(pat, cl, re.I) for pat in ignore_patterns) and not re.match(_ext_bridge_pat, cl, re.I):
+                            has_valid_line = True
+                            break
+                    if has_valid_line:
+                        cand_blocks.append(b)
 
                 def _box_gap(b1, b2):
                     dx = max(0.0, max(b1[0], b2[0]) - min(b1[2], b2[2]))
@@ -868,8 +977,8 @@ class MapExtractor:
                 spatial_by_lvl = {}
                 spatial_labels = []
 
-                for b in blocks:
-                    if b[1] < cutoff_y:
+                for b in canvas_blocks:
+                    if True:
                         if id(b) in block_level_map:
                             best_lvl = block_level_map[id(b)]
                         else:
@@ -889,19 +998,23 @@ class MapExtractor:
                                 continue
                             if any(re.search(pat, cleaned, re.I) for pat in ignore_patterns):
                                 continue
+                            # Skip pure level-header labels (e.g. 'floor 1', 'floor 2', 'Basement') so they don't appear as room chips
+                            if any(re.search(lp, cleaned, re.I) for lp, _ in LEVEL_PATTERNS) and len(cleaned.split()) <= 3:
+                                continue
 
                             matched_any = False
                             for cat, rules in ROOM_CATEGORIES.items():
                                 matched = False
                                 for pat, norm_name in rules:
                                     if re.search(pat, cleaned, re.I):
+                                        assigned_lvl = 'Exterior / Outdoor' if cat == 'openings_outdoor' else best_lvl
                                         item = {
                                             'label': l.strip(),
                                             'standard_name': norm_name,
                                             'category': cat,
-                                            'level': best_lvl
+                                            'level': assigned_lvl
                                         }
-                                        spatial_by_lvl.setdefault(best_lvl, []).append(item)
+                                        spatial_by_lvl.setdefault(assigned_lvl, []).append(item)
                                         spatial_by_cat[cat].append(item)
                                         spatial_labels.append(l.strip())
                                         matched = True
@@ -1016,6 +1129,13 @@ class MapExtractor:
             'total_room_labels': len(all_labels),
             'basement_rooms': basement_rooms
         }
+
+        level_order = {
+            'Main Level': 0, '1st Floor': 1, '2nd Floor': 2, '3rd Floor': 3, '4th Floor': 4,
+            'Upper Level': 5, 'Attic': 6, 'Lower Level': 7, 'Basement': 8,
+            'Garage': 9, 'ADU': 10, 'Exterior / Outdoor': 11
+        }
+        by_level = dict(sorted(by_level.items(), key=lambda kv: (level_order.get(kv[0], 99), kv[0])))
 
         return {
             'all_labels': all_labels,
@@ -1381,7 +1501,7 @@ class MapExtractor:
                 # Run high-DPI OCR on the drawing canvas only for room labels
                 if need_room_ocr:
                     canvas_rect = fitz.Rect(10, 65, page.rect.width - 10, canvas_bottom_y)
-                    canvas_pix = page.get_pixmap(clip=canvas_rect, dpi=300)
+                    canvas_pix = page.get_pixmap(clip=canvas_rect, dpi=200)
                     c_arr = np.frombuffer(canvas_pix.tobytes("jpeg"), np.uint8)
                     c_bgr = cv2.imdecode(c_arr, cv2.IMREAD_COLOR)
                     if c_bgr is not None and c_bgr.size > 0:
