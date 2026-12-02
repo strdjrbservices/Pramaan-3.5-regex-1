@@ -2327,85 +2327,58 @@ export const MapAndSketchExhibitsSection = ({
       return syn || { status: 'success', maps: [], sketches: [], comparable_photos: [], all_pins: [] };
     });
 
-    let cachedServerPath = null;
-
     try {
-      for (let i = 0; i < EXHIBIT_STAGES.length; i++) {
-        const stage = EXHIBIT_STAGES[i];
-        const isLast = (i === EXHIBIT_STAGES.length - 1);
+      // Single unified extraction request for all 4 exhibit stages (avoids 4x HTTP/PDF overhead)
+      setExtractingStage(EXHIBIT_STAGES[0].key);
+      setExtractProgressText('Extracting Maps, Sketches & Comparables...');
 
-        setExtractingStage(stage.key);
-        setExtractProgressText(`Extracting ${stage.label} (${i + 1}/4)...`);
+      let bodyData = null;
+      let headers = {};
 
-        let bodyData;
-        let headers = {};
+      if (fileObj instanceof File) {
+        const formData = new FormData();
+        formData.append('file', fileObj);
+        formData.append('exhibit_type', 'all');
+        formData.append('keep_file', 'false');
+        formData.append('cleanup', 'true');
+        formData.append('save_images', 'false');
+        bodyData = formData;
+      } else if (filePath) {
+        headers['Content-Type'] = 'application/json';
+        bodyData = JSON.stringify({
+          file_path: filePath,
+          exhibit_type: 'all',
+          keep_file: false,
+          cleanup: true,
+          save_images: false
+        });
+      } else if (docB64) {
+        headers['Content-Type'] = 'application/json';
+        bodyData = JSON.stringify({
+          base64: docB64,
+          exhibit_type: 'all',
+          keep_file: false,
+          cleanup: true,
+          save_images: false
+        });
+      }
 
-        // If server provided a temporary file path from stage 1, reuse it directly (zero overhead, no re-upload)
-        if (cachedServerPath) {
-          headers['Content-Type'] = 'application/json';
-          bodyData = JSON.stringify({
-            file_path: cachedServerPath,
-            exhibit_type: stage.key,
-            keep_file: !isLast,
-            cleanup: isLast,
-            save_images: false
-          });
-        } else if (fileObj instanceof File) {
-          const formData = new FormData();
-          formData.append('file', fileObj);
-          formData.append('exhibit_type', stage.key);
-          formData.append('keep_file', isLast ? 'false' : 'true');
-          formData.append('cleanup', isLast ? 'true' : 'false');
-          formData.append('save_images', 'false');
-          bodyData = formData;
-        } else if (filePath) {
-          headers['Content-Type'] = 'application/json';
-          bodyData = JSON.stringify({
-            file_path: filePath,
-            exhibit_type: stage.key,
-            keep_file: !isLast,
-            cleanup: isLast,
-            save_images: false
-          });
-        } else if (docB64) {
-          headers['Content-Type'] = 'application/json';
-          bodyData = JSON.stringify({
-            base64: docB64,
-            exhibit_type: stage.key,
-            keep_file: !isLast,
-            cleanup: isLast,
-            save_images: false
-          });
+      if (bodyData) {
+        const response = await fetch(`${API_BASE_URL}/api/extract-maps/`, {
+          method: 'POST',
+          headers: headers,
+          body: bodyData
+        });
+
+        if (!response.ok) {
+          const errJson = await response.json().catch(() => ({}));
+          if (errJson?.message && errJson.message.toLowerCase().includes('file not found')) {
+            setErrorMessage('The appraisal file could not be found on the server. Please select or re-upload your XML or PDF report file using the file selector above.');
+          } else if (errJson?.message) {
+            console.warn('Exhibit extraction notice:', errJson.message);
+          }
         } else {
-          continue;
-        }
-
-        try {
-          const response = await fetch(`${API_BASE_URL}/api/extract-maps/`, {
-            method: 'POST',
-            headers: headers,
-            body: bodyData
-          });
-
-          if (!response.ok) {
-            const errJson = await response.json().catch(() => ({}));
-            console.warn(`Extraction notice for ${stage.key}:`, errJson);
-            if (errJson?.message && errJson.message.toLowerCase().includes('file not found')) {
-              setErrorMessage('The appraisal file could not be found on the server. Please select or re-upload your XML or PDF report file using the file selector above.');
-              break;
-            } else if (errJson?.message) {
-              console.warn(`Exhibit extraction notice for ${stage.key}:`, errJson.message);
-              continue;
-            }
-            continue;
-          }
-
           const result = await response.json();
-          if (result.file_path && !cachedServerPath) {
-            cachedServerPath = result.file_path;
-          }
-
-          // Immediately merge the newly extracted stage into scanResult so it renders on UI right now!
           setScanResult(prev => {
             const existingMaps = prev?.maps || [];
             const newMaps = result.maps || [];
@@ -2428,7 +2401,7 @@ export const MapAndSketchExhibitsSection = ({
               }
             });
 
-            const newSketches = stage.key === 'building_sketch' ? (result.sketches || []) : [];
+            const newSketches = result.sketches || [];
             const hasRealNew = newSketches.some(ns => ns.page_number > 1 || !ns.is_vector_exhibit);
             const existingSketches = (prev?.sketches || []).filter(s => {
               if (hasRealNew && (s.is_vector_exhibit || s.page_number === 1)) return false;
@@ -2477,9 +2450,7 @@ export const MapAndSketchExhibitsSection = ({
             };
           });
 
-          setCompletedStages(prev => new Set([...prev, stage.key]));
-        } catch (stageErr) {
-          console.warn(`Stage ${stage.key} error:`, stageErr);
+          setCompletedStages(new Set(EXHIBIT_STAGES.map(s => s.key)));
         }
       }
     } catch (err) {

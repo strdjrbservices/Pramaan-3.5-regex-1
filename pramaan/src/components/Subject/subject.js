@@ -5554,12 +5554,13 @@ function Subject({ defaultFormType }) {
     setLoading(false);
     if (timerRef.current) clearInterval(timerRef.current);
 
-    // Load photos/exhibits and requirement checks in parallel in the background
-    fetchPhotosAsync(activeFile, currentSource);
+    // Run photos extraction first, then requirement checks sequentially to avoid CPU/socket contention
     const payloadFields = extractedDataResult?.fields || {};
-    setTimeout(() => {
-      triggerAutoRequirementChecks(activeFile, payloadFields, detectedFormType);
-    }, 250);
+    fetchPhotosAsync(activeFile, currentSource).finally(() => {
+      setTimeout(() => {
+        triggerAutoRequirementChecks(activeFile, payloadFields, detectedFormType);
+      }, 150);
+    });
   };
 
   const handlePromptAnalysis = async (prompt) => {

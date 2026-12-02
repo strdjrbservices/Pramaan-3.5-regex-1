@@ -1,6 +1,12 @@
 import os
 import sys
 
+# Prevent BLAS/OpenCV/ONNX thread oversubscription across concurrent workers (hardware-agnostic)
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
+
 # Critical: Prevent Gradio from claiming port 7860 for internal SSR proxy
 os.environ["GRADIO_SERVER_PORT"] = "7861"
 os.environ["GRADIO_SSR_MODE"] = "false"
