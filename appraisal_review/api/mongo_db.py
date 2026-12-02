@@ -1,4 +1,5 @@
 import os
+import json
 import uuid
 import logging
 from datetime import datetime, timezone
@@ -132,8 +133,13 @@ def mongo_get_reports(limit=100):
 
             rep_data = doc.get("report_data") or {}
             total_time = "N/A"
+            if isinstance(rep_data, str):
+                try:
+                    rep_data = json.loads(rep_data)
+                except (ValueError, TypeError):
+                    rep_data = {}
             if isinstance(rep_data, dict):
-                total_time = rep_data.get("totalTimeTaken", "N/A")
+                total_time = rep_data.get("totalTimeTaken") or "N/A"
 
             results.append({
                 "id": str(doc.get("id") or doc.get("_id")),
@@ -272,11 +278,21 @@ def mongo_get_all_users():
     return list(col.find({}))
 
 
-def sync_users_from_mongo_to_django():
+_LAST_USERS_SYNC = 0.0
+
+
+def sync_users_from_mongo_to_django(min_interval_sec=0.0):
     """
     Restores / synchronizes all users from MongoDB into local Django SQLite user table.
     Ensures default admin user 'strdjrbservices' exists.
     """
+    global _LAST_USERS_SYNC
+    import time
+    now_ts = time.time()
+    if min_interval_sec > 0 and (now_ts - _LAST_USERS_SYNC) < min_interval_sec:
+        return 0
+    _LAST_USERS_SYNC = now_ts
+
     try:
         from django.contrib.auth import get_user_model
         from django.contrib.auth.hashers import make_password
@@ -304,28 +320,32 @@ def sync_users_from_mongo_to_django():
         logger.info(f"Found {len(mongo_users)} user(s) in MongoDB to sync.")
         
         for m_user in mongo_users:
-            uname = m_user.get("username")
-            if not uname:
-                continue
-            
-            pwd_hash = m_user.get("password")
-            email = m_user.get("email", "")
-            is_active = m_user.get("is_active", True)
-            is_staff = m_user.get("is_staff", False)
-            is_superuser = m_user.get("is_superuser", False)
+            try:
+                uname = m_user.get("username")
+                if not uname:
+                    continue
+                
+                pwd_hash = m_user.get("password") or ""
+                email = m_user.get("email") or ""
+                is_active = bool(m_user.get("is_active", True))
+                is_staff = bool(m_user.get("is_staff", False))
+                is_superuser = bool(m_user.get("is_superuser", False))
 
-            # Ensure valid password hash format
-            if pwd_hash and not pwd_hash.startswith("pbkdf2_") and not pwd_hash.startswith("argon2"):
-                pwd_hash = make_password(pwd_hash)
-
-            u, created = User.objects.get_or_create(username=uname)
-            u.email = email
-            u.password = pwd_hash
-            u.is_active = is_active
-            u.is_staff = is_staff
-            u.is_superuser = is_superuser
-            u.save()
-            logger.info(f"Synchronized user '{uname}' (active={is_active}, created={created})")
+                u, created = User.objects.get_or_create(username=uname)
+                u.email = email
+                if pwd_hash:
+                    if not pwd_hash.startswith("pbkdf2_") and not pwd_hash.startswith("argon2"):
+                        pwd_hash = make_password(pwd_hash)
+                    u.password = pwd_hash
+                elif created or not u.password:
+                    u.set_unusable_password()
+                u.is_active = is_active
+                u.is_staff = is_staff
+                u.is_superuser = is_superuser
+                u.save()
+                logger.info(f"Synchronized user '{uname}' (active={is_active}, created={created})")
+            except Exception as u_err:
+                logger.warning(f"Skipping user sync error for {m_user.get('username')}: {u_err}")
 
     except Exception as e:
         logger.error(f"Error during sync_users_from_mongo_to_django: {e}")
@@ -413,3 +433,109 @@ class MongoAuthBackend(ModelBackend):
             logger.error(f"MongoAuthBackend authentication error: {e}")
 
         return None
+
+
+# ---------------------------------------------------------
+# Sync Appraisal Reports & Contact Messages from MongoDB -> Django Admin
+# ---------------------------------------------------------
+
+_LAST_REPORTS_SYNC = 0.0
+_LAST_MESSAGES_SYNC = 0.0
+
+
+def sync_reports_from_mongo_to_django(limit=200, min_interval_sec=0.0):
+    """
+    Syncs appraisal_reports from MongoDB Atlas into Django's AppraisalReport table
+    so the Django Admin portal always reflects all MongoDB reports.
+    """
+    global _LAST_REPORTS_SYNC
+    import time
+    now_ts = time.time()
+    if min_interval_sec > 0 and (now_ts - _LAST_REPORTS_SYNC) < min_interval_sec:
+        return 0
+    _LAST_REPORTS_SYNC = now_ts
+
+    synced = 0
+    try:
+        from .models import AppraisalReport
+        col = get_reports_collection()
+        ensure_reports_indexes(col)
+        cursor = col.find().sort("created_at", pymongo.DESCENDING).limit(limit)
+        for doc in cursor:
+            raw_id = str(doc.get("id") or doc.get("_id") or "")
+            if not raw_id:
+                continue
+            try:
+                rid = uuid.UUID(raw_id)
+            except ValueError:
+                rid = uuid.uuid5(uuid.NAMESPACE_DNS, raw_id)
+
+            report_data = doc.get("report_data")
+            if not isinstance(report_data, (dict, list)):
+                report_data = {}
+            validation_log = doc.get("validation_log")
+            user_name = doc.get("user_name")
+            file_name = doc.get("file_name")
+            status_val = doc.get("status") or "Completed"
+            created_at = doc.get("created_at")
+
+            obj, created = AppraisalReport.objects.update_or_create(
+                id=rid,
+                defaults={
+                    "user_name": user_name,
+                    "file_name": file_name,
+                    "report_data": report_data,
+                    "validation_log": validation_log,
+                    "status": status_val,
+                },
+            )
+            if created and isinstance(created_at, datetime):
+                if created_at.tzinfo is None:
+                    created_at = created_at.replace(tzinfo=timezone.utc)
+                AppraisalReport.objects.filter(id=rid).update(created_at=created_at)
+            synced += 1
+        logger.info(f"Synced {synced} appraisal reports from MongoDB into Django.")
+    except Exception as e:
+        logger.warning(f"sync_reports_from_mongo_to_django note: {e}")
+    return synced
+
+
+def sync_messages_from_mongo_to_django(limit=200, min_interval_sec=0.0):
+    """
+    Syncs contact_messages from MongoDB Atlas into Django's ContactMessage table.
+    """
+    global _LAST_MESSAGES_SYNC
+    import time
+    now_ts = time.time()
+    if min_interval_sec > 0 and (now_ts - _LAST_MESSAGES_SYNC) < min_interval_sec:
+        return 0
+    _LAST_MESSAGES_SYNC = now_ts
+
+    synced = 0
+    try:
+        from .models import ContactMessage
+        col = get_messages_collection()
+        cursor = col.find().sort("created_at", pymongo.DESCENDING).limit(limit)
+        for doc in cursor:
+            name = doc.get("name") or ""
+            email = doc.get("email") or ""
+            subject = doc.get("subject") or ""
+            message = doc.get("message") or ""
+            send_copy = bool(doc.get("send_copy", False))
+            created_at = doc.get("created_at")
+
+            obj, created = ContactMessage.objects.get_or_create(
+                name=name,
+                email=email,
+                subject=subject,
+                message=message,
+                defaults={"send_copy": send_copy},
+            )
+            if created and isinstance(created_at, datetime):
+                if created_at.tzinfo is None:
+                    created_at = created_at.replace(tzinfo=timezone.utc)
+                ContactMessage.objects.filter(pk=obj.pk).update(created_at=created_at)
+            synced += 1
+    except Exception as e:
+        logger.warning(f"sync_messages_from_mongo_to_django note: {e}")
+    return synced

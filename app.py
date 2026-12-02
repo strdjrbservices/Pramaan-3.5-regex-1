@@ -99,14 +99,20 @@ try:
 except Exception as e:
     print(f"Django setup exception: {e}")
 
-# Synchronize users and ensure default admin account from MongoDB
+# Synchronize users, reports, and contact messages from MongoDB
 try:
-    print("==> Synchronizing users and default admin from MongoDB...")
-    from api.mongo_db import sync_users_from_mongo_to_django
+    print("==> Synchronizing users, reports, and messages from MongoDB...")
+    from api.mongo_db import (
+        sync_users_from_mongo_to_django,
+        sync_reports_from_mongo_to_django,
+        sync_messages_from_mongo_to_django,
+    )
     sync_users_from_mongo_to_django()
-    print("==> MongoDB user synchronization complete.")
+    sync_reports_from_mongo_to_django()
+    sync_messages_from_mongo_to_django()
+    print("==> MongoDB synchronization complete.")
 except Exception as e:
-    print(f"MongoDB user sync note: {e}")
+    print(f"MongoDB sync note: {e}")
 
 # Ensure local active admin user
 try:
@@ -196,6 +202,11 @@ async def app(scope, receive, send):
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 7860))
-    print(f"==> Launching server on http://0.0.0.0:{port}...")
-    uvicorn.run(app, host="0.0.0.0", port=port, log_level="info", lifespan="off")
+    cpu_cnt = os.cpu_count() or 1
+    workers = min(4, max(1, cpu_cnt // 2)) if os.name != "nt" else 1
+    print(f"==> Launching server on http://0.0.0.0:{port} (workers={workers}, cpus={cpu_cnt})...")
+    if workers > 1:
+        uvicorn.run("app:app", host="0.0.0.0", port=port, workers=workers, log_level="info", lifespan="off")
+    else:
+        uvicorn.run(app, host="0.0.0.0", port=port, log_level="info", lifespan="off")
 

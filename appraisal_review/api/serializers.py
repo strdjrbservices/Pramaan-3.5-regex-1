@@ -1,3 +1,4 @@
+import json
 from rest_framework import serializers
 from django.contrib.auth.models import User
 from .models import AppraisalReport, ContactMessage
@@ -23,8 +24,14 @@ class AppraisalReportListSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'created_at']
 
     def get_report_data(self, obj):
-        if isinstance(obj.report_data, dict):
-            return {'totalTimeTaken': obj.report_data.get('totalTimeTaken', 'N/A')}
+        rep_data = obj.report_data
+        if isinstance(rep_data, str):
+            try:
+                rep_data = json.loads(rep_data)
+            except (ValueError, TypeError):
+                return {}
+        if isinstance(rep_data, dict):
+            return {'totalTimeTaken': rep_data.get('totalTimeTaken') or 'N/A'}
         return {}
 
 class ContactMessageSerializer(serializers.ModelSerializer):

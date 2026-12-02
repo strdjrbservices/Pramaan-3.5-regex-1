@@ -1,7 +1,29 @@
 from django.contrib import admin
+from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
+from django.contrib.auth.models import User
 from .models import UploadedFile, AppraisalReport, ContactMessage
 from django.utils.safestring import mark_safe
 from django.utils.html import escape
+
+
+try:
+    admin.site.unregister(User)
+except admin.sites.NotRegistered:
+    pass
+
+
+@admin.register(User)
+class MongoSyncedUserAdmin(BaseUserAdmin):
+    """
+    User admin that auto-syncs all users from MongoDB Atlas on changelist/query.
+    """
+    def get_queryset(self, request):
+        try:
+            from .mongo_db import sync_users_from_mongo_to_django
+            sync_users_from_mongo_to_django(min_interval_sec=10.0)
+        except Exception:
+            pass
+        return super().get_queryset(request)
 
 @admin.register(UploadedFile)
 class UploadedFileAdmin(admin.ModelAdmin):
@@ -20,10 +42,10 @@ class UploadedFileAdmin(admin.ModelAdmin):
 @admin.register(AppraisalReport)
 class AppraisalReportAdmin(admin.ModelAdmin):
     """
-    Admin interface for viewing Appraisal Reports.
+    Admin interface for viewing Appraisal Reports (synced with MongoDB Atlas).
     """
-    list_display = ('user_name', 'file_name', 'created_at')  # pyrefly: ignore [bad-override-mutable-attribute]  # type: ignore
-    list_filter = ('created_at', 'user_name')
+    list_display = ('user_name', 'file_name', 'status', 'created_at')  # pyrefly: ignore [bad-override-mutable-attribute]  # type: ignore
+    list_filter = ('status', 'created_at', 'user_name')
     search_fields = (
         'user_name',
         'file_name',
@@ -32,6 +54,48 @@ class AppraisalReportAdmin(admin.ModelAdmin):
         'report_data__Lender/Client'
     )
     readonly_fields = ('id', 'created_at', 'updated_at', 'pretty_report_data', 'pretty_validation_log')
+
+    def get_queryset(self, request):
+        try:
+            from .mongo_db import sync_reports_from_mongo_to_django
+            sync_reports_from_mongo_to_django(limit=200, min_interval_sec=10.0)
+        except Exception:
+            pass
+        return super().get_queryset(request)
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        try:
+            from .mongo_db import mongo_save_report
+            mongo_save_report(
+                report_data=obj.report_data,
+                user_name=obj.user_name,
+                file_name=obj.file_name,
+                validation_log=obj.validation_log,
+                status=obj.status,
+                report_id=str(obj.id),
+            )
+        except Exception:
+            pass
+
+    def delete_model(self, request, obj):
+        rid = str(obj.id)
+        super().delete_model(request, obj)
+        try:
+            from .mongo_db import mongo_delete_report
+            mongo_delete_report(rid)
+        except Exception:
+            pass
+
+    def delete_queryset(self, request, queryset):
+        rids = [str(obj.id) for obj in queryset]
+        super().delete_queryset(request, queryset)
+        try:
+            from .mongo_db import mongo_delete_report
+            for rid in rids:
+                mongo_delete_report(rid)
+        except Exception:
+            pass
 
     fieldsets = (
         (None, {
@@ -94,9 +158,17 @@ class AppraisalReportAdmin(admin.ModelAdmin):
 @admin.register(ContactMessage)
 class ContactMessageAdmin(admin.ModelAdmin):
     """
-    Admin view for ContactMessage model.
+    Admin view for ContactMessage model (synced with MongoDB Atlas).
     """
     list_display = ('name', 'email', 'subject', 'created_at', 'send_copy')  # pyrefly: ignore [bad-override-mutable-attribute]  # type: ignore
     list_filter = ('created_at', 'send_copy')
+
+    def get_queryset(self, request):
+        try:
+            from .mongo_db import sync_messages_from_mongo_to_django
+            sync_messages_from_mongo_to_django(limit=200, min_interval_sec=10.0)
+        except Exception:
+            pass
+        return super().get_queryset(request)
     search_fields = ('name', 'email', 'subject', 'message')
     readonly_fields = ('created_at',)

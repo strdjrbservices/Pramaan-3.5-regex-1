@@ -6434,8 +6434,14 @@ function Subject({ defaultFormType }) {
         consistencyErrors
       };
 
+      const activeFileName = (
+        extractionSource === 'xml'
+          ? (xmlFile?.name || selectedFile?.name)
+          : (selectedFile?.name || xmlFile?.name)
+      ) || (activeTimedFileName && activeTimedFileName !== 'Active Document' ? activeTimedFileName : '') || 'N/A';
+
       const formData = new FormData();
-      formData.append('file_name', selectedFile?.name || 'N/A');
+      formData.append('file_name', activeFileName);
       formData.append('user_name', username);
       formData.append('validation_log', JSON.stringify(validationLog));
       formData.append('report_data', JSON.stringify(orderedReportData));

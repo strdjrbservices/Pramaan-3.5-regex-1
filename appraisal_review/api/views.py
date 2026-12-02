@@ -54,11 +54,14 @@ import threading
 import shutil
 import time
 import hashlib
+import json
 from collections import OrderedDict
 
 _EXTRACTION_CACHE: "OrderedDict[tuple, dict]" = OrderedDict()
 _EXTRACTION_CACHE_LOCK = threading.Lock()
 _EXTRACTION_CACHE_MAX = 24
+_DISK_CACHE_DIR = os.path.join(tempfile.gettempdir(), "pramaan_extraction_cache")
+_DISK_CACHE_MAX = 32
 
 
 def _file_sha256(path: str) -> str:
@@ -69,12 +72,32 @@ def _file_sha256(path: str) -> str:
     return h.hexdigest()
 
 
+def _disk_cache_path(key: tuple) -> str:
+    key_str = "|".join(str(p) for p in key)
+    digest = hashlib.sha256(key_str.encode("utf-8")).hexdigest()
+    return os.path.join(_DISK_CACHE_DIR, f"{digest}.json")
+
+
 def _cache_get(key: tuple):
     with _EXTRACTION_CACHE_LOCK:
         val = _EXTRACTION_CACHE.get(key)
         if val is not None:
             _EXTRACTION_CACHE.move_to_end(key)
-        return val
+            return val
+    try:
+        fpath = _disk_cache_path(key)
+        if os.path.exists(fpath):
+            with open(fpath, "r", encoding="utf-8") as fh:
+                val = json.load(fh)
+            with _EXTRACTION_CACHE_LOCK:
+                _EXTRACTION_CACHE[key] = val
+                _EXTRACTION_CACHE.move_to_end(key)
+                while len(_EXTRACTION_CACHE) > _EXTRACTION_CACHE_MAX:
+                    _EXTRACTION_CACHE.popitem(last=False)
+            return val
+    except Exception:
+        pass
+    return None
 
 
 def _cache_set(key: tuple, val: dict) -> None:
@@ -83,6 +106,23 @@ def _cache_set(key: tuple, val: dict) -> None:
         _EXTRACTION_CACHE.move_to_end(key)
         while len(_EXTRACTION_CACHE) > _EXTRACTION_CACHE_MAX:
             _EXTRACTION_CACHE.popitem(last=False)
+    try:
+        os.makedirs(_DISK_CACHE_DIR, exist_ok=True)
+        fpath = _disk_cache_path(key)
+        tmp_fpath = f"{fpath}.{os.getpid()}.tmp"
+        with open(tmp_fpath, "w", encoding="utf-8") as fh:
+            json.dump(val, fh)
+        os.replace(tmp_fpath, fpath)
+        entries = [os.path.join(_DISK_CACHE_DIR, f) for f in os.listdir(_DISK_CACHE_DIR) if f.endswith(".json")]
+        if len(entries) > _DISK_CACHE_MAX:
+            entries.sort(key=lambda p: os.path.getmtime(p))
+            for old_p in entries[:len(entries) - _DISK_CACHE_MAX]:
+                try:
+                    os.remove(old_p)
+                except Exception:
+                    pass
+    except Exception:
+        pass
 from typing import Any, Dict, Optional
 from django.shortcuts import render
 from django.http import FileResponse
@@ -421,6 +461,12 @@ class SaveReportView(APIView):
             user_name = data.get('user_name')
             file_name = data.get('file_name')
             validation_log = data.get('validation_log')
+            if isinstance(validation_log, str):
+                try:
+                    validation_log = json.loads(validation_log)
+                except (ValueError, TypeError):
+                    pass
+
             status_val = data.get('status', 'Completed')
             if 'report_data' in data:
                 report_data = data['report_data']
@@ -432,6 +478,17 @@ class SaveReportView(APIView):
                 report_data = data.copy()
                 for key in ['user_name', 'file_name', 'validation_log', 'status', 'form_type']:
                     report_data.pop(key, None)
+
+            if isinstance(report_data, str):
+                try:
+                    report_data = json.loads(report_data)
+                except (ValueError, TypeError):
+                    pass
+
+            if (not file_name or file_name == 'N/A') and isinstance(report_data, dict):
+                fallback_name = report_data.get('activeTimedFile')
+                if fallback_name and fallback_name != 'Active Document':
+                    file_name = fallback_name
 
             if 'form_type' in data and isinstance(report_data, dict) and 'form_type' not in report_data:
                 report_data['form_type'] = data['form_type']

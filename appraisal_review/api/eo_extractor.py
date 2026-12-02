@@ -745,9 +745,16 @@ def extract_eo_insurance_from_doc(
 
     # Step 1.5: If still not found and use_ocr is True, check candidate scanned exhibit pages
     if eo_page_idx is None and use_ocr:
+        _non_eo_re = re.compile(
+            r'\b(?:PHOTO\s+ADDENDUM|SUBJECT\s+(?:PROPERTY\s+)?PHOTO|COMPARABLE\s+(?:PROPERTY\s+|RENTAL\s+)?PHOTO|'
+            r'INTERIOR\s+PHOTO|EXTERIOR\s+PHOTO|LOCATION\s+MAP|AERIAL\s+MAP|FLOOD\s+MAP|PLAT\s+MAP|'
+            r'BUILDING\s+SKETCH|FLOOR\s*PLAN|SKETCH\s+ADDENDUM)\b',
+            re.I,
+        )
         candidate_indices = []
         for idx in range(len(doc) - 1, -1, -1):
-            if len(page_texts[idx].strip()) < 350 and len(doc[idx].get_images()) > 0:
+            pt_stripped = page_texts[idx].strip()
+            if len(pt_stripped) < 350 and not _non_eo_re.search(pt_stripped) and len(doc[idx].get_images()) > 0:
                 candidate_indices.append(idx)
             if len(candidate_indices) >= 20:
                 break
