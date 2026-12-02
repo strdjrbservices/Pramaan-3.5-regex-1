@@ -32,12 +32,6 @@ import shutil
 import subprocess
 from pathlib import Path
 
-# Release any lingering process on port 7860
-try:
-    subprocess.run(["fuser", "-k", "7860/tcp"], capture_output=True)
-except Exception:
-    pass
-
 # Paths
 ROOT_DIR = Path(__file__).resolve().parent
 BACKEND_DIR = ROOT_DIR / "appraisal_review"
@@ -63,85 +57,92 @@ os.environ.setdefault("HEADLESS", "true")
 os.environ.setdefault("DOCKER_CONTAINER", "true")
 os.environ.setdefault("ENVIRONMENT", "production")
 
-# Ensure Playwright Chromium is available
-print("==> Checking Playwright Chromium...")
-try:
-    subprocess.run(["playwright", "install", "chromium"], check=False)
-except Exception as e:
-    print(f"Playwright installation note: {e}")
-
-# Ensure spaCy en_core_web_sm model is available
-print("==> Checking spaCy en_core_web_sm...")
-try:
-    import spacy
-    try:
-        spacy.load("en_core_web_sm")
-    except Exception:
-        print("==> Downloading spaCy en_core_web_sm model...")
-        from spacy.cli import download
-        download("en_core_web_sm")
-except Exception as e:
-    print(f"spaCy model setup note: {e}")
-
-# Initialize Django
-print("==> Initializing Django...")
+# Initialize Django ASGI app (safe & fast to import in every worker)
 import django
 django.setup()
-
-from django.core.management import call_command
 from appraisal_review.asgi import application as django_asgi_app
 
-try:
-    print("==> Running database migrations...")
-    call_command("migrate", interactive=False)
-    print("==> Collecting Django static assets...")
-    call_command("collectstatic", interactive=False)
-except Exception as e:
-    print(f"Django setup exception: {e}")
 
-# Synchronize users, reports, and contact messages from MongoDB
-try:
-    print("==> Synchronizing users, reports, and messages from MongoDB...")
-    from api.mongo_db import (
-        sync_users_from_mongo_to_django,
-        sync_reports_from_mongo_to_django,
-        sync_messages_from_mongo_to_django,
-    )
-    sync_users_from_mongo_to_django()
-    sync_reports_from_mongo_to_django()
-    sync_messages_from_mongo_to_django()
-    print("==> MongoDB synchronization complete.")
-except Exception as e:
-    print(f"MongoDB sync note: {e}")
+def _bootstrap_once():
+    """Run one-time container bootstrap in the parent process before spawning workers."""
+    # Release any lingering process on port 7860
+    try:
+        subprocess.run(["fuser", "-k", "7860/tcp"], capture_output=True)
+    except Exception:
+        pass
 
-# Ensure local active admin user
-try:
-    from django.contrib.auth import get_user_model
-    User = get_user_model()
-    admin_user = os.environ.get("ADMIN_USERNAME", "strdjrbservices")
-    admin_pass = os.environ.get("ADMIN_PASSWORD", "Admin")
-    admin_email = os.environ.get("ADMIN_EMAIL", "strdjrbservices@gmail.com")
+    # Ensure Playwright Chromium is available
+    print("==> Checking Playwright Chromium...")
+    try:
+        subprocess.run(["playwright", "install", "chromium"], check=False)
+    except Exception as e:
+        print(f"Playwright installation note: {e}")
 
-    user, _ = User.objects.get_or_create(username=admin_user)
-    user.set_password(admin_pass)
-    user.is_staff = True
-    user.is_superuser = True
-    user.is_active = True
-    user.email = admin_email
-    user.save()
-    print(f"==> Ensured active admin user: {admin_user}")
-except Exception as e:
-    print(f"Admin creation note: {e}")
+    # Ensure spaCy en_core_web_sm model is available
+    print("==> Checking spaCy en_core_web_sm...")
+    try:
+        import spacy
+        try:
+            spacy.load("en_core_web_sm")
+        except Exception:
+            print("==> Downloading spaCy en_core_web_sm model...")
+            from spacy.cli import download
+            download("en_core_web_sm")
+    except Exception as e:
+        print(f"spaCy model setup note: {e}")
 
-# Merge frontend static assets into staticfiles
-if (BUILD_DIR / "static").exists():
-    print("==> Merging React static assets into staticfiles...")
-    for item in (BUILD_DIR / "static").iterdir():
-        dest = STATIC_DIR / item.name
-        if item.is_dir():
-            shutil.copytree(item, dest, dirs_exist_ok=True)
-        else:
-            shutil.copy2(item, dest)
+    from django.core.management import call_command
+    try:
+        print("==> Running database migrations...")
+        call_command("migrate", interactive=False)
+        print("==> Collecting Django static assets...")
+        call_command("collectstatic", interactive=False)
+    except Exception as e:
+        print(f"Django setup exception: {e}")
+
+    # Synchronize users, reports, and contact messages from MongoDB
+    try:
+        print("==> Synchronizing users, reports, and messages from MongoDB...")
+        from api.mongo_db import (
+            sync_users_from_mongo_to_django,
+            sync_reports_from_mongo_to_django,
+            sync_messages_from_mongo_to_django,
+        )
+        sync_users_from_mongo_to_django()
+        sync_reports_from_mongo_to_django()
+        sync_messages_from_mongo_to_django()
+        print("==> MongoDB synchronization complete.")
+    except Exception as e:
+        print(f"MongoDB sync note: {e}")
+
+    # Ensure local active admin user
+    try:
+        from django.contrib.auth import get_user_model
+        User = get_user_model()
+        admin_user = os.environ.get("ADMIN_USERNAME", "strdjrbservices")
+        admin_pass = os.environ.get("ADMIN_PASSWORD", "Admin")
+        admin_email = os.environ.get("ADMIN_EMAIL", "strdjrbservices@gmail.com")
+
+        user, _ = User.objects.get_or_create(username=admin_user)
+        user.set_password(admin_pass)
+        user.is_staff = True
+        user.is_superuser = True
+        user.is_active = True
+        user.email = admin_email
+        user.save()
+        print(f"==> Ensured active admin user: {admin_user}")
+    except Exception as e:
+        print(f"Admin creation note: {e}")
+
+    # Merge frontend static assets into staticfiles
+    if (BUILD_DIR / "static").exists():
+        print("==> Merging React static assets into staticfiles...")
+        for item in (BUILD_DIR / "static").iterdir():
+            dest = STATIC_DIR / item.name
+            if item.is_dir():
+                shutil.copytree(item, dest, dirs_exist_ok=True)
+            else:
+                shutil.copy2(item, dest)
 
 # Setup FastAPI App for Static Assets and React SPA
 from fastapi import FastAPI
@@ -201,6 +202,7 @@ async def app(scope, receive, send):
     await fastapi_app(scope, receive, send)
 
 if __name__ == "__main__":
+    _bootstrap_once()
     port = int(os.environ.get("PORT", 7860))
     cpu_cnt = os.cpu_count() or 1
     workers = min(4, max(1, cpu_cnt // 2)) if os.name != "nt" else 1
