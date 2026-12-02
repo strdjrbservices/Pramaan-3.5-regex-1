@@ -3,9 +3,12 @@ Fully Dynamic, Multi-Software Offline PDF Extraction Engine for Form 1004 / UAD 
 Automatically adapts to both ACI Software and a la mode TOTAL layout positions dynamically per line.
 """
 
+import os
 import re
 import json
 import base64
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from typing import Dict, Any, List, Optional
 import pdfplumber
 try:
@@ -26,7 +29,7 @@ except ImportError:
     try:
         from .eo_extractor import extract_eo_insurance_from_doc, extract_eo_copy_data  # type: ignore
     except Exception:
-        def extract_eo_insurance_from_doc(doc: Any, use_ocr: bool = True, appraiser_hint: str = "") -> Dict[str, str]:  # type: ignore
+        def extract_eo_insurance_from_doc(doc: Any, use_ocr: bool = True, appraiser_hint: str = "", pages_text: Optional[List[str]] = None) -> Dict[str, str]:  # type: ignore
             return {
                 "E&O": "Absent",
                 "E&O Present": "Absent",
@@ -4985,12 +4988,12 @@ def extract_pud_info_section(page_p3, full_doc_text="", fitz_page=None):
     return pud
 
 
-def extract_certification_section(pdf_path, full_doc_text=""):
-    doc = pymupdf.open(pdf_path)
+def extract_certification_section(pdf_path, full_doc_text="", doc=None, pdf=None, pages_text=None):
+    if doc is None:
+        doc = pymupdf.open(pdf_path)
     cert_page_idx = None
     for idx in range(len(doc)):
-        p = doc[idx]
-        t = p.get_text("text")
+        t = pages_text[idx] if (pages_text is not None and idx < len(pages_text)) else doc[idx].get_text("text")
         if "APPRAISER'S CERTIFICATION" in t and ("State Certification #" in t or "APPRAISED VALUE OF SUBJECT PROPERTY" in t):
             cert_page_idx = idx
             break
@@ -4998,7 +5001,7 @@ def extract_certification_section(pdf_path, full_doc_text=""):
     cert = {k: "" for k in CERTIFICATION_FIELDS}
     
     if cert_page_idx is not None:
-        with pdfplumber.open(pdf_path) as pdf:
+        with (nullcontext(pdf) if pdf is not None else pdfplumber.open(pdf_path)) as pdf:
             p = pdf.pages[cert_page_idx]
             words = p.extract_words()
             
@@ -5109,7 +5112,7 @@ def extract_certification_section(pdf_path, full_doc_text=""):
     # Extract E&O Insurance details (Policy Number, Policy Period From, Policy Period To, etc.)
     try:
         appr_name_hint = cert.get("APPRAISER Name") or cert.get("Appraiser Name") or cert.get("Name") or ""
-        eo_details = extract_eo_insurance_from_doc(doc, use_ocr=True, appraiser_hint=appr_name_hint)
+        eo_details = extract_eo_insurance_from_doc(doc, use_ocr=True, appraiser_hint=appr_name_hint, pages_text=pages_text)
         cert["E&O"] = eo_details.get("E&O", "Absent")
         cert["E&O Present"] = eo_details.get("E&O Present", "Absent")
         cert["E&O Attached"] = eo_details.get("E&O Attached", "Yes" if eo_details.get("E&O") == "Present" else "No")
@@ -5460,12 +5463,12 @@ def extract_invoice_info_from_doc(doc: Any, full_doc_text: str = "") -> Dict[str
     }
 
 
-def extract_market_conditions_section(pdf_path, full_doc_text=""):
-    doc = pymupdf.open(pdf_path)
+def extract_market_conditions_section(pdf_path, full_doc_text="", doc=None, pdf=None, pages_text=None):
+    if doc is None:
+        doc = pymupdf.open(pdf_path)
     mc_page_idx = None
     for idx in range(len(doc)):
-        page = doc[idx]
-        t = page.get_text("text")
+        t = pages_text[idx] if (pages_text is not None and idx < len(pages_text)) else doc[idx].get_text("text")
         if "Total # of Comparable Sales (Settled)" in t or ("Inventory Analysis" in t and "Prior 7" in t):
             mc_page_idx = idx
             break
@@ -5476,7 +5479,7 @@ def extract_market_conditions_section(pdf_path, full_doc_text=""):
     fitz_page = doc[mc_page_idx]
     drawings = fitz_page.get_drawings()
 
-    with pdfplumber.open(pdf_path) as pdf:
+    with (nullcontext(pdf) if pdf is not None else pdfplumber.open(pdf_path)) as pdf:
         p = pdf.pages[mc_page_idx]
         words = p.extract_words()
         
@@ -5669,12 +5672,12 @@ def extract_market_conditions_section(pdf_path, full_doc_text=""):
         return mc
 
 
-def extract_condo_section(pdf_path, full_doc_text=""):
-    doc = pymupdf.open(pdf_path)
+def extract_condo_section(pdf_path, full_doc_text="", doc=None, pdf=None, pages_text=None):
+    if doc is None:
+        doc = pymupdf.open(pdf_path)
     mc_page_idx = None
     for idx in range(len(doc)):
-        page = doc[idx]
-        t = page.get_text("text")
+        t = pages_text[idx] if (pages_text is not None and idx < len(pages_text)) else doc[idx].get_text("text")
         if "Total # of Comparable Sales (Settled)" in t or ("Inventory Analysis" in t and "Prior 7" in t):
             mc_page_idx = idx
             break
@@ -5686,7 +5689,7 @@ def extract_condo_section(pdf_path, full_doc_text=""):
     fitz_page = doc[mc_page_idx]
     drawings = fitz_page.get_drawings()
 
-    with pdfplumber.open(pdf_path) as pdf:
+    with (nullcontext(pdf) if pdf is not None else pdfplumber.open(pdf_path)) as pdf:
         p = pdf.pages[mc_page_idx]
         words = p.extract_words()
         
@@ -5784,12 +5787,12 @@ def extract_condo_section(pdf_path, full_doc_text=""):
         return condo
 
 
-def extract_condo_foreclosure_section(pdf_path, full_doc_text=""):
-    doc = pymupdf.open(pdf_path)
+def extract_condo_foreclosure_section(pdf_path, full_doc_text="", doc=None, pdf=None, pages_text=None):
+    if doc is None:
+        doc = pymupdf.open(pdf_path)
     mc_page_idx = None
     for idx in range(len(doc)):
-        page = doc[idx]
-        t = page.get_text("text")
+        t = pages_text[idx] if (pages_text is not None and idx < len(pages_text)) else doc[idx].get_text("text")
         if "Total # of Comparable Sales (Settled)" in t or ("Inventory Analysis" in t and "Prior 7" in t):
             mc_page_idx = idx
             break
@@ -5798,7 +5801,7 @@ def extract_condo_foreclosure_section(pdf_path, full_doc_text=""):
     if mc_page_idx is None:
         return condo_fc
         
-    with pdfplumber.open(pdf_path) as pdf:
+    with (nullcontext(pdf) if pdf is not None else pdfplumber.open(pdf_path)) as pdf:
         p = pdf.pages[mc_page_idx]
         words = p.extract_words()
         
@@ -6307,7 +6310,15 @@ def parse_comparable_photo_data(raw_text, page=None, clip_box=None):
     return comp_data
 
 
-def extract_photos_and_captions(doc, pdf_path=None):
+def _encode_pixmap_jpeg_b64(pix, quality: int = 80) -> str:
+    try:
+        img_bytes = pix.tobytes("jpeg", jpg_quality=quality)
+    except TypeError:
+        img_bytes = pix.tobytes("jpeg")
+    return "data:image/jpeg;base64," + base64.b64encode(img_bytes).decode("utf-8")
+
+
+def extract_photos_and_captions(doc, pdf_path=None, pages_text: Optional[List[str]] = None, appraiser_hint: str = ""):
     """
     100% Deterministic & Comprehensive Appraisal Photo, Exhibit, Sketch, and Map Extractor.
     Extracts EVERY photo, sketch, map, and addendum image in the PDF with its labeled caption.
@@ -6315,11 +6326,12 @@ def extract_photos_and_captions(doc, pdf_path=None):
     Seamlessly handles standard 3-photo, 6-photo, and multi-photo grids (3x3, 3x4, 3x5 e.g. Form PICINT15).
     """
     photos = []
+    pending_previews = []
     if not doc:
         return photos
 
     for page_idx, page in enumerate(doc):
-        text = page.get_text("text") or ""
+        text = pages_text[page_idx] if (pages_text is not None and page_idx < len(pages_text)) else (page.get_text("text") or "")
         text_upper = text.upper()
         header_text = page.get_text("text", clip=fitz.Rect(0, 0, page.rect.width, 95)).strip().upper()
 
@@ -6333,9 +6345,7 @@ def extract_photos_and_captions(doc, pdf_path=None):
             m_sketch_page = re.search(r'(?:PAGE\s*[-#]?\s*(\d+))', header_text)
             if m_sketch_page:
                 caption = f"Building Sketch (Page {m_sketch_page.group(1)})"
-            pix = page.get_pixmap(clip=clip_rect, dpi=180)
-            img_bytes = pix.tobytes("jpeg")
-            b64_str = base64.b64encode(img_bytes).decode("utf-8")
+            pix = page.get_pixmap(clip=clip_rect, dpi=120)
 
             # Dynamic sketch extraction directly from the sketch page canvas
             sk_details = {}
@@ -6346,7 +6356,7 @@ def extract_photos_and_captions(doc, pdf_path=None):
             except Exception:
                 pass
 
-            photos.append({
+            item = {
                 "page": page_idx + 1,
                 "category": "Building Sketch",
                 "caption": caption,
@@ -6354,7 +6364,7 @@ def extract_photos_and_captions(doc, pdf_path=None):
                 "width": round(clip_rect.width, 1),
                 "height": round(clip_rect.height, 1),
                 "rect": [round(clip_rect.x0, 1), round(clip_rect.y0, 1), round(clip_rect.x1, 1), round(clip_rect.y1, 1)],
-                "base64_preview": f"data:image/jpeg;base64,{b64_str}",
+                "base64_preview": "",
                 "gla": sk_details.get("gla"),
                 "areas": sk_details.get("areas", []),
                 "room_labels": sk_details.get("room_labels", []),
@@ -6363,7 +6373,9 @@ def extract_photos_and_captions(doc, pdf_path=None):
                 "room_summary": sk_details.get("room_summary", {}),
                 "dimensions": sk_details.get("dimensions", []),
                 "raw_text": text
-            })
+            }
+            photos.append(item)
+            pending_previews.append((item, pix))
             continue
 
         # 2. Location / Aerial / Plat / Flood Map Pages (Full Canvas Pixmap Render)
@@ -6387,10 +6399,8 @@ def extract_photos_and_captions(doc, pdf_path=None):
 
         if is_map_page and "USPAP" not in header_text:
             clip_rect = fitz.Rect(20, 70, page.rect.width - 20, page.rect.height - 35)
-            pix = page.get_pixmap(clip=clip_rect, dpi=180)
-            img_bytes = pix.tobytes("jpeg")
-            b64_str = base64.b64encode(img_bytes).decode("utf-8")
-            photos.append({
+            pix = page.get_pixmap(clip=clip_rect, dpi=120)
+            item = {
                 "page": page_idx + 1,
                 "category": "Map",
                 "caption": map_caption,
@@ -6398,8 +6408,10 @@ def extract_photos_and_captions(doc, pdf_path=None):
                 "width": round(clip_rect.width, 1),
                 "height": round(clip_rect.height, 1),
                 "rect": [round(clip_rect.x0, 1), round(clip_rect.y0, 1), round(clip_rect.x1, 1), round(clip_rect.y1, 1)],
-                "base64_preview": f"data:image/jpeg;base64,{b64_str}"
-            })
+                "base64_preview": ""
+            }
+            photos.append(item)
+            pending_previews.append((item, pix))
             continue
 
         # 3. Invoice Pages / Invoice Copy (Full Canvas Pixmap Render + Structured Data Extraction)
@@ -6439,7 +6451,7 @@ def extract_photos_and_captions(doc, pdf_path=None):
         ) and "USPAP" not in header_text
 
         if is_eo_page:
-            appr_name_hint = clean_subject.get("Appraiser Name") or cert.get("APPRAISER Name") or cert.get("Appraiser Name") or cert.get("Name") or ""
+            appr_name_hint = appraiser_hint or ""
             eo_data = extract_eo_copy_data(page, page_idx + 1, use_ocr=True, appraiser_hint=appr_name_hint)
             photos.append({
                 "page": page_idx + 1,
@@ -6644,9 +6656,7 @@ def extract_photos_and_captions(doc, pdf_path=None):
                 elif "COMPARABLE" in header_text or "LISTING" in header_text:
                     category = "Comparable"
 
-                pix = page.get_pixmap(clip=bbox, dpi=180)
-                img_bytes = pix.tobytes("jpeg")
-                b64_str = base64.b64encode(img_bytes).decode("utf-8")
+                pix = page.get_pixmap(clip=bbox, dpi=120)
 
                 photo_item = {
                     "page": page_idx + 1,
@@ -6656,7 +6666,7 @@ def extract_photos_and_captions(doc, pdf_path=None):
                     "width": round(bbox.width, 1),
                     "height": round(bbox.height, 1),
                     "rect": [round(bbox.x0, 1), round(bbox.y0, 1), round(bbox.x1, 1), round(bbox.y1, 1)],
-                    "base64_preview": f"data:image/jpeg;base64,{b64_str}"
+                    "base64_preview": ""
                 }
                 mand_check = classify_subject_view_label(caption_clean, page_context=header_text)
                 if mand_check:
@@ -6666,6 +6676,7 @@ def extract_photos_and_captions(doc, pdf_path=None):
                 if comp_details:
                     photo_item["comp_details"] = comp_details
                 photos.append(photo_item)
+                pending_previews.append((photo_item, pix))
 
             continue
 
@@ -6748,9 +6759,7 @@ def extract_photos_and_captions(doc, pdf_path=None):
                 else:
                     caption = cap_text.split("\n")[0].strip()
 
-                pix = page.get_pixmap(clip=slot["box"], dpi=180)
-                img_bytes = pix.tobytes("jpeg")
-                b64_str = base64.b64encode(img_bytes).decode("utf-8")
+                pix = page.get_pixmap(clip=slot["box"], dpi=120)
                 photo_item = {
                     "page": page_idx + 1,
                     "category": category,
@@ -6759,11 +6768,12 @@ def extract_photos_and_captions(doc, pdf_path=None):
                     "width": round(slot["box"].width, 1),
                     "height": round(slot["box"].height, 1),
                     "rect": [round(slot["box"].x0, 1), round(slot["box"].y0, 1), round(slot["box"].x1, 1), round(slot["box"].y1, 1)],
-                    "base64_preview": f"data:image/jpeg;base64,{b64_str}"
+                    "base64_preview": ""
                 }
                 if comp_details:
                     photo_item["comp_details"] = comp_details
                 photos.append(photo_item)
+                pending_previews.append((photo_item, pix))
 
         elif is_6_photo:
             slots = [
@@ -6794,10 +6804,8 @@ def extract_photos_and_captions(doc, pdf_path=None):
                 elif any(k in cap_upper for k in ["COMPARABLE", "COMP #"]):
                     category = "Comparable"
 
-                pix = page.get_pixmap(clip=slot["box"], dpi=180)
-                img_bytes = pix.tobytes("jpeg")
-                b64_str = base64.b64encode(img_bytes).decode("utf-8")
-                photos.append({
+                pix = page.get_pixmap(clip=slot["box"], dpi=120)
+                item = {
                     "page": page_idx + 1,
                     "category": category,
                     "caption": caption,
@@ -6805,8 +6813,22 @@ def extract_photos_and_captions(doc, pdf_path=None):
                     "width": round(slot["box"].width, 1),
                     "height": round(slot["box"].height, 1),
                     "rect": [round(slot["box"].x0, 1), round(slot["box"].y0, 1), round(slot["box"].x1, 1), round(slot["box"].y1, 1)],
-                    "base64_preview": f"data:image/jpeg;base64,{b64_str}"
-                })
+                    "base64_preview": ""
+                }
+                photos.append(item)
+                pending_previews.append((item, pix))
+
+    if pending_previews:
+        if len(pending_previews) == 1:
+            item, pix = pending_previews[0]
+            item["base64_preview"] = _encode_pixmap_jpeg_b64(pix)
+        else:
+            def _encode_job(job):
+                itm, px = job
+                itm["base64_preview"] = _encode_pixmap_jpeg_b64(px)
+
+            with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 2, len(pending_previews))) as pool:
+                list(pool.map(_encode_job, pending_previews))
 
     return photos
 
@@ -7502,9 +7524,8 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
     """
     try:
         doc = pymupdf.open(pdf_path)
-        full_doc_text = ""
-        for page in doc:
-            full_doc_text += str(page.get_text("text") or "") + "\n"
+        pages_text = [str(page.get_text("text") or "") for page in doc]
+        full_doc_text = "\n".join(pages_text) + ("\n" if pages_text else "")
 
         # Check for ECR
         first_pages_text = full_doc_text[:2000].upper()
@@ -7574,7 +7595,7 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
             data["INCOME_APPROACH"] = extract_income_approach_section(p3, full_doc_text, fitz_page=fitz_p3)
             data["PUD_INFO"] = extract_pud_info_section(p3, full_doc_text, fitz_page=fitz_p3)
 
-            data["CERTIFICATION"] = extract_certification_section(pdf_path, full_doc_text)
+            data["CERTIFICATION"] = extract_certification_section(pdf_path, full_doc_text, doc=doc, pdf=pdf, pages_text=pages_text)
 
             if not recon.get("as of") and data.get("CERTIFICATION", {}).get("Effective Date of Appraisal"):
                 cert_eff = data["CERTIFICATION"]["Effective Date of Appraisal"]
@@ -7582,10 +7603,10 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
                 recon["as of date"] = cert_eff
                 recon["Appraisal Effective Date"] = cert_eff
 
-            data["MARKET_CONDITIONS"] = extract_market_conditions_section(pdf_path, full_doc_text)
+            data["MARKET_CONDITIONS"] = extract_market_conditions_section(pdf_path, full_doc_text, doc=doc, pdf=pdf, pages_text=pages_text)
 
-            data["CONDO"] = extract_condo_section(pdf_path, full_doc_text)
-            data["CONDO_FORECLOSURE"] = extract_condo_foreclosure_section(pdf_path, full_doc_text)
+            data["CONDO"] = extract_condo_section(pdf_path, full_doc_text, doc=doc, pdf=pdf, pages_text=pages_text)
+            data["CONDO_FORECLOSURE"] = extract_condo_foreclosure_section(pdf_path, full_doc_text, doc=doc, pdf=pdf, pages_text=pages_text)
 
             data["SALES_TRANSFER"] = extract_sales_transfer_section(p2, full_doc_text, fitz_page=fitz_p2)
             data["PRIOR_SALE_HISTORY"] = extract_prior_sale_history_section(p2, full_doc_text, fitz_page=fitz_p2)
@@ -7669,7 +7690,8 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
                         pud_sec["PUD Fees (per year)"] = subj_sec["HOA $"] if subj_sec.get("HOA $") else "Yes"
 
             # Extract Photo Addenda
-            extracted_photos = extract_photos_and_captions(doc, pdf_path) if extract_images else []
+            _appr_hint = (data.get("CERTIFICATION") or {}).get("APPRAISER Name") or (data.get("CERTIFICATION") or {}).get("Appraiser Name") or ""
+            extracted_photos = extract_photos_and_captions(doc, pdf_path, pages_text=pages_text, appraiser_hint=_appr_hint) if extract_images else []
 
             # Enrich SALES_GRID and COMPARABLE_RENTAL_DATA with any additional comparables discovered on Photo pages
             if "SALES_GRID" not in data or not isinstance(data["SALES_GRID"], dict):

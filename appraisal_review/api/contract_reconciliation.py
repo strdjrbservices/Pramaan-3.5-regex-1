@@ -19,6 +19,7 @@ from typing import Dict, Any, List, Optional, Union, Tuple
 from difflib import SequenceMatcher
 import xml.etree.ElementTree as ET
 import pymupdf as fitz
+import numpy as np
 from PIL import Image, ImageEnhance, ImageFilter
 
 
@@ -435,6 +436,40 @@ def addresses_match(a1: Optional[str], a2: Optional[str]) -> bool:
 
 _GLOBAL_READER = None
 
+
+def _fast_ocr_text(img_input, ensure_easyocr_fn=None, easyocr_reader=None, batch_size=None) -> str:
+    """Runs RapidOCR (ONNX Runtime) first for speed, falling back to EasyOCR if needed."""
+    try:
+        try:
+            from .eo_extractor import get_rapidocr_reader
+        except ImportError:
+            from eo_extractor import get_rapidocr_reader  # type: ignore
+        rapid = get_rapidocr_reader()
+        if rapid is not None:
+            res, _ = rapid(img_input)
+            if res:
+                txt = " ".join(str(item[1]).strip() for item in res if len(item) >= 2 and str(item[1]).strip())
+                if txt:
+                    return txt
+    except Exception:
+        pass
+
+    reader = easyocr_reader
+    if reader is None and ensure_easyocr_fn is not None:
+        ensure_easyocr_fn()
+        reader = easyocr_reader
+    if reader is None:
+        reader = get_offline_easyocr_reader()
+    if reader is not None:
+        try:
+            kwargs = {"batch_size": batch_size} if batch_size is not None else {}
+            results = reader.readtext(img_input, **kwargs)
+            return " ".join(r[1] for r in results)
+        except Exception:
+            pass
+    return ""
+
+
 def get_offline_easyocr_reader():
     """
     Instantiates an offline EasyOCR reader looking in project-local or user directories.
@@ -545,18 +580,15 @@ class ContractPdfExtractor:
                 if ocr_txt.strip():
                     raw_txt = f"{raw_txt}\n{ocr_txt}".strip()
             else:
-                self._ensure_reader()
-                if self.reader:
-                    try:
-                        pix = page.get_pixmap(dpi=120)
-                        enhanced = enhance_pixmap_for_ocr(pix)
-                        results = self.reader.readtext(enhanced)
-                        ocr_txt = " ".join([r[1] for r in results])
-                        _GLOBAL_OCR_CACHE[cache_key] = ocr_txt
-                        if ocr_txt.strip():
-                            raw_txt = f"{raw_txt}\n{ocr_txt}".strip()
-                    except Exception:
-                        pass
+                try:
+                    pix = page.get_pixmap(dpi=120)
+                    enhanced = enhance_pixmap_for_ocr(pix)
+                    ocr_txt = _fast_ocr_text(enhanced, ensure_easyocr_fn=self._ensure_reader, easyocr_reader=self.reader)
+                    _GLOBAL_OCR_CACHE[cache_key] = ocr_txt
+                    if ocr_txt.strip():
+                        raw_txt = f"{raw_txt}\n{ocr_txt}".strip()
+                except Exception:
+                    pass
 
         self._page_cache[page_num] = raw_txt
         return raw_txt
@@ -616,15 +648,15 @@ class ContractPdfExtractor:
 
         # If still not detected and total text is sparse, try OCR on page 1
         if not detected_family and len(re.findall(r'[a-zA-Z]', header)) < 50:
-            self._ensure_reader()
-            if self.reader and len(self.doc) > 0:
+            if len(self.doc) > 0:
                 try:
-                    pix = self.doc[0].get_pixmap(dpi=150)
-                    res = self.reader.readtext(pix.tobytes("png"))
-                    ocr_hdr = " ".join([r[1] for r in res])
-                    header += "\n" + ocr_hdr
-                    header_upper = header.upper()
-                    detected_family = _matches_family(header_upper)
+                    pix = self.doc[0].get_pixmap(dpi=120, colorspace=fitz.csRGB)
+                    arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+                    ocr_hdr = _fast_ocr_text(arr, ensure_easyocr_fn=self._ensure_reader, easyocr_reader=self.reader)
+                    if ocr_hdr:
+                        header += "\n" + ocr_hdr
+                        header_upper = header.upper()
+                        detected_family = _matches_family(header_upper)
                 except Exception:
                     pass
 
@@ -1653,17 +1685,12 @@ class ContractGroundTruthVerifier:
             self.pages_data[idx]["ocr_text"] = ocr_txt
             return ocr_txt
 
-        self._ensure_reader()
-        if not self.reader:
-            return ""
-
         try:
             page = self.doc[idx]
-            # Use 120 DPI with batch_size=8 for optimal speed and accurate digit recognition
+            # Use 120 DPI with RapidOCR primary / EasyOCR fallback for optimal speed and digit recognition
             pix = page.get_pixmap(dpi=120)
             enhanced_bytes = enhance_pixmap_for_ocr(pix)
-            results = self.reader.readtext(enhanced_bytes, batch_size=8)
-            ocr_txt = " ".join([r[1] for r in results])
+            ocr_txt = _fast_ocr_text(enhanced_bytes, ensure_easyocr_fn=self._ensure_reader, easyocr_reader=self.reader, batch_size=8)
             _GLOBAL_OCR_CACHE[cache_key] = ocr_txt
             self.pages_data[idx]["ocr_text"] = ocr_txt
             return ocr_txt

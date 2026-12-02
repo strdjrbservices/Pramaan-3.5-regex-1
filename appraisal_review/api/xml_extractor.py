@@ -3114,8 +3114,11 @@ def extract_photos_from_xml(
             m_sketch_page = re.search(r'(?:PAGE\s*[-#]?\s*(\d+))', hdr_clip)
             if m_sketch_page:
                 caption = f"Building Sketch (Page {m_sketch_page.group(1)})"
-            pix = page.get_pixmap(clip=clip_rect, dpi=180)
-            img_bytes = pix.tobytes("jpeg")
+            pix = page.get_pixmap(clip=clip_rect, dpi=120)
+            try:
+                img_bytes = pix.tobytes("jpeg", jpg_quality=80)
+            except TypeError:
+                img_bytes = pix.tobytes("jpeg")
             b64_str = base64.b64encode(img_bytes).decode("utf-8")
 
             sk_details = {}

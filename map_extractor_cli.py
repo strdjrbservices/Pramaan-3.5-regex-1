@@ -22,6 +22,10 @@ import base64
 import io
 import tempfile
 import argparse
+import hashlib
+import threading
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from typing import List, Dict, Any, Optional, Tuple
 import xml.etree.ElementTree as ET
 
@@ -57,6 +61,20 @@ _GLOBAL_EASYOCR_READER = None
 _GLOBAL_RAPIDOCR_READER = None
 _EASYOCR_LOCK = threading.Lock()
 _RAPIDOCR_LOCK = threading.Lock()
+_EXHIBIT_PREP_CACHE: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+_EXHIBIT_PREP_LOCK = threading.Lock()
+_EXHIBIT_PREP_MAX = 8
+
+
+def _map_file_sha256(path: str) -> str:
+    try:
+        h = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    except Exception:
+        return ""
 
 try:
     with warnings.catch_warnings():
@@ -73,7 +91,7 @@ except ImportError:
 
 
 class MapExtractor:
-    def __init__(self, output_dir: str = "map_output", save_images: bool = False, ocr_engine: str = "auto", dpi: int = 200):
+    def __init__(self, output_dir: str = "map_output", save_images: bool = False, ocr_engine: str = "auto", dpi: int = 150):
         if fitz is None:
             raise RuntimeError("Missing required PDF dependency 'pymupdf' (fitz). Please run: pip install pymupdf")
         self.has_cv = (cv2 is not None and np is not None)
@@ -208,7 +226,7 @@ class MapExtractor:
                             txt_clean = str(item[1]).strip()
                             if txt_clean:
                                 results.append((txt_clean, float(item[2])))
-                if len(results) >= 2:
+                if results:
                     return results
                 gray = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
                 clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
@@ -1470,8 +1488,12 @@ class MapExtractor:
 
         # 4. Render base64 image preview
         clip_rect = fitz.Rect(10, 60, page.rect.width - 10, page.rect.height - 25) if fitz is not None else None
-        pix = page.get_pixmap(clip=clip_rect, dpi=180) if clip_rect is not None else page.get_pixmap(dpi=180)
-        b64_img = base64.b64encode(pix.tobytes("jpeg")).decode("utf-8")
+        pix = page.get_pixmap(clip=clip_rect, dpi=120) if clip_rect is not None else page.get_pixmap(dpi=120)
+        try:
+            _sk_jpg = pix.tobytes("jpeg", jpg_quality=80)
+        except TypeError:
+            _sk_jpg = pix.tobytes("jpeg")
+        b64_img = base64.b64encode(_sk_jpg).decode("utf-8")
 
         # 5. OCR Fallback for scanned/raster or hybrid sketches where vector text is empty or incomplete
         has_images = bool(page.get_images(full=True)) if hasattr(page, "get_images") else False
@@ -1484,8 +1506,8 @@ class MapExtractor:
             return sum(len(v) for k, v in (rd.get("by_category") or {}).items() if k != "other")
 
         vec_real_cnt = _real_room_cnt(room_data)
-        need_area_ocr = not areas
-        need_room_ocr = vec_real_cnt < 3 or (has_images and vec_real_cnt < 6)
+        need_area_ocr = (not areas) and (has_images or len(txt.strip()) < 40)
+        need_room_ocr = (has_images and vec_real_cnt < 6) or (len(txt.strip()) < 40 and vec_real_cnt < 3)
         if (need_area_ocr or need_room_ocr) and fitz is not None:
             try:
                 # Locate where the bottom Area Calculations Summary table starts so room OCR
@@ -1498,12 +1520,12 @@ class MapExtractor:
                 except Exception:
                     pass
 
-                # Run high-DPI OCR on the drawing canvas only for room labels
+                # Run OCR on the drawing canvas only for room labels (zero-copy RGB buffer, no JPEG roundtrip)
                 if need_room_ocr:
                     canvas_rect = fitz.Rect(10, 65, page.rect.width - 10, canvas_bottom_y)
-                    canvas_pix = page.get_pixmap(clip=canvas_rect, dpi=200)
-                    c_arr = np.frombuffer(canvas_pix.tobytes("jpeg"), np.uint8)
-                    c_bgr = cv2.imdecode(c_arr, cv2.IMREAD_COLOR)
+                    canvas_pix = page.get_pixmap(clip=canvas_rect, dpi=130, colorspace=fitz.csRGB)
+                    c_rgb = np.frombuffer(canvas_pix.samples, dtype=np.uint8).reshape(canvas_pix.height, canvas_pix.width, canvas_pix.n)
+                    c_bgr = cv2.cvtColor(c_rgb, cv2.COLOR_RGB2BGR)
                     if c_bgr is not None and c_bgr.size > 0:
                         c_boxes = self.run_ocr_boxes(c_bgr)
                         if c_boxes:
@@ -2079,17 +2101,20 @@ class MapExtractor:
         pin_counter = 0
         base_name = os.path.splitext(os.path.basename(source_filename))[0]
 
+        # Collect all candidate pin crops across color masks first, deduplicating across masks,
+        # then run OCR in parallel with ThreadPoolExecutor (RapidOCR/ONNX releases the GIL).
+        ocr_candidates = []
+        seen_global_boxes = []
+        morph_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
+
         for color_name, mask, draw_color in color_configs:
-            k = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
-            m_clean = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, k)
+            m_clean = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, morph_kernel)
             contours, _ = cv2.findContours(m_clean, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
 
             cand_boxes = []
             for c in contours:
                 x, y, w, h = cv2.boundingRect(c)
-                # Geometry filter: covers compact bubble pins and wide photo cards
                 if color_name == "white":
-                    # White callout cards (TOTAL, ACI, ClickForms)
                     if w < 70 or h < 22 or (w * h) < 2000 or (w * h) > 250000:
                         continue
                     ar = w / float(h)
@@ -2104,25 +2129,23 @@ class MapExtractor:
                         continue
                 cand_boxes.append((x, y, w, h))
 
-            # Deduplicate concentric/overlapping boxes
             merged_boxes = []
             for b in sorted(cand_boxes, key=lambda b: (b[1], b[0])):
                 x, y, w, h = b
                 if not any(abs(x - ex[0]) < 50 and abs(y - ex[1]) < 40 for ex in merged_boxes):
                     merged_boxes.append(b)
 
-            # Cap candidate boxes per color mask to top 6 by area to prevent catastrophic CPU OCR slowdown
             merged_boxes = sorted(merged_boxes, key=lambda b: (b[2] * b[3]), reverse=True)[:6]
 
             for x, y, w, h in merged_boxes:
-                # If pin has a long needle pointer extending downwards, crop just the callout bubble
+                if any(abs(x - gx) < 25 and abs(y - gy) < 20 and abs(w - gw) < 35 and abs(h - gh) < 25 for gx, gy, gw, gh in seen_global_boxes):
+                    continue
                 eff_h = min(h, 60) if (w < 160 and h > 65) else h
                 pad = 6
                 y0, y1 = max(0, y - pad), min(img.shape[0], y + eff_h + pad)
                 x0, x1 = max(0, x - pad), min(img.shape[1], x + w + pad)
                 crop = img[y0:y1, x0:x1]
 
-                # Fast edge/contrast check: skip blank or solid non-text crops (saves costly CPU OCR inference)
                 if crop.shape[0] >= 12 and crop.shape[1] >= 12:
                     gray_c = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
                     edges = cv2.Canny(gray_c, 100, 200)
@@ -2130,60 +2153,70 @@ class MapExtractor:
                     if edge_ratio < 0.015:
                         continue
 
-                scale = 2.0
-                crop_scaled = cv2.resize(crop, (0, 0), fx=scale, fy=scale, interpolation=cv2.INTER_LINEAR)
-                ocr_results = self.run_ocr(crop_scaled)
-                lines = [t for t, _ in ocr_results]
-                if not lines:
+                seen_global_boxes.append((x, y, w, h))
+                crop_scaled = cv2.resize(crop, (0, 0), fx=2.0, fy=2.0, interpolation=cv2.INTER_LINEAR)
+                ocr_candidates.append((color_name, draw_color, x, y, w, h, crop, crop_scaled))
+
+        if len(ocr_candidates) > 1:
+            with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 2, len(ocr_candidates))) as pool:
+                ocr_results_list = list(pool.map(lambda c: self.run_ocr(c[7]), ocr_candidates))
+        elif ocr_candidates:
+            ocr_results_list = [self.run_ocr(ocr_candidates[0][7])]
+        else:
+            ocr_results_list = []
+
+        for (color_name, draw_color, x, y, w, h, crop, _), ocr_results in zip(ocr_candidates, ocr_results_list):
+            lines = [t for t, _ in ocr_results]
+            if not lines:
+                continue
+
+            parsed_items = self.parse_pin_text(lines, color_name, map_type=map_type)
+            if not parsed_items:
+                continue
+
+            for parsed in parsed_items:
+                raw_txt = parsed.get("raw_text", "")
+                is_sub = (parsed.get("item_type") == "Subject")
+                has_addr = bool(parsed.get("street") or parsed.get("address"))
+                has_dist = bool(parsed.get("distance") or parsed.get("proximity") or re.search(r'\b\d+(?:\.\d+)?\s*(?:mi|miles)\b', raw_txt, re.I))
+                has_price = bool(parsed.get("price") or re.search(r'[\$sS5]\d{1,3}(?:,\d{3})+', raw_txt))
+                has_hdr = bool(re.search(r'\b(?:Subject|Comp|Comparable|Rental|Listing|Sale)\b', parsed.get("label", "") or raw_txt, re.I))
+
+                # Disqualify standalone background road/highway names from map tiles that have no street number or comp header
+                st_val = (parsed.get("street") or "").strip()
+                is_standalone_hwy = bool(not re.search(r'\d', st_val) and re.search(r'\b(?:interstate|highway|hwy|fwy|freeway|expressway|turnpike|parkway|pkwy|beltway)\b', st_val, re.I))
+                letter_count = len(re.findall(r'[A-Za-z]', st_val))
+
+                if not is_sub and (is_standalone_hwy or (st_val and letter_count < 3)) and not (has_hdr or has_price or has_dist):
                     continue
 
-                parsed_items = self.parse_pin_text(lines, color_name, map_type=map_type)
-                if not parsed_items:
+                if not is_sub and not has_addr:
+                    continue
+                if not is_sub and not (has_hdr or has_dist or has_price or color_name in ("blue", "yellow", "purple", "green")):
                     continue
 
-                for parsed in parsed_items:
-                    raw_txt = parsed.get("raw_text", "")
-                    is_sub = (parsed.get("item_type") == "Subject")
-                    has_addr = bool(parsed.get("street") or parsed.get("address"))
-                    has_dist = bool(parsed.get("distance") or parsed.get("proximity") or re.search(r'\b\d+(?:\.\d+)?\s*(?:mi|miles)\b', raw_txt, re.I))
-                    has_price = bool(parsed.get("price") or re.search(r'[\$sS5]\d{1,3}(?:,\d{3})+', raw_txt))
-                    has_hdr = bool(re.search(r'\b(?:Subject|Comp|Comparable|Rental|Listing|Sale)\b', parsed.get("label", "") or raw_txt, re.I))
+                pin_counter += 1
+                parsed["source_file"] = os.path.basename(source_filename)
+                parsed["map_type"] = map_type
+                parsed["page_number"] = page_num
+                parsed["box_coords"] = f"x={x}, y={y}, w={w}, h={h}"
 
-                    # Disqualify standalone background road/highway names from map tiles that have no street number or comp header
-                    st_val = (parsed.get("street") or "").strip()
-                    is_standalone_hwy = bool(not re.search(r'\d', st_val) and re.search(r'\b(?:interstate|highway|hwy|fwy|freeway|expressway|turnpike|parkway|pkwy|beltway)\b', st_val, re.I))
-                    letter_count = len(re.findall(r'[A-Za-z]', st_val))
+                # Save cropped pin image if requested
+                crop_path = ""
+                if self.save_images:
+                    safe_label = re.sub(r'[^A-Za-z0-9_]+', '_', parsed['label'] or f'pin_{pin_counter}')
+                    crop_filename = f"{base_name}_p{page_num}_{color_name}_{safe_label}.png"
+                    crop_full_path = os.path.join(self.images_dir, crop_filename)
+                    cv2.imwrite(crop_full_path, crop)
+                    crop_path = crop_full_path
 
-                    if not is_sub and (is_standalone_hwy or (st_val and letter_count < 3)) and not (has_hdr or has_price or has_dist):
-                        continue
+                parsed["image_crop_path"] = crop_path
+                extracted_pins.append(parsed)
 
-                    if not is_sub and not has_addr:
-                        continue
-                    if not is_sub and not (has_hdr or has_dist or has_price or color_name in ("blue", "yellow", "purple", "green")):
-                        continue
-
-                    pin_counter += 1
-                    parsed["source_file"] = os.path.basename(source_filename)
-                    parsed["map_type"] = map_type
-                    parsed["page_number"] = page_num
-                    parsed["box_coords"] = f"x={x}, y={y}, w={w}, h={h}"
-
-                    # Save cropped pin image if requested
-                    crop_path = ""
-                    if self.save_images:
-                        safe_label = re.sub(r'[^A-Za-z0-9_]+', '_', parsed['label'] or f'pin_{pin_counter}')
-                        crop_filename = f"{base_name}_p{page_num}_{color_name}_{safe_label}.png"
-                        crop_full_path = os.path.join(self.images_dir, crop_filename)
-                        cv2.imwrite(crop_full_path, crop)
-                        crop_path = crop_full_path
-
-                    parsed["image_crop_path"] = crop_path
-                    extracted_pins.append(parsed)
-
-                    # Draw bounding box on annotated map
-                    cv2.rectangle(annotated_img, (x, y), (x + w, y + h), draw_color, 2)
-                    label_tag = f"{parsed['label'] or color_name.upper()}"
-                    cv2.putText(annotated_img, label_tag, (x, max(20, y - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, draw_color, 2, cv2.LINE_AA)
+                # Draw bounding box on annotated map
+                cv2.rectangle(annotated_img, (x, y), (x + w, y + h), draw_color, 2)
+                label_tag = f"{parsed['label'] or color_name.upper()}"
+                cv2.putText(annotated_img, label_tag, (x, max(20, y - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, draw_color, 2, cv2.LINE_AA)
 
         # Ensure Subject pin has complete street and address, falling back to page header if needed
         sub_pin = next((p for p in extracted_pins if p.get("item_type") == "Subject"), None)
@@ -3207,6 +3240,13 @@ class MapExtractor:
 
         doc, is_xml_embedded = self.get_pdf_doc(file_path)
         ex_type = (exhibit_type or "").lower().strip()
+        file_hash = _map_file_sha256(file_path) if (file_path and os.path.exists(file_path)) else ""
+        prep_entry = None
+        if file_hash:
+            with _EXHIBIT_PREP_LOCK:
+                prep_entry = _EXHIBIT_PREP_CACHE.get(file_hash)
+                if prep_entry is not None:
+                    _EXHIBIT_PREP_CACHE.move_to_end(file_hash)
 
         process_location = ex_type in ["", "all", "location", "location_map", "location_maps", "comps_map", "location_and_comps"]
         process_aerial = ex_type in ["", "all", "aerial", "aerial_map", "aerial_maps", "satellite"]
@@ -3216,7 +3256,17 @@ class MapExtractor:
         # Load reference records (Sales Grid & Rental Schedule) for location/aerial/rental pin matching
         refs = {"sales_comps": [], "rental_comps": [], "subject": None}
         if process_location or process_aerial or process_rentals or ex_type in ["", "all"]:
-            refs = self.extract_document_reference_records(doc, file_path)
+            if prep_entry and "refs" in prep_entry:
+                refs = prep_entry["refs"]
+            else:
+                refs = self.extract_document_reference_records(doc, file_path)
+                if file_hash:
+                    with _EXHIBIT_PREP_LOCK:
+                        entry = _EXHIBIT_PREP_CACHE.setdefault(file_hash, {})
+                        entry["refs"] = refs
+                        _EXHIBIT_PREP_CACHE.move_to_end(file_hash)
+                        while len(_EXHIBIT_PREP_CACHE) > _EXHIBIT_PREP_MAX:
+                            _EXHIBIT_PREP_CACHE.popitem(last=False)
         self.reference_records = refs
 
         all_map_pages = self.detect_map_pages(doc) if (process_location or process_aerial or process_rentals) else []
@@ -3242,29 +3292,62 @@ class MapExtractor:
                 map_pages.append(mp)
 
         sketch_pages = self.detect_sketch_pages(doc) if process_sketches else []
-        comp_photo_pages = self.detect_comp_photo_pages(doc) if (process_location or process_rentals) else []
-
-        comp_photos = []
-        for cpp in comp_photo_pages:
-            photos_on_page = self.process_comp_photo_page(cpp["page_obj"], cpp["page_number"])
-            comp_photos.extend(photos_on_page)
+        if process_location or process_rentals:
+            if prep_entry and "comp_photos" in prep_entry:
+                comp_photos = prep_entry["comp_photos"]
+            else:
+                comp_photo_pages = self.detect_comp_photo_pages(doc)
+                comp_photos = []
+                for cpp in comp_photo_pages:
+                    photos_on_page = self.process_comp_photo_page(cpp["page_obj"], cpp["page_number"])
+                    comp_photos.extend(photos_on_page)
+                if file_hash:
+                    with _EXHIBIT_PREP_LOCK:
+                        entry = _EXHIBIT_PREP_CACHE.setdefault(file_hash, {})
+                        entry["comp_photos"] = comp_photos
+                        _EXHIBIT_PREP_CACHE.move_to_end(file_hash)
+                        while len(_EXHIBIT_PREP_CACHE) > _EXHIBIT_PREP_MAX:
+                            _EXHIBIT_PREP_CACHE.popitem(last=False)
+        else:
+            comp_photos = []
 
         maps_data = []
         all_pins = []
         for mp in map_pages:
             m_type = mp.get("map_type", "")
+            p_num = mp.get("page_number")
             is_loc = bool(re.search(r'location|comparable|sales\s*map', m_type, re.IGNORECASE)) and not bool(re.search(r'rental|aerial|satellite', m_type, re.IGNORECASE))
             is_rent = bool(re.search(r'rental', m_type, re.IGNORECASE))
             is_plat_flood = bool(re.search(r'plat|flood|hazard|parcel', m_type, re.IGNORECASE))
-            if is_plat_flood:
-                pins = []
-            else:
-                pins = self.process_map_page(mp["page_obj"], mp["page_number"], mp["map_type"], file_path)
-            all_pins.extend(pins)
 
-            # High-res preview of the map page
-            pix = mp["page_obj"].get_pixmap(dpi=150)
-            b64_str = base64.b64encode(pix.tobytes("jpeg")).decode("utf-8")
+            cached_map_entry = None
+            if prep_entry and "processed_maps" in prep_entry and p_num in prep_entry["processed_maps"]:
+                cached_map_entry = prep_entry["processed_maps"][p_num]
+
+            if cached_map_entry is not None:
+                pins = [dict(p) for p in cached_map_entry["pins"]]
+                b64_str = cached_map_entry["b64_str"]
+                all_pins.extend(pins)
+            else:
+                if is_plat_flood:
+                    pins = []
+                else:
+                    pins = self.process_map_page(mp["page_obj"], p_num, m_type, file_path)
+                all_pins.extend(pins)
+
+                # High-res preview of the map page
+                pix = mp["page_obj"].get_pixmap(dpi=120)
+                try:
+                    _jpg_bytes = pix.tobytes("jpeg", jpg_quality=80)
+                except TypeError:
+                    _jpg_bytes = pix.tobytes("jpeg")
+                b64_str = base64.b64encode(_jpg_bytes).decode("utf-8")
+                if file_hash:
+                    with _EXHIBIT_PREP_LOCK:
+                        entry = _EXHIBIT_PREP_CACHE.setdefault(file_hash, {})
+                        pmaps = entry.setdefault("processed_maps", {})
+                        pmaps[p_num] = {"pins": [dict(p) for p in pins], "b64_str": b64_str}
+                        _EXHIBIT_PREP_CACHE.move_to_end(file_hash)
 
             sub = next((p for p in pins if p.get("item_type") == "Subject"), None)
             if not sub and refs.get("subject"):

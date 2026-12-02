@@ -53,6 +53,36 @@ from .arv_as_is_engine import (
 import threading
 import shutil
 import time
+import hashlib
+from collections import OrderedDict
+
+_EXTRACTION_CACHE: "OrderedDict[tuple, dict]" = OrderedDict()
+_EXTRACTION_CACHE_LOCK = threading.Lock()
+_EXTRACTION_CACHE_MAX = 24
+
+
+def _file_sha256(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _cache_get(key: tuple):
+    with _EXTRACTION_CACHE_LOCK:
+        val = _EXTRACTION_CACHE.get(key)
+        if val is not None:
+            _EXTRACTION_CACHE.move_to_end(key)
+        return val
+
+
+def _cache_set(key: tuple, val: dict) -> None:
+    with _EXTRACTION_CACHE_LOCK:
+        _EXTRACTION_CACHE[key] = val
+        _EXTRACTION_CACHE.move_to_end(key)
+        while len(_EXTRACTION_CACHE) > _EXTRACTION_CACHE_MAX:
+            _EXTRACTION_CACHE.popitem(last=False)
 from typing import Any, Dict, Optional
 from django.shortcuts import render
 from django.http import FileResponse
@@ -1166,6 +1196,14 @@ def extract_pdf(request):
 
                 form_type_str_check = str(form_type or "").strip().upper()
                 is_arv_xml = "ARV" in form_type_str_check or ("SUBJECT" in form_type_str_check and "AS-IS" in form_type_str_check)
+                _xml_hash = _file_sha256(tmp_path) if os.path.exists(tmp_path) else ""
+                _comp_hash = _file_sha256(companion_pdf_path) if (companion_pdf_path and os.path.exists(companion_pdf_path)) else ""
+                _xml_ckey = ("extract_xml", _xml_hash, _comp_hash, form_type_str_check, bool(extract_images)) if _xml_hash else None
+                if _xml_ckey:
+                    _xml_cached = _cache_get(_xml_ckey)
+                    if _xml_cached is not None:
+                        return Response(_xml_cached)
+
                 if not is_arv_xml:
                     try:
                         is_match, conf, _ = ARVAsIsEngine.is_arv_as_is_report(tmp_path)
@@ -1175,10 +1213,15 @@ def extract_pdf(request):
                         logger.warning(f"XML ARV auto-detection error: {e_arv}")
 
                 if is_arv_xml:
-                    return Response(extract_arv_as_is_full_dataset(tmp_path, companion_pdf_path=companion_pdf_path))
+                    arv_xml_res = extract_arv_as_is_full_dataset(tmp_path, companion_pdf_path=companion_pdf_path)
+                    if _xml_ckey and arv_xml_res.get("status") == "success":
+                        _cache_set(_xml_ckey, arv_xml_res)
+                    return Response(arv_xml_res)
 
                 xml_result = extract_fields_from_xml(tmp_path, extract_images=extract_images, companion_pdf_path=companion_pdf_path)
                 if xml_result.get("status") == "success":
+                    if _xml_ckey:
+                        _cache_set(_xml_ckey, xml_result)
                     return Response(xml_result)
                 return Response(
                     {"detail": xml_result.get("message", "XML extraction failed")},
@@ -1212,35 +1255,54 @@ def extract_pdf(request):
                         pass
 
             if not custom_prompt:
+                _fhash = _file_sha256(tmp_path) if os.path.exists(tmp_path) else ""
+                _ckey = ("extract_pdf", _fhash, form_type_str, bool(extract_images)) if _fhash else None
+                if _ckey:
+                    _cached = _cache_get(_ckey)
+                    if _cached is not None:
+                        return Response(_cached)
+
                 # Dedicated 1004 Subject-To ARV w/ As-Is Engine
                 if "ARV" in form_type_str or ("SUBJECT" in form_type_str and "AS-IS" in form_type_str):
                     arv_data = extract_arv_as_is_full_dataset(tmp_path)
                     if arv_data.get("status") == "success":
+                        if _ckey:
+                            _cache_set(_ckey, arv_data)
                         return Response(arv_data)
 
                 # 100% Offline Pure Python Extraction (Fast & $0.00 cost)
                 if form_type_str in ["ECR", "ERC", "WORLDWIDE ERC"]:
                     offline_data = extract_fields_from_pdf_ecr_offline(tmp_path)
                     if offline_data.get("status") == "success":
+                        if _ckey:
+                            _cache_set(_ckey, offline_data)
                         return Response(offline_data)
                 
                 if "VERSION" in form_type_str or "URAR" in form_type_str or form_type_str in ["APPRAISAL VERSION #1", "APPRAISAL VERSION #5", "VERSION 1", "VERSION 5"]:
                     offline_data = extract_fields_from_pdf_v1_offline(tmp_path, extract_images=extract_images)
                     if offline_data.get("status") == "success":
+                        if _ckey:
+                            _cache_set(_ckey, offline_data)
                         return Response(offline_data)
                 
                 offline_data = extract_fields_from_pdf_offline(tmp_path, extract_images=extract_images)
                 if offline_data.get("status") == "success":
+                    if _ckey:
+                        _cache_set(_ckey, offline_data)
                     return Response(offline_data)
 
                 # Auto-fallback to Version 1 / 5 URAR offline if Form 1004 did not match
                 offline_data = extract_fields_from_pdf_v1_offline(tmp_path, extract_images=extract_images)
                 if offline_data.get("status") == "success":
+                    if _ckey:
+                        _cache_set(_ckey, offline_data)
                     return Response(offline_data)
 
                 # Auto-fallback to ECR offline if other forms did not match
                 offline_data = extract_fields_from_pdf_ecr_offline(tmp_path)
                 if offline_data.get("status") == "success":
+                    if _ckey:
+                        _cache_set(_ckey, offline_data)
                     return Response(offline_data)
 
             prompt_type = "checklist" if revision_request else "direct"
@@ -1810,6 +1872,14 @@ def extract_photos_view(request):
             )
 
     try:
+        _p_hash = _file_sha256(tmp_path) if os.path.exists(tmp_path) else ""
+        _c_hash = _file_sha256(tmp_companion_path) if (tmp_companion_path and os.path.exists(tmp_companion_path)) else ""
+        _p_ckey = ("extract_photos", _p_hash, _c_hash, max_photos, dpi, include_images) if _p_hash else None
+        if _p_ckey:
+            _p_cached = _cache_get(_p_ckey)
+            if _p_cached is not None:
+                return Response(_p_cached)
+
         if tmp_path.lower().endswith(".pdf"):
             import pymupdf as fitz
             from .pdf_extractor_offline import extract_photos_and_captions
@@ -1833,12 +1903,15 @@ def extract_photos_view(request):
                 companion_pdf_path=tmp_companion_path
             )
         cats = sorted(list(set(p.get("category", "General") for p in photos)))
-        return Response({
+        resp_payload = {
             "status": "success",
             "total_photos": len(photos),
             "categories": cats,
             "photos": photos
-        })
+        }
+        if _p_ckey:
+            _cache_set(_p_ckey, resp_payload)
+        return Response(resp_payload)
     except FileNotFoundError as fnf_err:
         return Response(
             {"status": "error", "message": str(fnf_err)},
@@ -1996,9 +2069,21 @@ def extract_maps_view(request):
                 mod = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(mod)
                 MapExtractor = getattr(mod, "MapExtractor")
+        _map_hash = _file_sha256(tmp_path) if (tmp_path and os.path.exists(tmp_path)) else ""
+        _map_ckey = ("extract_maps", _map_hash, str(exhibit_type or "").lower().strip(), bool(save_images)) if _map_hash else None
+        if _map_ckey:
+            _map_cached = _cache_get(_map_ckey)
+            if _map_cached is not None:
+                res_copy = dict(_map_cached)
+                if is_temp_file and tmp_path:
+                    res_copy["file_path"] = tmp_path
+                return Response(res_copy)
+
         out_dir = os.path.join(workspace_root, "map_output")
         extractor = MapExtractor(output_dir=out_dir, save_images=save_images)
         exhibits_result = extractor.extract_all_exhibits_data(tmp_path, exhibit_type=exhibit_type)
+        if _map_ckey and isinstance(exhibits_result, dict) and exhibits_result.get("status") == "success":
+            _cache_set(_map_ckey, exhibits_result)
         if is_temp_file and tmp_path:
             exhibits_result["file_path"] = tmp_path
         return Response(exhibits_result)

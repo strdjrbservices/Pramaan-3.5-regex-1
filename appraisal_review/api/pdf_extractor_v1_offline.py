@@ -3305,8 +3305,11 @@ def extract_photos_and_exhibits(doc) -> List[Dict[str, Any]]:
                 if not img_b64:
                     try:
                         clip_r = pymupdf.Rect(bbox)
-                        pix = page.get_pixmap(clip=clip_r, dpi=150)
-                        img_bytes = pix.tobytes("jpeg")
+                        pix = page.get_pixmap(clip=clip_r, dpi=120)
+                        try:
+                            img_bytes = pix.tobytes("jpeg", jpg_quality=80)
+                        except TypeError:
+                            img_bytes = pix.tobytes("jpeg")
                         image_ext = "jpeg"
                         img_b64 = "data:image/jpeg;base64," + base64.b64encode(img_bytes).decode("utf-8")
                     except Exception:

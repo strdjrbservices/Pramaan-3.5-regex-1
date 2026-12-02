@@ -1,6 +1,9 @@
 import os
 import re
 import base64
+import hashlib
+import threading
+from collections import OrderedDict
 from typing import Optional, Dict, Any
 try:
     import pymupdf as fitz
@@ -21,11 +24,31 @@ except ImportError:
         extract_fields_from_xml = None
 
 
+_PAGES_TEXT_CACHE: "OrderedDict[str, list[Dict[str, Any]]]" = OrderedDict()
+_PAGES_TEXT_LOCK = threading.Lock()
+_PAGES_TEXT_CACHE_MAX = 16
+
+
 def _extract_full_text_with_pages(pdf_path: str) -> list[Dict[str, Any]]:
-    """Extracts text per page from PDF or XML (including embedded base64 PDF if present)."""
+    """Extracts text per page from PDF or XML (including embedded base64 PDF if present), cached by file SHA-256."""
     pages_text: list[Dict[str, Any]] = []
     if not pdf_path or not os.path.exists(pdf_path):
         return pages_text
+
+    file_hash = ""
+    try:
+        h = hashlib.sha256()
+        with open(pdf_path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        file_hash = h.hexdigest()
+        with _PAGES_TEXT_LOCK:
+            cached = _PAGES_TEXT_CACHE.get(file_hash)
+            if cached is not None:
+                _PAGES_TEXT_CACHE.move_to_end(file_hash)
+                return cached
+    except Exception:
+        file_hash = ""
 
     if pdf_path.lower().endswith(".xml"):
         root = None
@@ -70,6 +93,12 @@ def _extract_full_text_with_pages(pdf_path: str) -> list[Dict[str, Any]]:
             pass
 
         if pages_text:
+            if file_hash:
+                with _PAGES_TEXT_LOCK:
+                    _PAGES_TEXT_CACHE[file_hash] = pages_text
+                    _PAGES_TEXT_CACHE.move_to_end(file_hash)
+                    while len(_PAGES_TEXT_CACHE) > _PAGES_TEXT_CACHE_MAX:
+                        _PAGES_TEXT_CACHE.popitem(last=False)
             return pages_text
 
         # 3. Fallback to raw text from XML
@@ -80,6 +109,12 @@ def _extract_full_text_with_pages(pdf_path: str) -> list[Dict[str, Any]]:
             for idx in range(0, len(xml_raw), chunk_size):
                 chunk = xml_raw[idx:idx + chunk_size]
                 pages_text.append({"page_no": (idx // chunk_size) + 1, "text": chunk})
+            if file_hash and pages_text:
+                with _PAGES_TEXT_LOCK:
+                    _PAGES_TEXT_CACHE[file_hash] = pages_text
+                    _PAGES_TEXT_CACHE.move_to_end(file_hash)
+                    while len(_PAGES_TEXT_CACHE) > _PAGES_TEXT_CACHE_MAX:
+                        _PAGES_TEXT_CACHE.popitem(last=False)
             return pages_text
         except Exception:
             return pages_text
@@ -92,6 +127,12 @@ def _extract_full_text_with_pages(pdf_path: str) -> list[Dict[str, Any]]:
             pages_text.append({"page_no": idx + 1, "text": text})
     except Exception:
         pass
+    if file_hash and pages_text:
+        with _PAGES_TEXT_LOCK:
+            _PAGES_TEXT_CACHE[file_hash] = pages_text
+            _PAGES_TEXT_CACHE.move_to_end(file_hash)
+            while len(_PAGES_TEXT_CACHE) > _PAGES_TEXT_CACHE_MAX:
+                _PAGES_TEXT_CACHE.popitem(last=False)
     return pages_text
 
 

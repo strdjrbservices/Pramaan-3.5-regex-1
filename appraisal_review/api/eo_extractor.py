@@ -4,10 +4,21 @@ import re
 import datetime
 import threading
 import warnings
-from typing import Dict, Any, Optional
+from concurrent.futures import ThreadPoolExecutor
+from typing import Dict, Any, Optional, List
 import pymupdf
 import numpy as np
 from PIL import Image
+
+
+def _pixmap_to_numpy(pix) -> np.ndarray:
+    """Zero-copy conversion from PyMuPDF Pixmap to NumPy RGB/Gray array (avoids PNG encode + PIL decode)."""
+    arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+    if pix.n == 4:
+        return np.ascontiguousarray(arr[:, :, :3])
+    if pix.n == 1:
+        return arr[:, :, 0]
+    return arr
 
 warnings.filterwarnings("ignore", message=".*pin_memory.*")
 warnings.filterwarnings("ignore", category=UserWarning, module="torch.*")
@@ -649,7 +660,12 @@ def parse_eo_text(text: str, appraiser_hint: str = "") -> Dict[str, str]:
     return res
 
 
-def extract_eo_insurance_from_doc(doc: pymupdf.Document, use_ocr: bool = True, appraiser_hint: str = "") -> Dict[str, str]:
+def extract_eo_insurance_from_doc(
+    doc: pymupdf.Document,
+    use_ocr: bool = True,
+    appraiser_hint: str = "",
+    pages_text: Optional[List[str]] = None,
+) -> Dict[str, str]:
     """
     Locates the E&O (Errors & Omissions) Insurance page within a PDF Document
     and extracts:
@@ -684,11 +700,14 @@ def extract_eo_insurance_from_doc(doc: pymupdf.Document, use_ocr: bool = True, a
         return result
 
     eo_page_idx = None
+    page_texts = (
+        pages_text
+        if (pages_text is not None and len(pages_text) == len(doc))
+        else [p.get_text('text') or '' for p in doc]
+    )
 
-    # Step 1: Find candidate E&O page index
-    for idx in range(len(doc)):
-        p = doc[idx]
-        t = p.get_text('text')
+    # Step 1: Find candidate E&O page index from cached page texts
+    for idx, t in enumerate(page_texts):
         lines = [ln.strip() for ln in t.split('\n') if ln.strip()]
         header_lines = lines[:10]
 
@@ -724,57 +743,69 @@ def extract_eo_insurance_from_doc(doc: pymupdf.Document, use_ocr: bool = True, a
             eo_page_idx = idx
             break
 
-    # Second pass: check full text of all pages for E&O keywords
-    if eo_page_idx is None:
-        for idx in range(len(doc)):
-            p = doc[idx]
-            t = p.get_text('text')
-            if re.search(r'\b(?:E\s*[\/&]\s*O|E\s+and\s+O|E-O)(?:\s*(?:Insurance|Coverage|Policy))?\b|\bErrors\s*(?:and|&)\s*Omissions(?:\s*(?:Insurance|Coverage|Policy))?\b|Certificate\s+of\s+(?:Liability\s+)?Insurance|Professional\s+Liability|Appraisers\s+Advantage', t, re.I):
-                eo_page_idx = idx
-                break
-
     # Step 1.5: If still not found and use_ocr is True, check candidate scanned exhibit pages
     if eo_page_idx is None and use_ocr:
         candidate_indices = []
         for idx in range(len(doc) - 1, -1, -1):
-            p = doc[idx]
-            if len(p.get_images()) > 0 and len(p.get_text('text').strip()) < 350:
+            if len(page_texts[idx].strip()) < 350 and len(doc[idx].get_images()) > 0:
                 candidate_indices.append(idx)
             if len(candidate_indices) >= 20:
                 break
 
         pytess = _get_pytesseract()
+        _eo_hdr_re = re.compile(
+            r'\b(?:E\s*[\/&]\s*O|E\s+and\s+O|E-O)(?:\s*(?:Insurance|Coverage|Policy))?\b|'
+            r'(?:Errors|Entors|Ettors)\s*(?:and|&|Wid)\s*Om[a-z]{3,12}|'
+            r'Certificate\s*of\s*(?:Liability\s*)?Insurance|'
+            r'Professional\s*Liab(?:ility|\.)?|'
+            r'Appraisers\s*Advantage|'
+            r'(?:Policy\s*Period[\s\S]{0,60}(?:Named\s*Insured|Declarations|Continental\s*Casualty|Limits?\s*of\s*Liability))|'
+            r'(?:Named\s*Insured[\s\S]{0,80}Policy\s*Period)',
+            re.I,
+        )
 
-        for c_idx in candidate_indices:
-            p = doc[c_idx]
+        def _ocr_check_candidate(c_idx: int, img_np: np.ndarray) -> Optional[int]:
             try:
-                rect = p.rect
-                clip_rect = pymupdf.Rect(rect.x0, rect.y0, rect.x1, rect.y0 + rect.height * 0.60)
-                pix = p.get_pixmap(dpi=200, clip=clip_rect)
-                img = Image.open(io.BytesIO(pix.tobytes('png')))
-
                 header_ocr_text = ""
-                res_boxes = _run_ocr_boxes(np.array(img))
+                res_boxes = _run_ocr_boxes(img_np)
                 if res_boxes:
                     header_ocr_text = clean_ocr_text(" ".join(b[1] for b in res_boxes))
                 elif pytess is not None:
-                    header_ocr_text = clean_ocr_text(pytess.image_to_string(img))
-
-                if header_ocr_text and re.search(
-                    r'\b(?:E\s*[\/&]\s*O|E\s+and\s+O|E-O)(?:\s*(?:Insurance|Coverage|Policy))?\b|'
-                    r'(?:Errors|Entors|Ettors)\s*(?:and|&|Wid)\s*Om[a-z]{3,12}|'
-                    r'Certificate\s*of\s*(?:Liability\s*)?Insurance|'
-                    r'Professional\s*Liab(?:ility|\.)?|'
-                    r'Appraisers\s*Advantage|'
-                    r'(?:Policy\s*Period[\s\S]{0,60}(?:Named\s*Insured|Declarations|Continental\s*Casualty|Limits?\s*of\s*Liability))|'
-                    r'(?:Named\s*Insured[\s\S]{0,80}Policy\s*Period)',
-                    header_ocr_text,
-                    re.I
-                ):
-                    eo_page_idx = c_idx
-                    break
+                    header_ocr_text = clean_ocr_text(pytess.image_to_string(Image.fromarray(img_np)))
+                if header_ocr_text and _eo_hdr_re.search(header_ocr_text):
+                    return c_idx
             except Exception:
                 pass
+            return None
+
+        # Render clips on main thread (PyMuPDF is not thread-safe) in small batches and OCR in parallel
+        batch_size = 4
+        for start in range(0, len(candidate_indices), batch_size):
+            batch = candidate_indices[start:start + batch_size]
+            rendered = []
+            for c_idx in batch:
+                try:
+                    p = doc[c_idx]
+                    rect = p.rect
+                    clip_rect = pymupdf.Rect(rect.x0, rect.y0, rect.x1, rect.y0 + rect.height * 0.60)
+                    pix = p.get_pixmap(dpi=100, clip=clip_rect, colorspace=pymupdf.csRGB)
+                    rendered.append((c_idx, _pixmap_to_numpy(pix)))
+                except Exception:
+                    pass
+            if not rendered:
+                continue
+            if len(rendered) == 1:
+                hit = _ocr_check_candidate(rendered[0][0], rendered[0][1])
+                if hit is not None:
+                    eo_page_idx = hit
+                    break
+            else:
+                with ThreadPoolExecutor(max_workers=min(4, len(rendered))) as pool:
+                    results = list(pool.map(lambda item: _ocr_check_candidate(item[0], item[1]), rendered))
+                hit = next((r for r in results if r is not None), None)
+                if hit is not None:
+                    eo_page_idx = hit
+                    break
 
     if eo_page_idx is None:
         result['E&O'] = 'Absent'
@@ -1028,9 +1059,8 @@ def extract_eo_copy_data(page, p_no: int, use_ocr: bool = True, appraiser_hint: 
     if use_ocr and needs_ocr and len(page.get_images()) > 0:
         ocr_boxes = []
         try:
-            pix = page.get_pixmap(dpi=200)
-            img = Image.open(io.BytesIO(pix.tobytes("png")))
-            ocr_boxes = _run_ocr_boxes(np.array(img))
+            pix = page.get_pixmap(dpi=200, colorspace=pymupdf.csRGB)
+            ocr_boxes = _run_ocr_boxes(_pixmap_to_numpy(pix))
             if ocr_boxes:
                 spatial_ocr_text = _reconstruct_lines_from_ocr_boxes(ocr_boxes)
                 raw_ocr_text = "\n".join(box_text.strip() for _, box_text, _ in ocr_boxes if box_text.strip())

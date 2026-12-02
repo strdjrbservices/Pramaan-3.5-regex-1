@@ -2348,7 +2348,7 @@ export const MapAndSketchExhibitsSection = ({
             exhibit_type: stage.key,
             keep_file: !isLast,
             cleanup: isLast,
-            save_images: true
+            save_images: false
           });
         } else if (fileObj instanceof File) {
           const formData = new FormData();
@@ -2356,7 +2356,7 @@ export const MapAndSketchExhibitsSection = ({
           formData.append('exhibit_type', stage.key);
           formData.append('keep_file', isLast ? 'false' : 'true');
           formData.append('cleanup', isLast ? 'true' : 'false');
-          formData.append('save_images', 'true');
+          formData.append('save_images', 'false');
           bodyData = formData;
         } else if (filePath) {
           headers['Content-Type'] = 'application/json';
@@ -2365,7 +2365,7 @@ export const MapAndSketchExhibitsSection = ({
             exhibit_type: stage.key,
             keep_file: !isLast,
             cleanup: isLast,
-            save_images: true
+            save_images: false
           });
         } else if (docB64) {
           headers['Content-Type'] = 'application/json';
@@ -2374,7 +2374,7 @@ export const MapAndSketchExhibitsSection = ({
             exhibit_type: stage.key,
             keep_file: !isLast,
             cleanup: isLast,
-            save_images: true
+            save_images: false
           });
         } else {
           continue;
