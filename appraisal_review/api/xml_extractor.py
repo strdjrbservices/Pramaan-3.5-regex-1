@@ -2202,10 +2202,21 @@ def extract_comp_photo_metadata(
         if is_subject or category == "Subject":
             sub_ref = reference_records.get("subject") or {}
             if sub_ref:
+                ref_street = (sub_ref.get("street") or "").strip()
                 if not street:
-                    street = sub_ref.get("street") or ""
-                if not full_address or full_address == street:
-                    full_address = sub_ref.get("address") or f"{street}, {sub_ref.get('city','')}, {sub_ref.get('state','')} {sub_ref.get('zipcode','')}".strip(", ")
+                    street = ref_street
+                st_l = street.lower().strip()
+                ref_l = ref_street.lower()
+                same_street = (
+                    not st_l
+                    or not ref_l
+                    or st_l == ref_l
+                    or ref_l in st_l
+                    or st_l in ref_l
+                )
+                if not full_address or (full_address == street and same_street):
+                    csz_fallback = f"{sub_ref.get('city','')}, {sub_ref.get('state','')} {sub_ref.get('zipcode','')}".strip(", ")
+                    full_address = sub_ref.get("address") or (f"{street}, {csz_fallback}".strip(", ") if csz_fallback else street)
         elif is_comp and comp_num:
             sc = next((c for c in reference_records.get("sales_comps", []) if c.get("comp_num") == comp_num), None)
             if sc:
@@ -2958,19 +2969,30 @@ def extract_photos_from_xml(
     if reference_records is None:
         reference_records = {"subject": None, "sales_comps": [], "rental_comps": []}
         try:
-            # 1. Subject from XML tags
-            m_prop = re.search(r'<(?:_|PROPERTY_)?StreetAddress>([^<]+)', xml_text, re.I)
+            # 1. Subject from XML <PROPERTY> tag (avoid matching <PARTIES> like Appraiser/Lender/Borrower)
+            prop_tag_match = re.search(r'<PROPERTY\b([^>]*)>', xml_text, re.I)
+            prop_attrs = prop_tag_match.group(1) if prop_tag_match else ""
+            m_prop = re.search(r'(?:_|PROPERTY_)?StreetAddress=["\']([^"\']+)["\']', prop_attrs, re.I) if prop_attrs else None
+            m_city = re.search(r'(?:_|PROPERTY_)?City=["\']([^"\']+)["\']', prop_attrs, re.I) if prop_attrs else None
+            m_state = re.search(r'(?:_|PROPERTY_)?State=["\']([^"\']+)["\']', prop_attrs, re.I) if prop_attrs else None
+            m_zip = re.search(r'(?:_|PROPERTY_)?PostalCode=["\']([^"\']+)["\']', prop_attrs, re.I) if prop_attrs else None
+
             if not m_prop:
-                m_prop = re.search(r'StreetAddress=["\']([^"\']+)["\']', xml_text, re.I)
-            m_city = re.search(r'<(?:_|PROPERTY_)?City>([^<]+)', xml_text, re.I) or re.search(r'City=["\']([^"\']+)["\']', xml_text, re.I)
-            m_state = re.search(r'<(?:_|PROPERTY_)?State>([^<]+)', xml_text, re.I) or re.search(r'State=["\']([^"\']+)["\']', xml_text, re.I)
-            m_zip = re.search(r'<(?:_|PROPERTY_)?PostalCode>([^<]+)', xml_text, re.I) or re.search(r'PostalCode=["\']([^"\']+)["\']', xml_text, re.I)
+                prop_block_match = re.search(r'<PROPERTY\b[\s\S]*?</PROPERTY>', xml_text, re.I)
+                prop_block = prop_block_match.group(0) if prop_block_match else ""
+                if prop_block:
+                    m_prop = re.search(r'<(?:_|PROPERTY_)?StreetAddress>([^<]+)', prop_block, re.I)
+                    m_city = m_city or re.search(r'<(?:_|PROPERTY_)?City>([^<]+)', prop_block, re.I)
+                    m_state = m_state or re.search(r'<(?:_|PROPERTY_)?State>([^<]+)', prop_block, re.I)
+                    m_zip = m_zip or re.search(r'<(?:_|PROPERTY_)?PostalCode>([^<]+)', prop_block, re.I)
+
             if m_prop:
                 st = m_prop.group(1).strip()
                 city = m_city.group(1).strip() if m_city else ""
                 state = m_state.group(1).strip() if m_state else ""
                 zipc = m_zip.group(1).strip() if m_zip else ""
-                full = f"{st}, {city}, {state} {zipc}".strip(", ")
+                csz = ", ".join(p for p in [city, f"{state} {zipc}".strip()] if p)
+                full = f"{st}, {csz}".strip(", ") if csz else st
                 reference_records["subject"] = {"street": st, "city": city, "state": state, "zipcode": zipc, "address": full}
 
             # 2. Extract from PDF text if doc is available
