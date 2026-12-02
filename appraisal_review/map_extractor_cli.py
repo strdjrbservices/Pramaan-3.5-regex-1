@@ -3190,7 +3190,24 @@ class MapExtractor:
                             sys.path.insert(0, p)
                     from uad36_extractor import extract_fields_from_uad36_xml, build_map_exhibits_analysis_from_uad36
 
-            res = extract_fields_from_uad36_xml(file_path, extract_images=True)
+            file_hash = _map_file_sha256(file_path) if (file_path and os.path.exists(file_path)) else ""
+            res = None
+            if file_hash:
+                with _EXHIBIT_PREP_LOCK:
+                    entry = _EXHIBIT_PREP_CACHE.get(file_hash)
+                    if entry and "uad36_res" in entry:
+                        _EXHIBIT_PREP_CACHE.move_to_end(file_hash)
+                        res = entry["uad36_res"]
+
+            if res is None:
+                res = extract_fields_from_uad36_xml(file_path, extract_images=True)
+                if file_hash and isinstance(res, dict):
+                    with _EXHIBIT_PREP_LOCK:
+                        entry = _EXHIBIT_PREP_CACHE.setdefault(file_hash, {})
+                        entry["uad36_res"] = res
+                        _EXHIBIT_PREP_CACHE.move_to_end(file_hash)
+                        while len(_EXHIBIT_PREP_CACHE) > _EXHIBIT_PREP_MAX:
+                            _EXHIBIT_PREP_CACHE.popitem(last=False)
             ex_type = (exhibit_type or "").lower().strip()
             if ex_type and ex_type != "all":
                 return build_map_exhibits_analysis_from_uad36(
@@ -3269,7 +3286,22 @@ class MapExtractor:
                             _EXHIBIT_PREP_CACHE.popitem(last=False)
         self.reference_records = refs
 
-        all_map_pages = self.detect_map_pages(doc) if (process_location or process_aerial or process_rentals) else []
+        if process_location or process_aerial or process_rentals:
+            if prep_entry and "map_pages_meta" in prep_entry:
+                all_map_pages = [
+                    {"page_number": pn, "map_type": mt, "page_obj": doc[pn - 1]}
+                    for pn, mt in prep_entry["map_pages_meta"]
+                    if 1 <= pn <= len(doc)
+                ]
+            else:
+                all_map_pages = self.detect_map_pages(doc)
+                if file_hash:
+                    with _EXHIBIT_PREP_LOCK:
+                        entry = _EXHIBIT_PREP_CACHE.setdefault(file_hash, {})
+                        entry["map_pages_meta"] = [(mp["page_number"], mp["map_type"]) for mp in all_map_pages]
+                        _EXHIBIT_PREP_CACHE.move_to_end(file_hash)
+        else:
+            all_map_pages = []
         dedicated_rental_maps = [mp for mp in all_map_pages if re.search(r'rental', mp.get("map_type", ""), re.IGNORECASE)]
 
         map_pages = []
