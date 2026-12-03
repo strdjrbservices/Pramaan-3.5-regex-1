@@ -2292,6 +2292,18 @@ def _classify_photo_category(caption: str, page_header: str, default_cat: str = 
     ]):
         return "Subject interior"
 
+    # 1. Explicit Rental / Comparable / Exhibit keywords in caption or page header take priority
+    # over generic exterior words ("Front", "Street", "Side") so "124 E 17th Street" on a
+    # Rental/Comparable page is never misclassified as "Subject property".
+    if any(k in cap_upper for k in ["RENTAL", "LEASE", "RENT #", "RENT "]):
+        return "Rental property"
+    if any(k in cap_upper for k in ["COMPARABLE", "COMP #", "COMP ", "COMP_"]):
+        return "Comparable property"
+    if any(k in hdr_upper for k in ["RENTAL PHOTO", "COMPARABLE RENTALS", "COMPARABLE RENTAL", "RENTAL COMPARABLE", "RENTAL PROPERTY", "FORM DLSTRNT"]):
+        return "Rental property"
+    if any(k in hdr_upper for k in ["COMPARABLE PROPERTY", "COMPARABLE PHOTO", "COMPARABLE SALES", "PICPIX.CR"]):
+        return "Comparable property"
+
     if any(k in cap_upper for k in [
         "FRONT", "REAR", "STREET", "SIDE", "YARD", "EXTERIOR", "DRIVEWAY",
         "PATIO", "DECK", "PORCH", "GARAGE", "ROOF", "CURB", "HOUSE NUMBER",
@@ -2300,25 +2312,15 @@ def _classify_photo_category(caption: str, page_header: str, default_cat: str = 
     ]):
         return "Subject property"
 
-    if any(k in cap_upper for k in ["COMPARABLE", "COMP #", "COMP ", "COMP_"]):
-        return "Comparable property"
-
-    if any(k in cap_upper for k in ["RENTAL", "LEASE", "RENT #", "RENT "]):
-        return "Rental property"
-
     if any(k in cap_upper for k in ["SKETCH", "FLOOR PLAN", "FLOORPLAN"]):
         return "Building Sketch"
 
     if any(k in cap_upper for k in ["PLAT MAP", "AERIAL MAP", "LOCATION MAP", "FLOOD MAP"]):
         return "Maps & Aerials"
 
-    # 2. Context from Page Header
+    # 2. Remaining Context from Page Header
     if any(k in hdr_upper for k in ["SUBJECT INTERIOR", "INTERIOR PHOTO", "INTERIOR PHOTOS", "INTERIOR"]):
         return "Subject interior"
-    if any(k in hdr_upper for k in ["COMPARABLE PROPERTY", "COMPARABLE PHOTO", "COMPARABLE SALES", "PICPIX.CR"]):
-        return "Comparable property"
-    if any(k in hdr_upper for k in ["RENTAL PHOTO", "COMPARABLE RENTALS", "RENTAL PROPERTY", "FORM DLSTRNT"]):
-        return "Rental property"
     if any(k in hdr_upper for k in ["SUBJECT PROPERTY PHOTO", "SUBJECT PHOTO", "PHOTOGRAPH ADDENDUM"]):
         return "Subject property"
     if any(k in hdr_upper for k in ["SKETCH", "FLOOR PLAN", "FLOORPLAN"]):
@@ -2450,13 +2452,14 @@ def _extract_photos_with_pdfplumber(
                     if has_same_row_photos:
                         break
 
+                page_hdr_upper = text[:450].upper()
                 page_cat = "Subject property"
-                if any(k in raw_upper for k in ["SUBJECT INTERIOR", "INTERIOR PHOTO", "INTERIOR"]):
-                    page_cat = "Subject interior"
-                elif any(k in raw_upper for k in ["COMPARABLE PROPERTY", "COMPARABLE PHOTO", "PICPIX.CR"]):
-                    page_cat = "Comparable property"
-                elif any(k in raw_upper for k in ["RENTAL PHOTO", "COMPARABLE RENTALS", "DLSTRNT"]):
+                if any(k in page_hdr_upper for k in ["RENTAL PHOTO", "COMPARABLE RENTALS", "COMPARABLE RENTAL", "RENTAL COMPARABLE", "RENTAL PROPERTY", "DLSTRNT"]):
                     page_cat = "Rental property"
+                elif any(k in page_hdr_upper for k in ["COMPARABLE PROPERTY", "COMPARABLE PHOTO", "COMPARABLE SALES", "PICPIX.CR"]):
+                    page_cat = "Comparable property"
+                elif any(k in page_hdr_upper for k in ["SUBJECT INTERIOR", "INTERIOR PHOTO", "INTERIOR PHOTOS", "INTERIOR"]):
+                    page_cat = "Subject interior"
 
                 words = page.extract_words()
                 body_words = [w for w in words if w["top"] >= 90 and w["bottom"] <= page.height - 18]
@@ -2590,8 +2593,10 @@ def _extract_photos_with_pdfplumber(
                     # Classify category using caption and page context
                     category = _classify_photo_category(matched_caption, page_header=text[:400], default_cat=page_cat)
 
-                    # Check mandatory subject views
-                    mand_res = classify_subject_view_label(matched_caption, page_context=text[:300])
+                    # Check mandatory subject views (never override Comparable/Rental pages or labels)
+                    mand_res = None
+                    if page_cat not in ("Comparable property", "Rental property") and not re.search(r'\b(?:comparable|comp|rental|rent)\b', matched_caption or '', re.I):
+                        mand_res = classify_subject_view_label(matched_caption, page_context=text[:300])
                     view_type = None
                     is_mand = False
                     if mand_res:
@@ -3551,6 +3556,16 @@ def extract_photos_from_xml(
             # Category detection based on label and page context
             category = "General"
             lbl_upper = (best_label or "").upper()
+            hdr_only_upper = (hdr_clip or raw_upper[:450]).upper()
+            is_rental_page_ctx = any(k in hdr_only_upper for k in [
+                "RENTAL PHOTO", "RENTAL PROPERTY PHOTO", "COMPARABLE RENTALS", "COMPARABLE RENTAL",
+                "RENTAL COMPARABLE", "RENTAL ADDENDUM", "FORM DLSTRNT", "DLSTRNT"
+            ])
+            is_comp_page_ctx = any(k in hdr_only_upper for k in [
+                "COMPARABLE PHOTO", "COMPARABLE PROPERTY PHOTO", "COMPARABLE SALES PHOTO",
+                "COMPARABLES PHOTO", "ADDITIONAL COMPARABLE", "FORM PICPIX.CR", "PICPIX.CR"
+            ])
+
             if any(k in lbl_upper for k in [
                 "HUD PLATE", "HUD CERTIFICATION", "HUD CERTIFICATE", "DATA PLATE",
                 "COMPLIANCE CERTIFICATE", "HUD LABEL"
@@ -3558,18 +3573,18 @@ def extract_photos_from_xml(
                 category = "Subject"
             elif any(k in raw_upper for k in ["HUD CERTIFICATION", "HUD PLATE", "DATA PLATE", "COMPLIANCE CERTIFICATE", "HUD CERTIFICATE"]):
                 category = "Subject"
-            elif any(k in lbl_upper for k in ["FRONT", "REAR", "STREET", "SIDE", "YARD", "EXTERIOR", "DRIVEWAY"]):
-                category = "Subject"
-            elif any(k in lbl_upper for k in ["LIVING", "KITCHEN", "BATH", "BED", "DINING", "FAMILY", "BASEMENT", "ROOM", "DEN", "OFFICE", "NOOK", "LAUNDRY", "ALARM", "FURNACE", "HEATER", "GARAGE"]):
-                category = "Interior"
-            elif any(k in lbl_upper for k in ["COMPARABLE", "COMP"]):
-                category = "Comparable"
-            elif any(k in lbl_upper for k in ["RENTAL", "LEASE"]):
+            elif any(k in lbl_upper for k in ["RENTAL", "LEASE"]) or is_rental_page_ctx:
                 category = "Rental"
+            elif any(k in lbl_upper for k in ["COMPARABLE", "COMP #", "COMP 1", "COMP 2", "COMP 3", "COMP 4", "COMP 5", "COMP 6", "COMP 7", "COMP 8", "COMP 9"]) or re.search(r'\bCOMP\b', lbl_upper) or is_comp_page_ctx:
+                category = "Comparable"
             elif any(k in lbl_upper or k in raw_upper for k in ["SKETCH", "FLOORPLAN"]):
                 category = "Sketch"
             elif any(re.search(r'\b' + re.escape(k) + r'\b', lbl_upper) or re.search(r'\b' + re.escape(k) + r'\b', raw_upper) for k in ["MAP", "PLAT", "AERIAL", "FLOOD"]):
                 category = "Map"
+            elif any(k in lbl_upper for k in ["FRONT", "REAR", "STREET", "SIDE", "YARD", "EXTERIOR", "DRIVEWAY"]):
+                category = "Subject"
+            elif any(k in lbl_upper for k in ["LIVING", "KITCHEN", "BATH", "BED", "DINING", "FAMILY", "BASEMENT", "ROOM", "DEN", "OFFICE", "NOOK", "LAUNDRY", "ALARM", "FURNACE", "HEATER", "GARAGE"]):
+                category = "Interior"
             elif any(k in raw_upper for k in ["SUBJECT PROPERTY PHOTO", "SUBJECT PHOTO"]):
                 category = "Subject"
             elif any(k in raw_upper for k in ["INTERIOR PHOTO"]):

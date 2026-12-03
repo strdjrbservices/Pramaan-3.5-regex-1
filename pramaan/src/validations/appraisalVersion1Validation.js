@@ -1,4 +1,5 @@
 // Central Validation Module for Appraisal Version #1
+import { parseStandardDate } from './appraiserLenderValidation';
 
 export const checkFiveValuesConsistency = (field, text, allData, fieldPath) => {
     if (!allData) return null;
@@ -43,12 +44,6 @@ export const checkFiveValuesConsistency = (field, text, allData, fieldPath) => {
         val3 = currentText;
     }
 
-    let val4 = allData.NEIGHBORHOOD?.['Median Sale Price'] ||
-        allData.SUMMARY?.['Median Sale Price'] ||
-        allData['Median Sale Price'];
-    if (field === 'Median Sale Price' && currentText !== null) {
-        val4 = currentText;
-    }
 
     let val5 = allData.SALES_TRANSFER?.['Indicated Value by Sales Comparison Approach $'] ||
         allData.SALES_TRANSFER?.['Indicated Value by Sales Comparison Approach'] ||
@@ -71,7 +66,6 @@ export const checkFiveValuesConsistency = (field, text, allData, fieldPath) => {
     const v1 = parseNumeric(val1);
     const v2 = parseNumeric(val2);
     const v3 = parseNumeric(val3);
-    const v4 = parseNumeric(val4);
     const v5 = parseNumeric(val5);
 
     const formatValForMessage = (val) => {
@@ -79,9 +73,9 @@ export const checkFiveValuesConsistency = (field, text, allData, fieldPath) => {
         return `'${String(val).trim()}'`;
     };
 
-    const msg = `values is not same. Sales Comparison Approach Indicated Value: ${formatValForMessage(val1)}, Appraisal Summary Opinion of Market Value: ${formatValForMessage(val2)}, SUMMARY Opinion of Market Value: ${formatValForMessage(val3)}, Sales in Past 12 Months Median Sale Price: ${formatValForMessage(val4)}, Indicated Value by Sales Comparison Approach Indicated Value: ${formatValForMessage(val5)}`;
+    const msg = `values is not same. Sales Comparison Approach Indicated Value: ${formatValForMessage(val1)}, Appraisal Summary Opinion of Market Value: ${formatValForMessage(val2)}, SUMMARY Opinion of Market Value: ${formatValForMessage(val3)}, Indicated Value by Sales Comparison Approach Indicated Value: ${formatValForMessage(val5)}`;
 
-    const populated = [v1, v2, v3, v4, v5].filter(v => v !== null);
+    const populated = [v1, v2, v3, v5].filter(v => v !== null);
 
     if (populated.length > 1 && new Set(populated).size > 1) {
         return { isError: true, message: msg, skipBlankFilter: true };
@@ -202,14 +196,13 @@ export const checkVersion1EffectiveDatesConsistency = (field, text, data) => {
 
     const normVal1 = normalizeDateValue(val1);
     const normVal2 = normalizeDateValue(val2);
-    const normVal3 = normalizeDateValue(val3);
     const normVal4 = normalizeDateValue(val4);
 
-    if (normVal1 !== normVal2 || normVal2 !== normVal3 || normVal3 !== normVal4 || normVal1 !== normVal4) {
+    if (normVal1 !== normVal2 || normVal2 !== normVal4 || normVal1 !== normVal4) {
         return {
             isError: true,
             skipBlankFilter: true,
-            message: `Effective Dates must be identical. SUMMARY Effective Date of Appraisal: ${val1 || 'blank'}, CONTACT Inspection Date: ${val2 || 'blank'}, COST APPROACH Effective Date: ${val3 || 'blank'}, RECONCILIATION Effective Date of Appraisal: ${val4 || 'blank'}`
+            message: `Effective Dates must be identical. SUMMARY Effective Date of Appraisal: ${val1 || 'blank'}, CONTACT Inspection Date: ${val2 || 'blank'}, RECONCILIATION Effective Date of Appraisal: ${val4 || 'blank'}`
         };
     }
 
@@ -599,10 +592,18 @@ export const checkVersion1QualityConditionConsistency = (field, text, data, fiel
     if (subjectVal.toLowerCase() === compVal.toLowerCase()) {
         return { isMatch: true };
     } else {
+        const isQuality = field.includes('Quality');
+        const adjKey = isQuality ? 'Overall Quality Adjustment' : 'Overall Condition Adjustment';
+        const specificAdjKey = `${field} Adjustment`;
+        const hasOverallAdj = String(data[compName]?.[adjKey] || '').trim() !== '';
+        const hasSpecificAdj = String(data[compName]?.[specificAdjKey] || '').trim() !== '';
+        if (hasOverallAdj || hasSpecificAdj) {
+            return { isMatch: true };
+        }
         return {
             isError: true,
             skipBlankFilter: true,
-            message: `${compName.replace('COMPARABLE SALE #', 'Comparable Sale ')} ${field} ('${compVal}') differs from Subject ${field} ('${subjectVal}').`
+            message: `${compName.replace('COMPARABLE SALE #', 'Comparable Sale ')} ${field} ('${compVal}') differs from Subject ${field} ('${subjectVal}'). An adjustment must be entered on ${isQuality ? 'Overall Quality' : 'Overall Condition'}.`
         };
     }
 };
@@ -742,4 +743,150 @@ export const checkVersion1VehicleStorageAdjustmentConsistency = (field, text, da
             };
         }
     }
+};
+
+export const checkVersion1ContractDateAdjustmentConsistency = (field, text, data, fieldPath, saleName) => {
+    const isField = field === 'Contract Date';
+    const isAdjustment = field === 'Contract Date Adjustment';
+    if ((!isField && !isAdjustment) || !data) return null;
+
+    const compName = saleName || (fieldPath && fieldPath[0]);
+    if (!compName || compName === 'Subject' || !/^(?:COMPARABLE\s+SALE\s+#|Comp\s+)/i.test(String(compName))) {
+        return null;
+    }
+
+    const subjObj = data.Subject || data.SALES_GRID?.Subject || {};
+    const compObj = data[compName] || data.SALES_GRID?.[compName] || {};
+
+    const subjectVal = String(subjObj['Contract Date'] || '').trim();
+    const compVal = String(compObj['Contract Date'] || '').trim();
+    const adjustmentStr = String(compObj['Contract Date Adjustment'] || '').trim();
+
+    if (!subjectVal || !compVal) return null;
+
+    if (subjectVal.toLowerCase() === compVal.toLowerCase()) {
+        return { isMatch: true };
+    }
+
+    if (adjustmentStr !== '') {
+        return { isMatch: true };
+    }
+
+    return {
+        isError: true,
+        skipBlankFilter: true,
+        message: `${String(compName).replace('COMPARABLE SALE #', 'Comparable Sale ')} Contract Date ('${compVal}') differs from Subject Contract Date ('${subjectVal}'). An adjustment must be entered.`
+    };
+};
+
+export const checkVersion1ContractVsSaleDate = (field, text, data, fieldPath, saleName) => {
+    if ((field !== 'Contract Date' && field !== 'Sale Date') || !data || typeof data !== 'object') return null;
+
+    const compName = saleName || (fieldPath && fieldPath[0]);
+    if (!compName || (compName !== 'Subject' && !/^(?:COMPARABLE\s+SALE\s+#|Comp\s+)/i.test(String(compName)))) {
+        return null;
+    }
+
+    const propObj = (compName === 'Subject')
+        ? { ...(data.Subject || {}), ...(data.SALES_GRID?.Subject || {}) }
+        : (data[compName] || data.SALES_GRID?.[compName] || {});
+
+    const rawStatus = propObj['Listing Status'] || (compName === 'Subject' ? (data.SUMMARY?.['Listing Status'] || data['Listing Status'] || '') : '');
+    const listingStatus = String(rawStatus).trim().toLowerCase().replace(/\s+/g, '');
+    if (!listingStatus) return null;
+
+    const contractDateStr = String((field === 'Contract Date' && text !== undefined && text !== null ? text : propObj['Contract Date']) || '').trim();
+    const saleDateStr = String((field === 'Sale Date' && text !== undefined && text !== null ? text : propObj['Sale Date']) || '').trim();
+
+    const labelPrefix = compName === 'Subject'
+        ? 'Subject'
+        : String(compName).replace('COMPARABLE SALE #', 'Comparable Sale ');
+
+    if (listingStatus === 'settledsale' || listingStatus === 'settled') {
+        if (!contractDateStr || !saleDateStr) {
+            return {
+                isError: true,
+                skipBlankFilter: true,
+                message: `${labelPrefix}: Both Contract Date and Sale Date are required when Listing Status is SettledSale.`
+            };
+        }
+        const cDate = parseStandardDate(contractDateStr);
+        const sDate = parseStandardDate(saleDateStr);
+        if (!cDate || !sDate) {
+            return {
+                isError: true,
+                skipBlankFilter: true,
+                message: `${labelPrefix}: Invalid Contract Date ('${contractDateStr}') or Sale Date ('${saleDateStr}').`
+            };
+        }
+        if (cDate.getTime() < sDate.getTime()) {
+            return { isMatch: true };
+        }
+        return {
+            isError: true,
+            skipBlankFilter: true,
+            message: `${labelPrefix}: Contract Date (${contractDateStr}) must be less than Sale Date (${saleDateStr}) when Listing Status is SettledSale.`
+        };
+    }
+
+    if (listingStatus === 'pending') {
+        if (!contractDateStr) {
+            return {
+                isError: true,
+                skipBlankFilter: true,
+                message: `${labelPrefix}: Contract Date is required when Listing Status is Pending.`
+            };
+        }
+        if (!saleDateStr) {
+            return { isMatch: true };
+        }
+        const cDate = parseStandardDate(contractDateStr);
+        const sDate = parseStandardDate(saleDateStr);
+        if (cDate && sDate && cDate.getTime() >= sDate.getTime()) {
+            return {
+                isError: true,
+                skipBlankFilter: true,
+                message: `${labelPrefix}: Contract Date (${contractDateStr}) must be less than Sale Date (${saleDateStr}).`
+            };
+        }
+        return { isMatch: true };
+    }
+
+    return null;
+};
+
+export const checkVersion1BathroomsAdjustmentConsistency = (field, text, data, fieldPath, saleName) => {
+    const validFields = ['Bathrooms - Full', 'Bathrooms - Full Adjustment', 'Bathrooms - Half', 'Bathrooms - Half Adjustment'];
+    if (!validFields.includes(field) || !data || typeof data !== 'object') return null;
+
+    const compName = saleName || (fieldPath && fieldPath[0]);
+    if (!compName || compName === 'Subject' || !/^(?:COMPARABLE\s+SALE\s+#|Comp\s+)/i.test(String(compName))) {
+        return null;
+    }
+
+    const subjObj = data.Subject || data.SALES_GRID?.Subject || {};
+    const compObj = data[compName] || data.SALES_GRID?.[compName] || {};
+
+    const isHalf = field.includes('Half');
+    const coreField = isHalf ? 'Bathrooms - Half' : 'Bathrooms - Full';
+    const subjectVal = String(subjObj[coreField] ?? '').trim();
+    const compVal = String(compObj[coreField] ?? '').trim();
+
+    if (subjectVal === '' || compVal === '') return null;
+
+    if (subjectVal.toLowerCase() === compVal.toLowerCase()) {
+        return { isMatch: true };
+    }
+
+    const fullAdj = String(compObj['Bathrooms - Full Adjustment'] || '').trim();
+    const halfAdj = String(compObj['Bathrooms - Half Adjustment'] || '').trim();
+    if (fullAdj !== '' || halfAdj !== '') {
+        return { isMatch: true };
+    }
+
+    return {
+        isError: true,
+        skipBlankFilter: true,
+        message: `${String(compName).replace('COMPARABLE SALE #', 'Comparable Sale ')} ${coreField} ('${compVal}') differs from Subject ${coreField} ('${subjectVal}'). An adjustment must be entered.`
+    };
 };

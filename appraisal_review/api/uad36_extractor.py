@@ -869,11 +869,15 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
 
     # Valuation Commentaries
     valuation_comments: Dict[str, str] = {}
+    valuation_impacts: Dict[str, str] = {}
     for vc in root.findall(".//{*}VALUATION_COMMENTARY"):
         cat = _get_t(vc, ".//{*}ValuationAnalysisCategoryType")
         txt = _get_t(vc, ".//{*}ValuationCommentText")
+        imp = _get_t(vc, ".//{*}ValueMarketabilityImpactType")
         if cat and txt:
             valuation_comments[cat] = txt.strip()
+        if cat and imp:
+            valuation_impacts[cat] = imp.strip()
 
     # Parties
     parties: Dict[str, List[Dict[str, Any]]] = {}
@@ -1010,10 +1014,15 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
     new_const = _fmt_bool(_get_t(prop_detail, ".//{*}NewConstructionIndicator") or _get_t(subj, ".//{*}NewConstructionIndicator"))
 
     # Subject Site & Legal
+    proj_el = root.find(".//{*}PROJECT") or (subj.find(".//{*}PROJECT") if subj is not None else None)
+    proj_legal_type = _get_t(proj_el, ".//{*}ProjectLegalStructureType").strip()
+    proj_legal_low = proj_legal_type.lower()
     pud_ind = _fmt_bool(_get_t(subj, ".//{*}PUDIndicator") or _get_t(subj, ".//{*}PlannedUnitDevelopmentIndicator"))
-    condo_ind = "No"
-    coop_ind = "No"
-    condop_ind = "No"
+    if proj_legal_low in ["pud", "plannedunitdevelopment", "planned unit development"]:
+        pud_ind = "Yes"
+    condo_ind = "Yes" if proj_legal_low == "condominium" else "No"
+    coop_ind = "Yes" if proj_legal_low == "cooperative" else "No"
+    condop_ind = "Yes" if proj_legal_low == "condop" else "No"
     common_ind = _fmt_bool(_get_t(subj, ".//{*}LandOwnedInCommonIndicator") or _get_t(subj, ".//{*}CommonElementsOwnershipIndicator"))
     legal_desc = _get_t(subj, ".//{*}ParcelsLegalDescription") or _get_t(subj, ".//{*}LegalDescriptionText")
     apn = _get_t(subj, ".//{*}ParcelIdentifier") or _get_t(subj, ".//{*}AssessorParcelNumberIdentifier") or _get_t(subj, ".//{*}AssessorParcelNumberText")
@@ -1740,58 +1749,134 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
     price_trend_comm = valuation_comments.get("Market", "") or mkt_comm
     subj_list_comm = valuation_comments.get("SubjectListing", "")
 
+    def _fmt_ds_list(lbls: List[str]) -> str:
+        ds_map = {
+            "AssessorRecord": "Assessor Record",
+            "HomeownersAssociation": "HOA",
+            "MLS": "MLS",
+            "PublicRecords": "Public Records",
+        }
+        out: List[str] = []
+        for s in lbls:
+            s_clean = s.strip()
+            if not s_clean:
+                continue
+            mapped = ds_map.get(s_clean, re.sub(r'([a-z])([A-Z])', r'\1 \2', s_clean))
+            if mapped not in out:
+                out.append(mapped)
+        return ", ".join(out)
+
+    def _fmt_sale_type(t_raw: str) -> str:
+        if not t_raw:
+            return ""
+        if t_raw == "EstateSale":
+            return "Estate Sale"
+        if t_raw == "TypicallyMotivated":
+            return "Typically Motivated"
+        if "Arm" in t_raw:
+            return "Arm's Length"
+        return re.sub(r'([a-z])([A-Z])', r'\1 \2', t_raw)
+
     # Prior Sale & Transfer History
     s_prior_raw = _get_t(subj, ".//{*}PriorSalesOrTransfersIndicator").lower()
     s_prior_ind = "Yes" if s_prior_raw in ["true", "1", "yes"] else "No"
     s_prior_comm = valuation_comments.get("SubjectPriorSalesAndTransferHistory", "") or "N/A"
     c_prior_comm = valuation_comments.get("ComparablesPriorSalesAndTransferHistory", "") or "N/A"
 
+    s_prior_terms = "None"
+    s_prior_date = ""
+    s_prior_amt = ""
+    s_prior_ds = ""
+    if subj is not None:
+        s_sh_list = subj.findall(".//{*}SALES_HISTORY")
+        s_sh_prior = None
+        for sh in s_sh_list:
+            sh_lbl = sh.attrib.get("{http://www.w3.org/1999/xlink}label", "")
+            if "SubjectProperty" in sh_lbl or "Prior" in sh_lbl:
+                s_sh_prior = sh
+                break
+        if s_sh_prior is None and s_sh_list and s_prior_ind == "Yes":
+            s_sh_prior = s_sh_list[0]
+        if s_sh_prior is not None:
+            s_sh_lbl = s_sh_prior.attrib.get("{http://www.w3.org/1999/xlink}label", "")
+            s_prior_terms = _fmt_sale_type(_get_t(s_sh_prior, ".//{*}SaleType")) or "None"
+            s_prior_date = _fmt_date(_get_t(s_sh_prior, ".//{*}OwnershipTransferDate"))
+            s_prior_amt = _fmt_curr(_get_t(s_sh_prior, ".//{*}OwnershipTransferTransactionAmount"))
+            if s_sh_lbl and s_sh_lbl in prop_data_sources:
+                s_prior_ds = _fmt_ds_list(prop_data_sources[s_sh_lbl])
+        if not s_prior_ds:
+            s_ind_el = subj.find(".//{*}PriorSalesOrTransfersIndicator")
+            s_ind_lbl = s_ind_el.attrib.get("{http://www.w3.org/1999/xlink}label", "") if s_ind_el is not None else ""
+            if s_ind_lbl and s_ind_lbl in prop_data_sources:
+                s_prior_ds = _fmt_ds_list(prop_data_sources[s_ind_lbl])
+    if not s_prior_ds:
+        s_prior_ds = "Public Records / MLS"
+
     prior_sale_history_data = {
         "Prior Sales or Transfers": s_prior_ind,
-        "Subject Transfer History Data Source": "Public Records / MLS",
-        "Data Source": "Public Records / MLS",
+        "Subject Transfer Terms": s_prior_terms,
+        "Subject Transfer Date": s_prior_date,
+        "Subject Transfer Amount": s_prior_amt,
+        "Subject Transfer History Data Source": s_prior_ds,
+        "Data Source": s_prior_ds,
         "Analysis of Prior Sale and Transfer History of Subject Property": s_prior_comm,
         "Analysis of Prior Sale and Transfer History of Comparable Sales": c_prior_comm,
     }
 
-    # Extract comp prior transfers for comps 1, 2, 3
-    for idx in [1, 2, 3]:
+    # Extract comp prior transfers for all comparables (at least 1..6 or len(sales_comps))
+    num_comp_history = max(6, len(sales_comps))
+    for idx in range(1, num_comp_history + 1):
         c_elem = sales_comps[idx - 1] if len(sales_comps) >= idx else None
         c_terms = "None"
-        c_date = "None"
-        c_amt = "None"
-        c_ds = "Public Records"
+        c_date = ""
+        c_amt = ""
+        c_ds = ""
         if c_elem is not None:
-            c_p_ind = _get_t(c_elem, ".//{*}PriorSalesOrTransfersIndicator").lower()
-            all_ots = []
-            for ot in (c_elem.findall(".//{*}OWNERSHIP_TRANSFER") or [c_elem]):
-                dates = [d.text.strip() for d in ot.findall(".//{*}OwnershipTransferDate") if d.text]
-                amts = [a.text.strip() for a in ot.findall(".//{*}OwnershipTransferTransactionAmount") if a.text]
-                stypes = [st.text.strip() for st in ot.findall(".//{*}SaleType") if st.text]
-                for d_val, a_val, st_val in zip(dates, amts, stypes):
-                    all_ots.append((d_val, a_val, st_val))
+            c_p_ind_el = c_elem.find(".//{*}PriorSalesOrTransfersIndicator")
+            c_p_ind = (c_p_ind_el.text or "").strip().lower() if c_p_ind_el is not None else ""
+            c_p_ind_lbl = c_p_ind_el.attrib.get("{http://www.w3.org/1999/xlink}label", "") if c_p_ind_el is not None else ""
 
-            if len(all_ots) > 1:
-                sorted_ots = sorted(all_ots, key=lambda x: x[0])
-                prior_ot = sorted_ots[0]
-                d_fmt = _fmt_date(prior_ot[0])
-                a_fmt = _fmt_curr(prior_ot[1])
-                t_raw = prior_ot[2]
-                t_fmt = "Estate Sale" if t_raw == "EstateSale" else ("Typically Motivated" if t_raw == "TypicallyMotivated" else ("Arm's Length" if "Arm" in t_raw else t_raw))
-                c_terms = t_fmt
-                c_date = d_fmt
-                c_amt = a_fmt
-                c_ds = "Public Records / MLS"
+            # Check for explicit prior SALES_HISTORY (e.g. SALES_HISTORY_SalesComparable_I1_P4) or multiple transfers
+            all_ots = []
+            prior_sh_lbl = ""
+            for sh in (c_elem.findall(".//{*}SALES_HISTORY") or c_elem.findall(".//{*}OWNERSHIP_TRANSFER")):
+                sh_lbl = sh.attrib.get("{http://www.w3.org/1999/xlink}label", "")
+                d_val = _get_t(sh, ".//{*}OwnershipTransferDate")
+                a_val = _get_t(sh, ".//{*}OwnershipTransferTransactionAmount")
+                st_val = _get_t(sh, ".//{*}SaleType")
+                if d_val or a_val or st_val:
+                    all_ots.append((d_val, a_val, st_val, sh_lbl))
+                    if sh_lbl and ("I1_" in sh_lbl or "Prior" in sh_lbl):
+                        prior_sh_lbl = sh_lbl
+
+            chosen_ot = None
+            if prior_sh_lbl:
+                chosen_ot = next((ot for ot in all_ots if ot[3] == prior_sh_lbl), None)
+            elif len(all_ots) > 1:
+                chosen_ot = sorted(all_ots, key=lambda x: x[0])[0]
             elif c_p_ind in ["true", "1", "yes"] and len(all_ots) == 1:
-                prior_ot = all_ots[0]
-                d_fmt = _fmt_date(prior_ot[0])
-                a_fmt = _fmt_curr(prior_ot[1])
-                t_raw = prior_ot[2]
-                t_fmt = "Estate Sale" if t_raw == "EstateSale" else ("Typically Motivated" if t_raw == "TypicallyMotivated" else ("Arm's Length" if "Arm" in t_raw else t_raw))
-                c_terms = t_fmt
-                c_date = d_fmt
-                c_amt = a_fmt
-                c_ds = "Public Records / MLS"
+                chosen_ot = all_ots[0]
+
+            if chosen_ot is not None:
+                c_terms = _fmt_sale_type(chosen_ot[2]) or "None"
+                c_date = _fmt_date(chosen_ot[0])
+                c_amt = _fmt_curr(chosen_ot[1])
+                if chosen_ot[3] and chosen_ot[3] in prop_data_sources:
+                    c_ds = _fmt_ds_list(prop_data_sources[chosen_ot[3]])
+
+            if not c_ds and c_p_ind_lbl and c_p_ind_lbl in prop_data_sources:
+                c_ds = _fmt_ds_list(prop_data_sources[c_p_ind_lbl])
+            if not c_ds and c_p_ind in ["false", "0", "no"]:
+                # Fallback check for PriorSalesOrTransfersIndicator_SalesComparable_P{idx}
+                fb_lbl = f"PriorSalesOrTransfersIndicator_SalesComparable_P{idx}"
+                if fb_lbl in prop_data_sources:
+                    c_ds = _fmt_ds_list(prop_data_sources[fb_lbl])
+            if not c_ds:
+                c_ds = "Public Records" if chosen_ot is None else "Public Records / MLS"
+        else:
+            c_date = "None"
+            c_amt = "None"
+            c_ds = "Public Records"
 
         prior_sale_history_data[f"Comparable {idx} Transfer Terms"] = c_terms
         prior_sale_history_data[f"Comparable {idx} Transfer Date"] = c_date
@@ -1800,6 +1885,86 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
 
     # Project Information
     project_comm = valuation_comments.get("Project", "") or "N/A - The subject property is not located in a PUD, Condominium, or Cooperative project."
+    proj_lbl = proj_el.attrib.get("{http://www.w3.org/1999/xlink}label", "") if proj_el is not None else ""
+    proj_ds = _fmt_ds_list(prop_data_sources.get(proj_lbl, [])) if proj_lbl in prop_data_sources else ""
+    if not proj_ds:
+        proj_ds = "Public Records / Appraisal Inspection"
+
+    proj_name = _get_t(proj_el, ".//{*}ProjectName") if proj_el is not None else ""
+    proj_total_units = _get_t(proj_el, ".//{*}ProjectDwellingUnitCount") if proj_el is not None else ""
+    proj_units_sold = _get_t(proj_el, ".//{*}ProjectDwellingUnitsSoldCount") if proj_el is not None else ""
+    proj_units_for_sale = _get_t(proj_el, ".//{*}ProjectDwellingUnitsForSaleCount") if proj_el is not None else ""
+    proj_units_rented = _get_t(proj_el, ".//{*}ProjectDwellingUnitsRentedCount") if proj_el is not None else ""
+
+    proj_complete_raw = _get_t(proj_el, ".//{*}ProjectCompletedIndicator") if proj_el is not None else ""
+    proj_complete = _fmt_bool(proj_complete_raw) if proj_complete_raw else ""
+    proj_converted_raw = _get_t(proj_el, ".//{*}ProjectConversionIndicator") if proj_el is not None else ""
+    proj_converted = _fmt_bool(proj_converted_raw) if proj_converted_raw else ""
+    proj_ground_rent_raw = _get_t(proj_el, ".//{*}ProjectAnalysisGroundRentIndicator") if proj_el is not None else ""
+    proj_ground_rent = _fmt_bool(proj_ground_rent_raw) if proj_ground_rent_raw else ""
+    proj_deficiencies_raw = _get_t(proj_el, ".//{*}ProjectDeficiencyObservedIndicator") if proj_el is not None else ""
+    proj_deficiencies = _fmt_bool(proj_deficiencies_raw) if proj_deficiencies_raw else ""
+
+    # Mandatory Fees (HOA)
+    hoa_monthly = "None"
+    hoa_utilities = "None"
+    hoa_transfer_fee = "None"
+    hoa_special_assess = "None"
+    hoa_el = subj.find(".//{*}HOMEOWNERS_ASSOCIATION") if subj is not None else root.find(".//{*}HOMEOWNERS_ASSOCIATION")
+    if hoa_el is not None:
+        util_list: List[str] = []
+        for chg in hoa_el.findall(".//{*}ASSOCIATION_CHARGE"):
+            ctype = _get_t(chg, ".//{*}AssociationChargeType")
+            camt = _get_t(chg, ".//{*}AssociationChargeAmount")
+            if camt and (ctype == "AssociationDues" or hoa_monthly == "None"):
+                hoa_monthly = _fmt_curr(camt) or camt
+            for ut in chg.findall(".//{*}AssociationChargeIncludesUtilityType"):
+                ut_txt = (ut.text or "").strip()
+                if ut_txt and ut_txt not in util_list:
+                    util_list.append(re.sub(r'([a-z])([A-Z])', r'\1 \2', ut_txt) if ut_txt != "None" else "None")
+            tf_ind = _get_t(chg, ".//{*}OwnershipTransferFeeIndicator").lower()
+            if tf_ind in ["true", "1", "yes"]:
+                hoa_transfer_fee = "Yes"
+            elif tf_ind in ["false", "0", "no"]:
+                hoa_transfer_fee = "None"
+            sa_status = _get_t(chg, ".//{*}AssociationSpecialAssessmentStatusType")
+            if sa_status:
+                hoa_special_assess = sa_status
+        if util_list:
+            non_none_utils = [u for u in util_list if u != "None"]
+            hoa_utilities = ", ".join(non_none_utils) if non_none_utils else "None"
+
+    # Common Amenities
+    proj_amenities_list: List[str] = []
+    if proj_el is not None:
+        for am in proj_el.findall(".//{*}PROJECT_AMENITY"):
+            atype = _get_t(am, ".//{*}AmenityType")
+            if atype.lower() == "other":
+                aother = _get_t(am, ".//{*}AmenityTypeOtherDescription")
+                if aother:
+                    proj_amenities_list.append(aother)
+            elif atype:
+                proj_amenities_list.append(re.sub(r'([a-z])([A-Z])', r'\1 \2', atype))
+    proj_amenities = ", ".join(proj_amenities_list) if proj_amenities_list else "None"
+
+    # Project Factors
+    dev_ctrl_raw = _get_t(proj_el, ".//{*}ProjectDeveloperOrSponsorControlsProjectManagementIndicator") if proj_el is not None else ""
+    dev_ctrl_det = _fmt_bool(dev_ctrl_raw) if dev_ctrl_raw else "No"
+
+    single_ent_cnt = _get_t(proj_el, ".//{*}SingleEntityGreatestNumberOfUnitsCount") if proj_el is not None else ""
+    single_ent_det = f"Greatest Number of Units Owned-{single_ent_cnt}" if single_ent_cnt else "None"
+    single_ent_imp = valuation_impacts.get("SingleEntityGreatestNumberOfUnitsOwned", "")
+    single_ent_com = valuation_comments.get("SingleEntityGreatestNumberOfUnitsOwned", "")
+
+    comm_space_raw = _get_t(proj_el, ".//{*}ProjectCommercialSpaceIndicator").lower() if proj_el is not None else ""
+    comm_space_det = "Yes" if comm_space_raw in ["true", "1", "yes"] else "None"
+
+    legal_act_raw = _get_t(proj_el, ".//{*}LegalActionIndicator").lower() if proj_el is not None else ""
+    legal_act_det = "Yes" if legal_act_raw in ["true", "1", "yes"] else "None"
+
+    tax_abate_raw = _get_t(subj, ".//{*}PropertyTaxAbatementsOrExemptionsIndicator").lower() if subj is not None else ""
+    tax_abate_det = "Yes" if tax_abate_raw in ["true", "1", "yes"] else "None"
+
     project_info_data = {
         "Topography": topography_val,
         "Size": site_size,
@@ -1811,23 +1976,41 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         "Condominium": condo_ind,
         "Cooperative": coop_ind,
         "Condop": condop_ind,
-        "Project Information Data Source": "Public Records / Appraisal Inspection",
-        "Monthly Amount": "None",
-        "Common Amenities / Services Included": "None",
-        "Utilities Included": "None",
-        "Developer/Sponsor in Control Detail": "No",
-        "Developer/Sponsor in Control Impact": "Neutral",
-        "Developer/Sponsor in Control Comment": "",
-        "Known Legal Actions Detail": "None",
-        "Known Legal Actions Impact": "Neutral",
-        "Known Legal Actions Comment": "",
-        "Unit Special Assessments Detail": "None",
-        "Unit Special Assessments Impact": "Neutral",
-        "Unit Special Assessments Comment": "",
-        "Unit Tax Abatements or Exemptions Detail": "None",
-        "Unit Tax Abatements or Exemptions Impact": "Neutral",
-        "Unit Tax Abatements or Exemptions Comment": "",
-        "Project Factors Commentary": "N/A",
+        "Project Name": proj_name,
+        "Project Information Data Source": proj_ds,
+        "Total Units": proj_total_units,
+        "Units Sold": proj_units_sold,
+        "Units for Sale": proj_units_for_sale,
+        "Units Rented": proj_units_rented,
+        "Project Complete": proj_complete,
+        "Converted in Past 3 Years": proj_converted,
+        "Ground Rent": proj_ground_rent,
+        "Monthly Amount": hoa_monthly,
+        "Common Amenities / Services Included": proj_amenities,
+        "Utilities Included": hoa_utilities,
+        "Observed Deficiencies": proj_deficiencies,
+        "Developer/Sponsor in Control Detail": dev_ctrl_det,
+        "Developer/Sponsor in Control Impact": valuation_impacts.get("DeveloperOrSponsorInControl", ""),
+        "Developer/Sponsor in Control Comment": valuation_comments.get("DeveloperOrSponsorInControl", ""),
+        "Single Entity Ownership of Multiple Units Detail": single_ent_det,
+        "Single Entity Ownership of Multiple Units Impact": single_ent_imp,
+        "Single Entity Ownership of Multiple Units Comment": single_ent_com,
+        "Commercial Space Detail": comm_space_det,
+        "Commercial Space Impact": valuation_impacts.get("CommercialSpace", ""),
+        "Commercial Space Comment": valuation_comments.get("CommercialSpace", ""),
+        "Known Legal Actions Detail": legal_act_det,
+        "Known Legal Actions Impact": valuation_impacts.get("KnownLegalActions", ""),
+        "Known Legal Actions Comment": valuation_comments.get("KnownLegalActions", ""),
+        "Unit Transfer Fees Detail": hoa_transfer_fee,
+        "Unit Transfer Fees Impact": valuation_impacts.get("UnitTransferFees", ""),
+        "Unit Transfer Fees Comment": valuation_comments.get("UnitTransferFees", ""),
+        "Unit Special Assessments Detail": hoa_special_assess,
+        "Unit Special Assessments Impact": valuation_impacts.get("UnitSpecialAssessments", ""),
+        "Unit Special Assessments Comment": valuation_comments.get("UnitSpecialAssessments", ""),
+        "Unit Tax Abatements or Exemptions Detail": tax_abate_det,
+        "Unit Tax Abatements or Exemptions Impact": valuation_impacts.get("UnitTaxAbatementsOrExemptions", ""),
+        "Unit Tax Abatements or Exemptions Comment": valuation_comments.get("UnitTaxAbatementsOrExemptions", ""),
+        "Project Factors Commentary": valuation_comments.get("ProjectFactors", "N/A"),
         "Project Information Commentary": project_comm,
     }
 
@@ -1865,11 +2048,61 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
     }
 
     # Reconciliation
+    def _extract_exclusion_reason(approach_tag: str) -> str:
+        app_el = root.find(f".//{{*}}{approach_tag}")
+        if app_el is None:
+            return ""
+        raw_r = _get_t(app_el, ".//{*}ValuationApproachExclusionReasonType")
+        if raw_r.lower() == "other":
+            other_r = _get_t(app_el, ".//{*}ValuationApproachExclusionReasonTypeOtherDescription")
+            if other_r:
+                return other_r
+        if not raw_r:
+            return ""
+        known_reasons = {
+            "NotNecessaryForCredibleResults": "Not Necessary for Credible Results",
+            "NotApplicable": "Not Applicable",
+        }
+        if raw_r in known_reasons:
+            return known_reasons[raw_r]
+        return re.sub(r'([a-z])([A-Z])', r'\1 \2', raw_r)
+
+    sales_excl_reason = _extract_exclusion_reason("SALES_COMPARISON_APPROACH")
+    income_excl_reason = _extract_exclusion_reason("INCOME_APPROACH")
+    cost_excl_reason = _extract_exclusion_reason("COST_APPROACH")
+
+    insp_cert_raw = _get_t(root, ".//{*}ValuationReportInspectionCertificationType")
+    if insp_cert_raw == "InteriorAndExterior":
+        appr_cert_str = "Interior and Exterior"
+    elif insp_cert_raw:
+        appr_cert_str = re.sub(r'([a-z])([A-Z])', r'\1 \2', insp_cert_raw)
+    else:
+        appr_cert_str = ""
+
+    inc_el = root.find(".//{*}INCOME_APPROACH")
+    income_ind_val = _fmt_curr(
+        (_get_t(inc_el, ".//{*}ValueIndicatedByIncomeApproachAmount") or _get_t(inc_el, ".//{*}IndicatedValueAmount"))
+        if inc_el is not None else ""
+    )
+    cost_el = root.find(".//{*}COST_APPROACH")
+    cost_ind_val = _fmt_curr(
+        (_get_t(cost_el, ".//{*}ValueIndicatedByCostApproachAmount") or _get_t(cost_el, ".//{*}IndicatedValueAmount"))
+        if cost_el is not None else ""
+    )
+
     reconciliation_data = {
         "Opinion of Market Value": op_val,
         "Sales Comparison Approach Indicated Value": sales_ind_val,
         "Indicated Value by Sales Comparison Approach Indicated": sales_ind_val,
         "Indicated Value by Sales Comparison Approach": sales_ind_val,
+        "Income Approach Indicated Value": income_ind_val,
+        "Cost Approach Indicated Value": cost_ind_val,
+        "Indicated Value by Cost Approach": cost_ind_val,
+        "Reason for Exclusion (Sales Comparison Approach)": sales_excl_reason,
+        "Reason for Exclusion (Income Approach)": income_excl_reason,
+        "Reason for Exclusion (Cost Approach)": cost_excl_reason,
+        "Apparent Defects, Damages, Deficiencies": apparent_defects or "None",
+        "Appraiser Certifications": appr_cert_str,
         "Market Value Condition": val_condition,
         "Effective Date of Appraisal": eff_date,
         "Reasonable Exposure Time": _get_t(root, ".//{*}ReasonableExposureTimeDescription") or "60 days",
@@ -2067,34 +2300,129 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
             "Comparable Weight": weight,
         }
 
-        # Extract line item adjustments
+        # Extract line item adjustments (supports PascalCase & ALL_CAPS MISMO 3.6 tags, child elements & attributes)
         adj_map = {
             "LivingUnitBedroomCount": "Bedrooms Adjustment",
+            "BedroomCount": "Bedrooms Adjustment",
+            "Bedrooms": "Bedrooms Adjustment",
             "LivingUnitBathroomCount": "Bathrooms - Full Adjustment",
+            "LivingUnitFullBathroomCount": "Bathrooms - Full Adjustment",
+            "BathroomCount": "Bathrooms - Full Adjustment",
+            "LivingUnitHalfBathroomCount": "Bathrooms - Half Adjustment",
             "LivingUnitStandardFinishedAreaAboveGrade": "Finished Area Above Grade Adjustment",
+            "AboveGradeFinishedArea": "Finished Area Above Grade Adjustment",
+            "GrossLivingArea": "Finished Area Above Grade Adjustment",
             "LivingUnitUnfinishedAreaBelowGrade": "Unfinished Area Below Grade Adjustment",
+            "BelowGradeUnfinishedArea": "Unfinished Area Below Grade Adjustment",
             "LivingUnitStandardFinishedAreaBelowGrade": "Finished Area Below Grade Adjustment",
+            "BelowGradeFinishedArea": "Finished Area Below Grade Adjustment",
             "VehicleStorage": "Vehicle Storage Adjustment",
+            "VehicleStorageType": "Vehicle Storage Adjustment",
+            "VehicleStorageSpaces": "Vehicle Storage Adjustment",
             "SiteSize": "Site Size Adjustment",
+            "LotSize": "Site Size Adjustment",
             "YearBuilt": "Year Built Adjustment",
+            "PropertyStructureBuiltYear": "Year Built Adjustment",
+            "ConstructionMethod": "Construction Method Adjustment",
+            "StructureConstructionMethod": "Construction Method Adjustment",
+            "Heating": "Heating Adjustment",
+            "HeatingSystem": "Heating Adjustment",
+            "HeatingType": "Heating Adjustment",
+            "Cooling": "Cooling Adjustment",
+            "CoolingSystem": "Cooling Adjustment",
+            "CoolingType": "Cooling Adjustment",
+            "Amenities": "Amenities Adjustment",
+            "PropertyAmenities": "Amenities Adjustment",
+            "DwellingAmenities": "Amenities Adjustment",
+            "OutdoorLivingAmenity": "Amenities Adjustment",
             "SalesConcessions": "Sales Concessions Adjustment",
             "PropertyOwnershipTransferTerms": "Transfer Terms Adjustment",
+            "TransferTerms": "Transfer Terms Adjustment",
             "FinancingMethod": "Financing Type Adjustment",
+            "FinancingType": "Financing Type Adjustment",
             "AttachedOrDetached": "Attached / Detached Adjustment",
+            "AttachmentType": "Attached / Detached Adjustment",
             "OverallQuality": "Overall Quality Adjustment",
+            "OverallQualityRating": "Overall Quality Adjustment",
+            "ExteriorQuality": "Exterior Quality Adjustment",
+            "ExteriorQualityRating": "Exterior Quality Adjustment",
+            "InteriorQuality": "Interior Quality Adjustment",
+            "InteriorQualityRating": "Interior Quality Adjustment",
             "OverallCondition": "Overall Condition Adjustment",
+            "OverallConditionRating": "Overall Condition Adjustment",
+            "ExteriorCondition": "Exterior Condition Adjustment",
+            "ExteriorConditionRating": "Exterior Condition Adjustment",
+            "InteriorCondition": "Interior Condition Adjustment",
+            "InteriorConditionRating": "Interior Condition Adjustment",
             "SaleDate": "Sale Date Adjustment",
             "ContractDate": "Contract Date Adjustment",
+            "ListPrice": "List Price Adjustment",
+            "SalePrice": "Sale Price Adjustment",
             "SiteInfluence": "Location Adjustment",
+            "Location": "Location Adjustment",
             "View": "View Adjustment",
+            "RangeOfView": "Range of View Adjustment",
+            "PropertyRightsAppraised": "Property Rights Appraised Adjustment",
         }
-        for adj_item in (comp_elem.findall(".//{*}ComparableAdjustment") if comp_elem is not None else []):
-            adj_type = _get_t(adj_item, ".//{*}ComparableAdjustmentType")
-            adj_amt = _fmt_curr(_get_t(adj_item, ".//{*}ComparableAdjustmentAmount"))
-            if adj_type:
+        adj_map_norm = {re.sub(r'[^a-z0-9]', '', k.lower()): v for k, v in adj_map.items()}
+
+        adj_tags = (
+            ".//{*}COMPARABLE_ADJUSTMENT",
+            ".//{*}ComparableAdjustment",
+            ".//{*}SALE_PRICE_ADJUSTMENT",
+            ".//{*}SalePriceAdjustment",
+            ".//{*}COMPARABLE_SALE_ADJUSTMENT",
+            ".//{*}ComparableSaleAdjustment",
+            ".//{*}ADJUSTMENT",
+        )
+        seen_adj_elems = set()
+        adj_elems = []
+        for container in (p, comp_elem):
+            if container is None:
+                continue
+            for tag_pat in adj_tags:
+                for el in container.findall(tag_pat):
+                    if id(el) not in seen_adj_elems:
+                        seen_adj_elems.add(id(el))
+                        adj_elems.append(el)
+
+        for adj_item in adj_elems:
+            adj_type = (
+                _get_t(adj_item, ".//{*}ComparableAdjustmentType")
+                or _get_t(adj_item, ".//{*}SalePriceAdjustmentType")
+                or _get_t(adj_item, ".//{*}AdjustmentType")
+                or _get_t(adj_item, ".//{*}ComparableAdjustmentCategoryType")
+                or adj_item.attrib.get("ComparableAdjustmentType", "")
+                or adj_item.attrib.get("SalePriceAdjustmentType", "")
+                or adj_item.attrib.get("AdjustmentType", "")
+            ).strip()
+            if adj_type.lower() == "other":
+                other_desc = (
+                    _get_t(adj_item, ".//{*}ComparableAdjustmentTypeOtherDescription")
+                    or _get_t(adj_item, ".//{*}AdjustmentTypeOtherDescription")
+                    or adj_item.attrib.get("ComparableAdjustmentTypeOtherDescription", "")
+                ).strip()
+                if other_desc:
+                    adj_type = other_desc
+
+            raw_amt = (
+                _get_t(adj_item, ".//{*}ComparableAdjustmentAmount")
+                or _get_t(adj_item, ".//{*}SalePriceAdjustmentAmount")
+                or _get_t(adj_item, ".//{*}AdjustmentAmount")
+                or _get_t(adj_item, ".//{*}ComparableAdjustmentDollarAmount")
+                or adj_item.attrib.get("ComparableAdjustmentAmount", "")
+                or adj_item.attrib.get("SalePriceAdjustmentAmount", "")
+                or adj_item.attrib.get("AdjustmentAmount", "")
+            ).strip()
+            adj_amt = _fmt_curr(raw_amt)
+            if adj_type and adj_amt != "":
                 comp_dict[f"{adj_type} Adjustment"] = adj_amt
                 if adj_type in adj_map:
                     comp_dict[adj_map[adj_type]] = adj_amt
+                else:
+                    norm_key = re.sub(r'[^a-z0-9]', '', adj_type.lower())
+                    if norm_key in adj_map_norm:
+                        comp_dict[adj_map_norm[norm_key]] = adj_amt
 
         # Duplicate GLA adjustment for UI
         if "Finished Area Above Grade Adjustment" in comp_dict:
@@ -2106,8 +2434,38 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         sales_grid_data[f"COMPARABLE SALE #{c_num}"] = comp_dict
         sales_grid_data[f"Comp {c_num}"] = comp_dict
 
+    s_contract = subj.find(".//{*}SALES_CONTRACT") if subj is not None else None
+    s_contract_date = _fmt_date(
+        _get_t(subj, ".//{*}SalesContractDate")
+        or (_get_t(s_contract, ".//{*}ContractDate") if s_contract is not None else "")
+        or _get_t(root, ".//{*}SalesContractDate")
+    )
+    s_concessions_raw = (
+        _get_t(subj, ".//{*}TotalSalesConcessionAmount")
+        or _get_t(root, ".//{*}TotalSalesConcessionAmount")
+    )
+    s_concessions = _fmt_curr(s_concessions_raw) if s_concessions_raw else ""
+    s_list_price = _fmt_curr(
+        _get_t(subj, ".//{*}FinalListPriceAmount")
+        or _get_t(root, ".//{*}FinalListPriceAmount")
+    )
+    s_contract_price = _fmt_curr(
+        _get_t(subj, ".//{*}SalesContractAmount")
+        or (_get_t(s_contract, ".//{*}SalesContractAmount") if s_contract is not None else "")
+        or _get_t(root, ".//{*}SalesContractAmount")
+    )
+    s_dom = (
+        _get_t(subj, ".//{*}DaysOnMarketCount")
+        or _get_t(root, ".//{*}DaysOnMarketCount")
+    )
+
     # Ensure Subject in Sales Comparison Grid has all compared attributes
     subject_grid_fields = {
+        "List Price": s_list_price,
+        "Contract Price": s_contract_price,
+        "Contract Date": s_contract_date,
+        "Sales Concessions": s_concessions,
+        "Days on Market": s_dom,
         "Year Built": year_built,
         "Attached / Detached": attach_type,
         "Attachment Type": attach_type,
@@ -2357,12 +2715,11 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         "Date of Signature and Report": eff_date,
         "Appraiser Company Name": appr_co,
         "Appraiser Company Address": full_appr_addr,
-        "Cost Approach Indicated Value": "",
-        "Indicated Value by Cost Approach": "",
     })
 
     # Ensure Summary has all key fields
     summary_data.update({
+        "Contract Price": s_contract_price,
         "Appraiser Name": appr_name,
         "Appraiser Credential Level": appr_lic_type,
         "Appraiser ID": appr_lic_id,
@@ -2792,7 +3149,7 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         subject_data["Prior Service Comment"] = prior_val
         reconciliation_data["Prior Service Comment"] = prior_val
 
-    # 4. E&O Insurance & Invoice detection from extracted_photos
+    # 4. E&O Insurance & Invoice detection from extracted_photos, XML tags, or companion PDF text
     eo_photo = next(
         (
             p for p in (extracted_photos or [])
@@ -2801,8 +3158,45 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         ),
         None,
     )
-    if eo_photo:
-        eo_page = eo_photo.get("page", "")
+    has_eo_detected = bool(eo_photo)
+    eo_page = eo_photo.get("page", "") if eo_photo else ""
+
+    inv_photo = next(
+        (
+            p for p in (extracted_photos or [])
+            if (p.get("category") or "").lower() == "invoice"
+            or "invoice" in (p.get("caption") or p.get("label") or "").lower()
+        ),
+        None,
+    )
+    has_inv_detected = bool(inv_photo)
+
+    if not has_eo_detected or not has_inv_detected:
+        for el in root.iter():
+            t_txt = (el.text or "").strip().lower()
+            if not has_eo_detected and any(k in t_txt for k in ["e&o", "e & o", "errors & omissions", "errors and omissions", "errorsandomissions", "insurance"]):
+                if _local_tag(el) in ("ExhibitDescription", "SupplementalInformationExhibitType", "DocumentType", "DocumentTitle", "ImageCaptionDescription", "AttachmentType"):
+                    has_eo_detected = True
+            if not has_inv_detected and "invoice" in t_txt:
+                if _local_tag(el) in ("ExhibitDescription", "SupplementalInformationExhibitType", "DocumentType", "DocumentTitle", "ImageCaptionDescription", "AttachmentType"):
+                    has_inv_detected = True
+
+    if (not has_eo_detected or not has_inv_detected) and companion_pdf_path and os.path.exists(companion_pdf_path):
+        try:
+            import fitz as _fitz_eo
+            _eo_doc = _fitz_eo.open(companion_pdf_path)
+            for _p_i, _p_obj in enumerate(_eo_doc):
+                _ptxt = (_p_obj.get_text() or "").upper()
+                if not has_eo_detected and any(k in _ptxt for k in ["E&O", "E & O", "ERRORS & OMISSIONS", "ERRORS AND OMISSIONS"]):
+                    has_eo_detected = True
+                    eo_page = eo_page or (_p_i + 1)
+                if not has_inv_detected and any(k in _ptxt for k in ["APPRAISAL INVOICE", "FEE INVOICE", "INVOICE #", "INVOICE NUMBER", "AMOUNT DUE", "TOTAL FEE"]):
+                    has_inv_detected = True
+            _eo_doc.close()
+        except Exception:
+            pass
+
+    if has_eo_detected:
         combined_fields["E&O"] = "Present"
         combined_fields["E&O Present"] = "Present"
         combined_fields["E&O Attached"] = "Yes"
@@ -2814,15 +3208,42 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         reconciliation_data["E&O Attached"] = "Yes"
         reconciliation_data["has_eo"] = True
 
-    inv_photo = next(
-        (
-            p for p in (extracted_photos or [])
-            if (p.get("category") or "").lower() == "invoice"
-            or "invoice" in (p.get("caption") or p.get("label") or "").lower()
-        ),
-        None,
-    )
-    if inv_photo:
+        # Extract structured E&O policy metadata from companion PDF page via OCR
+        if companion_pdf_path and os.path.exists(companion_pdf_path) and eo_page:
+            try:
+                import fitz as _fitz_eo2
+                try:
+                    from .eo_extractor import extract_eo_copy_data as _extract_eo_copy
+                except ImportError:
+                    from eo_extractor import extract_eo_copy_data as _extract_eo_copy
+                _eo_doc2 = _fitz_eo2.open(companion_pdf_path)
+                _eo_p_idx = int(eo_page) - 1
+                if 0 <= _eo_p_idx < len(_eo_doc2):
+                    _eo_res = _extract_eo_copy(_eo_doc2[_eo_p_idx], int(eo_page), use_ocr=True, appraiser_hint=appr_name)
+                    if isinstance(_eo_res, dict):
+                        _eo_clean = {k: v for k, v in _eo_res.items() if k != "raw_text"}
+                        combined_fields["EO"] = _eo_clean
+                        combined_fields["eo_data"] = _eo_clean
+                        clean_section_data["EO"] = _eo_clean
+                        clean_section_data["eo_data"] = _eo_clean
+                        for _ek in ("E&O Insurance", "Policy Period From", "Policy Period To", "E&O Insured", "E&O Carrier", "E&O Limit", "E&O Deductible"):
+                            if _eo_clean.get(_ek):
+                                combined_fields[_ek] = _eo_clean[_ek]
+                                reconciliation_data[_ek] = _eo_clean[_ek]
+                        if eo_photo is not None:
+                            eo_photo["eo_data"] = _eo_clean
+                _eo_doc2.close()
+            except Exception:
+                pass
+    else:
+        combined_fields.setdefault("E&O", "Absent")
+        combined_fields.setdefault("E&O Present", "Absent")
+        combined_fields.setdefault("E&O Attached", "No")
+        reconciliation_data.setdefault("E&O", "Absent")
+        reconciliation_data.setdefault("E&O Present", "Absent")
+        reconciliation_data.setdefault("E&O Attached", "No")
+
+    if has_inv_detected:
         combined_fields["Invoice Attached"] = "Yes"
         combined_fields["Invoice Present"] = "Present"
         reconciliation_data["Invoice Attached"] = "Yes"
@@ -2831,6 +3252,8 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
     else:
         combined_fields.setdefault("Invoice Attached", "No")
         combined_fields.setdefault("Invoice Present", "Absent")
+        reconciliation_data.setdefault("Invoice Attached", "No")
+        reconciliation_data.setdefault("Invoice Present", "Absent")
 
     combined_fields["EXTRACTED_PHOTOS"] = extracted_photos
     combined_fields["extracted_photos"] = extracted_photos

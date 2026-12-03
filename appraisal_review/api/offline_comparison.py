@@ -2,6 +2,8 @@ import os
 import re
 import difflib
 import base64
+import zipfile
+import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 from bs4 import BeautifulSoup
 import pymupdf  # type: ignore
@@ -282,14 +284,53 @@ def extract_report_data_offline(file_path: str) -> Dict[str, Any]:
             "market_value": "Not Found",
         }
 
+    is_zip = file_path.lower().endswith(".zip")
     is_xml = file_path.lower().endswith(".xml")
-    pages_text = _extract_full_text_with_pages(file_path)
+    pages_text = [] if is_zip else _extract_full_text_with_pages(file_path)
     page_count = len(pages_text) if pages_text else 0
 
     fields: Dict[str, Any] = {}
     form_type = "1004"
 
-    if is_xml:
+    if is_zip:
+        try:
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                xml_member_path = None
+                pdf_member_path = None
+                with zipfile.ZipFile(file_path, "r") as zf:
+                    for member in zf.namelist():
+                        low = member.lower()
+                        if low.endswith(".xml") and not xml_member_path:
+                            xml_member_path = zf.extract(member, tmp_dir)
+                        elif low.endswith(".pdf") and not pdf_member_path:
+                            pdf_member_path = zf.extract(member, tmp_dir)
+                if pdf_member_path:
+                    pages_text = _extract_full_text_with_pages(pdf_member_path)
+                    page_count = len(pages_text) if pages_text else 0
+                if xml_member_path:
+                    is_xml = True
+                    xml_res = extract_fields_from_xml(
+                        xml_member_path,
+                        extract_images=False,
+                        companion_pdf_path=pdf_member_path,
+                    )
+                    if isinstance(xml_res, dict):
+                        raw_fields = xml_res.get("fields")
+                        if isinstance(raw_fields, dict):
+                            fields = raw_fields
+                        form_type = str(xml_res.get("form_type", "Appraisal Version #1"))
+                    if not page_count:
+                        page_count = 1
+                elif pdf_member_path:
+                    pdf_res = extract_fields_from_pdf_offline(pdf_member_path)
+                    if isinstance(pdf_res, dict):
+                        raw_fields = pdf_res.get("fields")
+                        if isinstance(raw_fields, dict):
+                            fields = raw_fields
+                        form_type = str(pdf_res.get("form_type", "1004"))
+        except Exception:
+            pass
+    elif is_xml:
         xml_res = extract_fields_from_xml(file_path, extract_images=False)
         if isinstance(xml_res, dict):
             raw_fields = xml_res.get("fields")

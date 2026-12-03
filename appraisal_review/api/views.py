@@ -72,8 +72,27 @@ def _file_sha256(path: str) -> str:
     return h.hexdigest()
 
 
+def _get_extractor_stamp() -> str:
+    """Returns a stamp from extractor mtimes so disk cache invalidates when extractors change."""
+    api_dir = os.path.dirname(os.path.abspath(__file__))
+    parent_dir = os.path.dirname(api_dir)
+    files = [
+        os.path.join(api_dir, "uad36_extractor.py"),
+        os.path.join(api_dir, "xml_extractor.py"),
+        os.path.join(api_dir, "pdf_extractor_offline.py"),
+        os.path.join(parent_dir, "map_extractor_cli.py"),
+    ]
+    parts = []
+    for f in files:
+        try:
+            parts.append(str(int(os.path.getmtime(f))))
+        except OSError:
+            parts.append("0")
+    return ":".join(parts)
+
+
 def _disk_cache_path(key: tuple) -> str:
-    key_str = "|".join(str(p) for p in key)
+    key_str = "|".join(str(p) for p in key) + "|" + _get_extractor_stamp()
     digest = hashlib.sha256(key_str.encode("utf-8")).hexdigest()
     return os.path.join(_DISK_CACHE_DIR, f"{digest}.json")
 
@@ -2046,6 +2065,7 @@ def extract_maps_view(request):
 
     is_temp_file = False
     tmp_path = None
+    zip_companion_pdf = None
     if uploaded_file:
         suffix = os.path.splitext(uploaded_file.name)[1].lower() or ".xml"
         with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
@@ -2053,6 +2073,14 @@ def extract_maps_view(request):
                 tmp.write(chunk)
             tmp_path = tmp.name
             is_temp_file = True
+        if tmp_path.lower().endswith(".zip"):
+            unpack_dir = tempfile.mkdtemp(prefix="pramaan_maps_zip_")
+            z_xml, z_pdf = _unpack_uad36_zip(tmp_path, unpack_dir)
+            if z_xml:
+                tmp_path = z_xml
+                zip_companion_pdf = z_pdf
+            elif z_pdf:
+                tmp_path = z_pdf
     elif b64_input:
         clean_b64 = b64_input.split(",", 1)[1] if "," in b64_input else b64_input
         try:
@@ -2138,7 +2166,7 @@ def extract_maps_view(request):
 
         out_dir = os.path.join(workspace_root, "map_output")
         extractor = MapExtractor(output_dir=out_dir, save_images=save_images)
-        exhibits_result = extractor.extract_all_exhibits_data(tmp_path, exhibit_type=exhibit_type)
+        exhibits_result = extractor.extract_all_exhibits_data(tmp_path, exhibit_type=exhibit_type, companion_pdf_path=zip_companion_pdf)
         if _map_ckey and isinstance(exhibits_result, dict) and exhibits_result.get("status") == "success":
             _cache_set(_map_ckey, exhibits_result)
         if is_temp_file and tmp_path:

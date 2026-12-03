@@ -988,7 +988,13 @@ function Subject({ defaultFormType }) {
       "Purchase Price": [contractValidation.checkContractFieldsMandatory, contractValidation.checkContractAnalysisConsistency, contractValidation.checkContractPriceVsFinalValue],
       "Date of Contract": [contractValidation.checkContractFieldsMandatory, contractValidation.checkContractAnalysisConsistency, contractValidation.checkContractDateVsAsOfDate],
       "Date Of Contract": [contractValidation.checkContractFieldsMandatory, contractValidation.checkContractAnalysisConsistency, contractValidation.checkContractDateVsAsOfDate],
-      "Contract Date": [contractValidation.checkContractFieldsMandatory, contractValidation.checkContractAnalysisConsistency, contractValidation.checkContractDateVsAsOfDate],
+      "Contract Date": [contractValidation.checkContractFieldsMandatory, contractValidation.checkContractAnalysisConsistency, contractValidation.checkContractDateVsAsOfDate, version1Validation.checkVersion1ContractDateAdjustmentConsistency, version1Validation.checkVersion1ContractVsSaleDate],
+      "Contract Date Adjustment": [version1Validation.checkVersion1ContractDateAdjustmentConsistency],
+      "Sale Date": [version1Validation.checkVersion1ContractVsSaleDate],
+      "Bathrooms - Full": [version1Validation.checkVersion1BathroomsAdjustmentConsistency],
+      "Bathrooms - Full Adjustment": [version1Validation.checkVersion1BathroomsAdjustmentConsistency],
+      "Bathrooms - Half": [version1Validation.checkVersion1BathroomsAdjustmentConsistency],
+      "Bathrooms - Half Adjustment": [version1Validation.checkVersion1BathroomsAdjustmentConsistency],
       "Is property seller owner of public record?": [contractValidation.checkContractFieldsMandatory, contractValidation.checkContractAnalysisConsistency, (field, text, data) => contractValidation.checkYesNoOnly(field, text, data, { name: 'Is property seller owner of public record?' })],
       "Data Source(s) (Contract)": [contractValidation.checkContractFieldsMandatory, contractValidation.checkContractAnalysisConsistency],
       "Is there any financial assistance (loan charges, sale concessions, gift or downpayment assistance, etc.) to be paid by any party on behalf of the borrower?": [contractValidation.checkContractFieldsMandatory, contractValidation.checkContractAnalysisConsistency, (field, text, data) => contractValidation.checkYesNoOnly(field, text, data, { name: 'Is there any financial assistance (loan charges, sale concessions, gift or downpayment assistance, etc.) to be paid by any party on behalf of the borrower?' }), contractValidation.checkFinancialAssistanceInconsistency],
@@ -4923,11 +4929,36 @@ function Subject({ defaultFormType }) {
       if (!res.ok) return;
       const json = await res.json();
       if (Array.isArray(json.photos)) {
+        const hasEoPhoto = json.photos.some(p =>
+          (p?.category || '').toLowerCase() === 'e&o insurance' ||
+          /e\s*&\s*o|errors\s*(?:&|and)\s*omissions|insurance\s*certificate/i.test((p?.caption || p?.label || ''))
+        );
+        const hasInvPhoto = json.photos.some(p =>
+          (p?.category || '').toLowerCase() === 'invoice' ||
+          /invoice/i.test((p?.caption || p?.label || ''))
+        );
         const photoFields = {
           EXTRACTED_PHOTOS: json.photos,
-          extracted_photos: json.photos
+          extracted_photos: json.photos,
+          ...(hasEoPhoto ? { 'E&O': 'Present', 'E&O Present': 'Present', 'E&O Attached': 'Yes', has_eo: true } : {}),
+          ...(hasInvPhoto ? { 'Invoice Attached': 'Yes', 'Invoice Present': 'Present' } : {})
         };
-        setData(prev => ({ ...prev, ...photoFields }));
+        setData(prev => ({
+          ...prev,
+          ...photoFields,
+          ...(hasEoPhoto || hasInvPhoto ? {
+            RECONCILIATION: {
+              ...(prev?.RECONCILIATION || {}),
+              ...(hasEoPhoto ? { 'E&O': 'Present', 'E&O Present': 'Present', 'E&O Attached': 'Yes', has_eo: true } : {}),
+              ...(hasInvPhoto ? { 'Invoice Attached': 'Yes', 'Invoice Present': 'Present' } : {})
+            },
+            CERTIFICATION: {
+              ...(prev?.CERTIFICATION || {}),
+              ...(hasEoPhoto ? { 'E&O': 'Present', 'E&O Present': 'Present', 'E&O Attached': 'Yes', has_eo: true } : {}),
+              ...(hasInvPhoto ? { 'Invoice Attached': 'Yes', 'Invoice Present': 'Present' } : {})
+            }
+          } : {})
+        }));
         if (currentSource === 'xml') {
           setXmlExtractedData(prev => ({ ...prev, ...photoFields }));
         } else {

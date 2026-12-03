@@ -414,16 +414,16 @@ export const checkSignatureDateVsEffectiveDate = (field, text, allData) => {
     const sigTime = sigDate.getTime();
     const effTime = effDate.getTime();
 
-    if (sigTime <= effTime) {
+    if (sigTime < effTime) {
         return {
             isError: true,
-            message: `The signature date (${sigDateStr}) should always be greater than the effective date (${effDateStr}) in the certification section.`
+            message: `The signature date (${sigDateStr}) should be greater than or equal to the effective date (${effDateStr}) in the certification section.`
         };
     }
 
     return {
         isMatch: true,
-        message: `Signature Date (${sigDateStr}) is greater than Effective Date (${effDateStr}) and validated.`
+        message: `Signature Date (${sigDateStr}) is on or after Effective Date (${effDateStr}) and validated.`
     };
 };
 

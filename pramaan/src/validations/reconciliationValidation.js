@@ -275,98 +275,101 @@ export const checkEffectiveDatesConsistency = (field, text, allData) => {
     }
 };
 
-export const checkPropertyQualityConsistency = (field, text, allData, fieldPath, saleName) => {
+const checkSubjectVsSalesGridPair = (field, text, allData, fieldPath, saleName, kind) => {
     if (!allData) return null;
 
-    const propName = saleName || (fieldPath && fieldPath[0]) || 'Subject';
-
-    let overall = '';
-    let exterior = '';
-    let interior = '';
-
-    if (propName === 'Subject') {
-        overall = allData.Subject?.['Overall Quality'] || allData.SUMMARY?.['Overall Quality'] || '';
-        exterior = allData.Subject?.['Exterior Quality'] || allData.IMPROVEMENTS?.['Exterior Quality Rating'] || allData['Exterior Quality Rating'] || '';
-        interior = allData.Subject?.['Interior Quality'] || allData.IMPROVEMENTS?.['Interior Quality Rating'] || allData['Interior Quality Rating'] || '';
-    } else {
-        const propData = allData[propName] || {};
-        overall = propData['Overall Quality'] || '';
-        exterior = propData['Exterior Quality'] || '';
-        interior = propData['Interior Quality'] || '';
+    const compName = saleName || (fieldPath && fieldPath[0]) || '';
+    if (typeof compName === 'string' && /^COMPARABLE\s+SALE\s+#/i.test(compName)) {
+        // Comparable columns are validated by adjustment/consistency rules against Subject
+        return null;
     }
+
+    const salesGridSub =
+        allData.SALES_GRID?.Subject ||
+        allData['Sales Grid']?.Subject ||
+        allData.sales_grid?.Subject ||
+        allData.Subject ||
+        {};
+
+    const isInSalesGrid = Boolean(
+        fieldPath && Array.isArray(fieldPath) && fieldPath.some(p => /^(?:SALES_GRID|Sales Grid|sales_grid|Subject)$/i.test(String(p)))
+    );
 
     const cleanRating = (val) => {
         if (val === undefined || val === null || String(val).trim() === '') return null;
         return String(val).trim().toLowerCase();
     };
-
-    const qOverall = cleanRating(overall);
-    const qExterior = cleanRating(exterior);
-    const qInterior = cleanRating(interior);
-
-    const formatValForMessage = (val) => {
+    const formatVal = (val) => {
         if (val === undefined || val === null || String(val).trim() === '') return 'blank';
         return `'${String(val).trim()}'`;
     };
 
-    const msg = `values is not same. Overall Quality: ${formatValForMessage(overall)}, Exterior Quality: ${formatValForMessage(exterior)}, Interior Quality: ${formatValForMessage(interior)}`;
+    const rawText = (text !== undefined && text !== null && typeof text !== 'object')
+        ? String(text).trim()
+        : (text && typeof text === 'object' && text.value !== undefined ? String(text.value).trim() : '');
 
-    if (qOverall === null || qExterior === null || qInterior === null) {
-        return { isError: true, message: msg };
-    }
+    const fLower = String(field || '').toLowerCase();
+    let label = '';
+    let subjectVal = '';
+    let gridVal = '';
 
-    if (qOverall === qExterior && qExterior === qInterior) {
-        return { isMatch: true, message: "validated" };
+    if (fLower.includes('overall')) {
+        label = `Overall ${kind}`;
+        const key = `Overall ${kind}`;
+        subjectVal = (!isInSalesGrid && rawText)
+            ? rawText
+            : (allData[key] ?? allData.SUMMARY?.[key] ?? allData.DWELLING?.[key] ?? allData.IMPROVEMENTS?.[key] ?? '');
+        gridVal = (isInSalesGrid && rawText)
+            ? rawText
+            : (salesGridSub[key] ?? '');
+    } else if (fLower.includes('exterior')) {
+        label = `Exterior ${kind}`;
+        const ratingKey = `Exterior ${kind} Rating`;
+        const gridKey = `Exterior ${kind}`;
+        subjectVal = (!isInSalesGrid && rawText)
+            ? rawText
+            : (allData[ratingKey] ?? allData.IMPROVEMENTS?.[ratingKey] ?? allData.IMPROVEMENTS?.[gridKey] ?? '');
+        gridVal = (isInSalesGrid && rawText)
+            ? rawText
+            : (salesGridSub[gridKey] ?? '');
+    } else if (fLower.includes('interior')) {
+        label = `Interior ${kind}`;
+        const ratingKey = `Interior ${kind} Rating`;
+        const gridKey = `Interior ${kind}`;
+        subjectVal = (!isInSalesGrid && rawText)
+            ? rawText
+            : (allData[ratingKey] ?? allData.IMPROVEMENTS?.[ratingKey] ?? allData.IMPROVEMENTS?.[gridKey] ?? '');
+        gridVal = (isInSalesGrid && rawText)
+            ? rawText
+            : (salesGridSub[gridKey] ?? '');
     } else {
-        return { isError: true, message: msg };
+        return null;
     }
+
+    const sNorm = cleanRating(subjectVal);
+    const gNorm = cleanRating(gridVal);
+
+    if (sNorm === null && gNorm === null) {
+        return null;
+    }
+
+    if (sNorm !== null && gNorm !== null && sNorm === gNorm) {
+        return { isMatch: true, message: "validated" };
+    }
+
+    return {
+        isError: true,
+        skipBlankFilter: true,
+        message: `${label} (${formatVal(subjectVal)}) does not match Sales Grid ${label} (${formatVal(gridVal)}).`
+    };
+};
+
+export const checkPropertyQualityConsistency = (field, text, allData, fieldPath, saleName) => {
+    return checkSubjectVsSalesGridPair(field, text, allData, fieldPath, saleName, 'Quality');
 };
 
 export const checkPropertyConditionConsistency = (field, text, allData, fieldPath, saleName) => {
-    if (!allData) return null;
-
-    const propName = saleName || (fieldPath && fieldPath[0]) || 'Subject';
-
-    let overall = '';
-    let exterior = '';
-    let interior = '';
-
-    if (propName === 'Subject') {
-        overall = allData.Subject?.['Overall Condition'] || allData.SUMMARY?.['Overall Condition'] || '';
-        exterior = allData.Subject?.['Exterior Condition'] || allData.IMPROVEMENTS?.['Exterior Condition Rating'] || allData['Exterior Condition Rating'] || '';
-        interior = allData.Subject?.['Interior Condition'] || allData.IMPROVEMENTS?.['Interior Condition Rating'] || allData['Interior Condition Rating'] || '';
-    } else {
-        const propData = allData[propName] || {};
-        overall = propData['Overall Condition'] || '';
-        exterior = propData['Exterior Condition'] || '';
-        interior = propData['Interior Condition'] || '';
-    }
-
-    const cleanRating = (val) => {
-        if (val === undefined || val === null || String(val).trim() === '') return null;
-        return String(val).trim().toLowerCase();
-    };
-
-    const qOverall = cleanRating(overall);
-    const qExterior = cleanRating(exterior);
-    const qInterior = cleanRating(interior);
-
-    const formatValForMessage = (val) => {
-        if (val === undefined || val === null || String(val).trim() === '') return 'blank';
-        return `'${String(val).trim()}'`;
-    };
-
-    const msg = `values is not same. Overall Condition: ${formatValForMessage(overall)}, Exterior Condition: ${formatValForMessage(exterior)}, Interior Condition: ${formatValForMessage(interior)}`;
-
-    if (qOverall === null || qExterior === null || qInterior === null) {
-        return { isError: true, message: msg };
-    }
-
-    if (qOverall === qExterior && qExterior === qInterior) {
-        return { isMatch: true, message: "validated" };
-    } else {
-        return { isError: true, message: msg };
-    }
+    return checkSubjectVsSalesGridPair(field, text, allData, fieldPath, saleName, 'Condition');
 };
 
 export const checkHbuConsistency = (field, text, allData) => {

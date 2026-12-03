@@ -248,6 +248,40 @@ const extractCompNumberFromLabel = (label) => {
   return null;
 };
 
+const isGarbledOrInvalidStreet = (st) => {
+  if (!st || typeof st !== 'string') return true;
+  const s = st.trim();
+  if (!s || s === '(Address pin)' || s === '—') return true;
+  if (!/^\d{1,6}(?:-\d{1,6})?\s+[A-Za-z0-9]/.test(s)) return true;
+  if (/(?:miles?|m[li]{2,}es?)\b|\d+\.\d+\s*mi/i.test(s)) return true;
+  if (/^\d{5}(?:-\d{4})?\s+\d+\.\d+/.test(s)) return true;
+  const tokens = s.match(/[A-Za-z0-9]+/g) || [];
+  if (tokens.length < 2) return true;
+  const allowedTiny = new Set(['N', 'S', 'E', 'W', 'NE', 'NW', 'SE', 'SW', 'ST', 'RD', 'DR', 'LN', 'CT', 'PL', 'AV']);
+  const tinyAlpha = tokens.slice(1).filter(t => /^[A-Za-z]+$/.test(t) && t.length <= 2 && !allowedTiny.has(t.toUpperCase()));
+  if (tinyAlpha.length >= 3) return true;
+  const hasSuffix = /\b(?:Dr|Drive|St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Way|Ct|Court|Lane|Ln|Place|Pl|Tr|Trail|Circle|Cir|Terrace|Ter|Terr|Parkway|Pkwy|Alley|Aly|Loop|Hwy|Highway|Park|Pk|Pike|Cove|Cv|Square|Sq|Ridge|Rdg|Run|Trace|Trce|Point|Pt|Crossing|Xing|Plaza|Plz|Row|Pass|Path|Walk|Bend|Hollow|Holw|Landing|Lndg|Bay|View|Vw|Branch|Br|Creek|Crk|Turnpike|Tpke|Freeway|Fwy|Heights|Hts|Estates|Est|Station|Stn|Glen|Harbor|Hbr|Isle|Island|Knoll|Meadow|Overlook|Pond|Reach|Spring|Spur)\b/i.test(s);
+  const alphaTokens = tokens.slice(1).filter(t => /^[A-Za-z]{4,}$/.test(t));
+  if (!hasSuffix && tokens[0].length === 5 && alphaTokens.length > 0 && alphaTokens.every(t => t === t.toUpperCase())) {
+    return true;
+  }
+  return false;
+};
+
+const splitFullAddress = (addr) => {
+  if (!addr || typeof addr !== 'string') return { street: '', city: '', state: '', zipcode: '' };
+  const s = cleanAddressArtifacts(addr.trim());
+  const m = s.match(/^([^,]+),\s*([A-Za-z\s.'-]+?)[,\s]+([A-Z]{2})\s+(\d{5}(?:-\d{4})?)\s*$/i);
+  if (m) {
+    return { street: m[1].trim(), city: m[2].trim(), state: m[3].toUpperCase(), zipcode: m[4].trim() };
+  }
+  const m2 = s.match(/^([^,]+),\s*(.+)$/);
+  if (m2) {
+    return { street: m2[1].trim(), city: '', state: '', zipcode: '' };
+  }
+  return { street: s, city: '', state: '', zipcode: '' };
+};
+
 const cleanPinAddress = (pin, subjectPin = null, compIndex = null) => {
   if (!pin) return { street: '', city: '', state: '', zipcode: '', fullAddress: '', miles: '', proximity: '', label: '', photo_data: null, raw_pin: null, item_type: 'Comparable' };
 
@@ -258,36 +292,48 @@ const cleanPinAddress = (pin, subjectPin = null, compIndex = null) => {
   // 1. Street Address Normalization
   let street = (pin.street && pin.street !== '(Address pin)') ? pin.street.trim() : '';
   street = cleanAddressArtifacts(street);
+  if (street && isGarbledOrInvalidStreet(street)) {
+    street = '';
+  }
   if (!street) {
     const STREET_SUFFIX_REGEX = '(?:Dr|Drive|St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Way|Ct|Court|Lane|Ln|Place|Pl|Tr|Trail|Circle|Cir|Terrace|Ter|Terr|Parkway|Pkwy|Alley|Aly|Loop|Hwy|Highway|Park|Pk|Pike|Cove|Cv|Square|Sq|Ridge|Rdg|Run|Trace|Trce|Point|Pt|Crossing|Xing|Plaza|Plz|Row|Pass|Path|Walk|Bend|Hollow|Holw|Landing|Lndg|Bay|View|Vw|Branch|Br|Creek|Crk|Turnpike|Tpke|Freeway|Fwy|Heights|Hts|Estates|Est|Station|Stn|Glen|Harbor|Hbr|Isle|Island|Knoll|Meadow|Overlook|Pond|Reach|Spring|Spur)';
     const mSt = raw.match(new RegExp('\\b([0-9]{1,6}(?:-[0-9]{1,6})?\\s+[A-Za-z0-9#\\s.,\'-]+?' + STREET_SUFFIX_REGEX + ')\\b', 'i'));
-    if (mSt) {
+    if (mSt && !isGarbledOrInvalidStreet(mSt[1].trim())) {
       street = mSt[1].trim();
     } else if (pin.raw_text) {
       // Clean off headers and distance to find street
       let tClean = pin.raw_text
         .replace(/\b(?:SUBJECT|COM[P|R|B|I]+AR?AB[L|I]+E(?:\s*(?:NO\.?|#|:)\s*)*[0-9A-Za-z]*|RENTAL(?:\s*(?:NO\.?|#|:)\s*)*[0-9A-Za-z]*)\b/gi, '')
-        .replace(/[0-9]+(?:\.[0-9]+)?\s*(?:miles?|mi|mlles?)\b(?:\s*[NSEWnsew]{1,2}|North|South|East|West)?/gi, '')
+        .replace(/[0-9]+(?:\.[0-9]+)?\s*(?:miles?|mi|mlles?)(?:\s*(?:[NSEWnsew]{1,2}|North|South|East|West)\b|\b)/gi, '')
         .replace(/[;,.\s]+\b(?:[NSEW]{1,2}|North|South|East|West)\b\s*$/i, '')
         .trim();
-      const mNum = tClean.match(/\b([0-9]{1,6}(?:-[0-9]{1,6})?\s+[A-Za-z0-9#\\s.,'-]+)/);
+      const mNum = tClean.match(/\b([0-9]{1,6}(?:-[0-9]{1,6})?\s+[A-Za-z0-9#\s.,'-]+)/);
       if (mNum) {
         let cand = mNum[1].trim().replace(/[;,.\s]+\b(?:[NSEW]{1,2}|North|South|East|West)\b\s*$/i, '').trim();
         cand = cand.replace(/\s+[~_].*$/, '').trim();
-        if (cand.split(/\s+/).length >= 2) street = cand;
+        if (cand.split(/\s+/).length >= 2 && !isGarbledOrInvalidStreet(cand)) street = cand;
       }
     }
-    if (!street && pin.grid_data?.street) {
+    if (!street && pin.grid_data?.street && !isGarbledOrInvalidStreet(String(pin.grid_data.street))) {
       street = String(pin.grid_data.street).trim();
     }
     if (!street && pin.grid_data?.address) {
-      street = String(pin.grid_data.address).trim();
+      const parsed = splitFullAddress(String(pin.grid_data.address));
+      if (!isGarbledOrInvalidStreet(parsed.street)) street = parsed.street;
     }
     if (!street && pin.photo_data?.address) {
-      street = pin.photo_data.address.trim();
+      const parsed = splitFullAddress(String(pin.photo_data.address));
+      if (!isGarbledOrInvalidStreet(parsed.street)) street = parsed.street;
     }
     if (!street && pin.address && pin.address !== '(Address pin)') {
-      street = pin.address.trim();
+      const parsed = splitFullAddress(String(pin.address));
+      if (!isGarbledOrInvalidStreet(parsed.street)) street = parsed.street;
+    }
+  }
+  if (street && street.includes(',')) {
+    const parsed = splitFullAddress(street);
+    if (parsed.street && !isGarbledOrInvalidStreet(parsed.street)) {
+      street = parsed.street;
     }
   }
 
@@ -392,6 +438,10 @@ const getComparablePhotoData = (compInfo, compIndex, scanResult, allData, data) 
       p.category === 'Comparable property' ||
       p.category === 'Rental' ||
       p.category === 'Rental property' ||
+      /rental/i.test(p.category || '') ||
+      /rental/i.test(p.title || '') ||
+      /rental/i.test(p.caption || '') ||
+      /rental/i.test(p.label || '') ||
       p.is_rental ||
       ((p.comp_number || p.comp_num) && p.address) ||
       p.sale_price ||
@@ -406,13 +456,17 @@ const getComparablePhotoData = (compInfo, compIndex, scanResult, allData, data) 
       p.category === 'Rental property' ||
       p.item_type === 'Rental' ||
       p.is_rental ||
+      Boolean(p.rent_amount || p.monthly_rent) ||
+      /rental/i.test(p.category || '') ||
       /rental/i.test(p.title || '') ||
       /rental/i.test(p.caption || '') ||
-      /rental/i.test(p.label || '');
+      /rental/i.test(p.label || '') ||
+      /rental/i.test(p.original_label || '') ||
+      /rental/i.test(p.page_title || '');
     return isRental ? pIsRental : !pIsRental;
   });
 
-  if (!compPhotos.length) return null;
+  if (!compPhotos.length && !allCandidatePhotos.length) return null;
 
   const norm = (s) => (s || '').toLowerCase()
     .replace(/[^\w\s-]/g, ' ')
@@ -485,6 +539,27 @@ const getComparablePhotoData = (compInfo, compIndex, scanResult, allData, data) 
     const dVal = distMatch[1];
     const byDist = compPhotos.find(cp => cp && (cp.proximity || '').includes(dVal));
     if (byDist) return byDist;
+  }
+
+  // 5. Exact address fallback for Rentals that share a property with a Sales Comp (e.g., Rental #1 == Comp #3)
+  if (isRental) {
+    const targetAddr = norm(compInfo?.street || compInfo?.address || compInfo?.gridComp?.address || '');
+    const tNumMatch = targetAddr.match(/^([0-9]{1,6}(?:-[0-9]{1,6})?)/);
+    if (tNumMatch) {
+      const tNum = tNumMatch[1];
+      const tWords = targetAddr.split(' ').slice(1).filter(w => w.length >= 3 && !['st', 'rd', 'ave', 'ln', 'dr', 'ct', 'blvd', 'way', 'pl'].includes(w));
+      for (const cp of allCandidatePhotos) {
+        if (!cp || !cp.address) continue;
+        const cpAddrNorm = norm(cp.address);
+        const cpNumMatch = cpAddrNorm.match(/^([0-9]{1,6}(?:-[0-9]{1,6})?)/);
+        if (cpNumMatch && cpNumMatch[1] === tNum) {
+          const cpWords = cpAddrNorm.split(' ').slice(1).filter(w => w.length >= 3);
+          if (!tWords.length || tWords.some(w => cpWords.some(cw => cw.includes(w) || w.includes(cw)))) {
+            return cp;
+          }
+        }
+      }
+    }
   }
 
   return null;
@@ -789,7 +864,7 @@ const getSalesGridSubjectRoomCounts = (data, allData) => {
   };
 };
 
-const getPhotoRoomCounts = (data, allData) => {
+const getPhotoRoomCounts = (data, allData, scanResult = null) => {
   const pc =
     allData?.photo_room_counts ||
     data?.photo_room_counts ||
@@ -836,8 +911,36 @@ const getPhotoRoomCounts = (data, allData) => {
   }
 
   // Analyze extracted_photos directly so basement-labeled photos are always separated into Basement / Below Grade
-  const photos = allData?.extracted_photos || data?.extracted_photos || allData?.clean_data?.extracted_photos || data?.clean_data?.extracted_photos || [];
+  // Use first non-empty array so an empty [] on one key doesn't shadow populated photos on another key
+  const photoCandidates = [
+    allData?.extracted_photos,
+    data?.extracted_photos,
+    allData?.EXTRACTED_PHOTOS,
+    data?.EXTRACTED_PHOTOS,
+    allData?.clean_data?.extracted_photos,
+    data?.clean_data?.extracted_photos,
+    allData?.clean_data?.EXTRACTED_PHOTOS,
+    data?.clean_data?.EXTRACTED_PHOTOS,
+    allData?.Subject?.extracted_photos,
+    data?.Subject?.extracted_photos,
+    allData?.Subject?.EXTRACTED_PHOTOS,
+    data?.Subject?.EXTRACTED_PHOTOS,
+    allData?.all_extracted_photos,
+    data?.all_extracted_photos,
+    scanResult?.extracted_photos,
+    scanResult?.subject_photos,
+    scanResult?.all_extracted_photos
+  ];
+  const photos = photoCandidates.find(arr => Array.isArray(arr) && arr.length > 0) || [];
   let photoBasementRooms = pc?.basement_rooms || null;
+  const bedroomPhotos = [];
+  const bathroomPhotos = [];
+  const distinctLivingPhotos = new Map();
+  const distinctKitchenPhotos = new Map();
+  const distinctDiningPhotos = new Map();
+  const basementPhotos = [];
+  const belowGradePhotos = [];
+
   if (photos.length > 0) {
     let bedPhotoCount = 0;
     let fullBathPhotoCount = 0;
@@ -862,26 +965,60 @@ const getPhotoRoomCounts = (data, allData) => {
 
       if (/\b(?:basement|bsmt|below\s*grade|lower\s*level|cellar)\b/.test(norm)) {
         basementPhotoCount += 1;
+        basementPhotos.push(p);
         if (isDupAngle) return;
-        if (/\b(?:bedroom|bdrm|bed\b|mbr\b|master\s*bed|primary\s*bed|guest\s*bed|br\s*\d*)\b/.test(norm)) bsmtBrCount += 1;
-        else if (/(?:^|[\s\b])(?:half[\s-]*(?:bath(?:room)?|bth|ba)|1\/2[\s-]*(?:bath(?:room)?|bth|ba)|0?\.5[\s-]*(?:bath(?:room)?|bth|ba)|(?:bath(?:room)?|bth|ba)\s*(?:\(\s*)?(?:half|1\/2|0?\.5)(?:\s*\))?|powder(?:\s*room)?|lav(?:atory)?|wc)\b/i.test(norm)) bsmtHalfBaCount += 1;
-        else if (/\b(?:full\s*bath|master\s*bath|primary\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b)\b/.test(norm)) bsmtFullBaCount += 1;
-        else if (/\b(?:rec(?:reation)?|family\s*room|game\s*room|media\s*room|play\s*room)\b/.test(norm)) bsmtRrCount += 1;
-        else if (/\b(?:kitchen|kitchenette|kit\b|dining|den\b|office\b|study\b|bar\b|wet\s*bar|wetbar|bonus)\b/.test(norm)) bsmtOCount += 1;
+        if (/\b(?:bedroom|bdrm|bed\b|mbr\b|master\s*bed|primary\s*bed|guest\s*bed|br\s*\d*)\b/.test(norm)) {
+          bsmtBrCount += 1;
+          belowGradePhotos.push(p);
+        }
+        else if (/(?:^|[\s\b])(?:half[\s-]*(?:bath(?:room)?|bth|ba)|1\/2[\s-]*(?:bath(?:room)?|bth|ba)|0?\.5[\s-]*(?:bath(?:room)?|bth|ba)|(?:bath(?:room)?|bth|ba)\s*(?:\(\s*)?(?:half|1\/2|0?\.5)(?:\s*\))?|powder(?:\s*room)?|lav(?:atory)?|wc)\b/i.test(norm)) {
+          bsmtHalfBaCount += 1;
+          belowGradePhotos.push(p);
+        }
+        else if (/\b(?:full\s*bath|master\s*bath|primary\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b)\b/.test(norm)) {
+          bsmtFullBaCount += 1;
+          belowGradePhotos.push(p);
+        }
+        else if (/\b(?:rec(?:reation)?|family\s*room|game\s*room|media\s*room|play\s*room)\b/.test(norm)) {
+          bsmtRrCount += 1;
+          belowGradePhotos.push(p);
+        }
+        else if (/\b(?:kitchen|kitchenette|kit\b|dining|den\b|office\b|study\b|bar\b|wet\s*bar|wetbar|bonus)\b/.test(norm)) {
+          bsmtOCount += 1;
+          belowGradePhotos.push(p);
+        }
         return;
       }
       if (/\b(?:bedroom|bdrm|bed\b|mbr\b|master\s*bed|primary\s*bed|guest\s*bed)\b/.test(norm)) {
-        if (!isDupAngle) bedPhotoCount += 1;
+        if (!isDupAngle) {
+          bedPhotoCount += 1;
+          bedroomPhotos.push(p);
+        }
       }
       else if (/(?:^|[\s\b])(?:half[\s-]*(?:bath(?:room)?|bth|ba)|1\/2[\s-]*(?:bath(?:room)?|bth|ba)|0?\.5[\s-]*(?:bath(?:room)?|bth|ba)|(?:bath(?:room)?|bth|ba)\s*(?:\(\s*)?(?:half|1\/2|0?\.5)(?:\s*\))?|powder(?:\s*room)?|lav(?:atory)?|wc)\b/i.test(norm)) {
-        if (!isDupAngle) halfBathPhotoCount += 1;
+        if (!isDupAngle) {
+          halfBathPhotoCount += 1;
+          bathroomPhotos.push(p);
+        }
       }
       else if (/\b(?:full\s*bath|master\s*bath|primary\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b)\b/.test(norm)) {
-        if (!isDupAngle) fullBathPhotoCount += 1;
+        if (!isDupAngle) {
+          fullBathPhotoCount += 1;
+          bathroomPhotos.push(p);
+        }
       }
-      else if (/\b(?:living|family\s*room|great\s*room)\b/.test(norm)) distinctLiving.add(norm);
-      else if (/\b(?:kitchen|kitchenette|kit\b)\b/.test(norm)) distinctKitchen.add(norm);
-      else if (/\b(?:dining|dinette)\b/.test(norm)) distinctDining.add(norm);
+      else if (/\b(?:living|family\s*room|great\s*room)\b/.test(norm)) {
+        distinctLiving.add(norm);
+        if (!distinctLivingPhotos.has(norm)) distinctLivingPhotos.set(norm, p);
+      }
+      else if (/\b(?:kitchen|kitchenette|kit\b)\b/.test(norm)) {
+        distinctKitchen.add(norm);
+        if (!distinctKitchenPhotos.has(norm)) distinctKitchenPhotos.set(norm, p);
+      }
+      else if (/\b(?:dining|dinette)\b/.test(norm)) {
+        distinctDining.add(norm);
+        if (!distinctDiningPhotos.has(norm)) distinctDiningPhotos.set(norm, p);
+      }
     });
 
     if (bedPhotoCount > 0 || basementPhotoCount > 0) {
@@ -913,6 +1050,13 @@ const getPhotoRoomCounts = (data, allData) => {
     }
   }
 
+  const totalRoomPhotos = [
+    ...bedroomPhotos,
+    ...Array.from(distinctLivingPhotos.values()),
+    ...Array.from(distinctKitchenPhotos.values()),
+    ...Array.from(distinctDiningPhotos.values())
+  ];
+
   return {
     bedroom_count: beds,
     bathroom_count: baths,
@@ -924,7 +1068,14 @@ const getPhotoRoomCounts = (data, allData) => {
     bathroom_detail: bathDet || '',
     total_room_display: roomDisp || (rooms !== null ? `${rooms} Rooms` : '—'),
     basement_display: basementDisp || (basementCount !== null && basementCount > 0 ? `${basementCount} Photo${basementCount !== 1 ? 's' : ''}` : '—'),
-    gla_display: '—'
+    gla_display: '—',
+    photos_by_category: {
+      bedrooms: bedroomPhotos,
+      bathrooms: bathroomPhotos,
+      total_rooms: totalRoomPhotos,
+      basement: basementPhotos,
+      below_grade: belowGradePhotos.length > 0 ? belowGradePhotos : basementPhotos
+    }
   };
 };
 
@@ -1725,10 +1876,27 @@ const buildProcessedExhibitsRows = (rawSourceList, mapItem, scanResult, data, al
         if (!usedNums.has(cNum)) {
           const gridComp = getGridComparableData(cNum - 1, `Comp #${cNum}`, '', data, allData, scanResult);
           if (gridComp && gridComp.address && gridComp.address !== '—') {
-            const photoComp = getComparablePhotoData({ gridComp, isRental: false }, cNum - 1, scanResult, allData, data);
+            const parsedAddr = splitFullAddress(gridComp.address);
+            const photoComp = getComparablePhotoData(
+              {
+                gridComp,
+                street: parsedAddr.street || gridComp.address,
+                address: gridComp.address,
+                label: `Comp #${cNum}`,
+                proximity: gridComp.proximity,
+                isRental: false
+              },
+              cNum - 1,
+              scanResult,
+              allData,
+              data
+            );
             deduped.push({
               pinInfo: {
-                street: gridComp.address,
+                street: parsedAddr.street || gridComp.address,
+                city: parsedAddr.city,
+                state: parsedAddr.state,
+                zipcode: parsedAddr.zipcode,
                 address: gridComp.address,
                 proximity: gridComp.proximity,
                 label: `Comp #${cNum}`,
@@ -1740,7 +1908,7 @@ const buildProcessedExhibitsRows = (rawSourceList, mapItem, scanResult, data, al
               isRental: false,
               num: cNum,
               milesVal: 999.0,
-              displayStreet: gridComp.address,
+              displayStreet: parsedAddr.street || gridComp.address,
               badgeLabel: `Comp #${cNum}`
             });
             usedNums.add(cNum);
@@ -1755,10 +1923,27 @@ const buildProcessedExhibitsRows = (rawSourceList, mapItem, scanResult, data, al
         if (!usedNums.has(rNum)) {
           const gridComp = getGridComparableData(rNum - 1, `Rental #${rNum}`, '', data, allData, scanResult);
           if (gridComp && gridComp.address && gridComp.address !== '—') {
-            const photoComp = getComparablePhotoData({ gridComp, isRental: true }, rNum - 1, scanResult, allData, data);
+            const parsedAddr = splitFullAddress(gridComp.address);
+            const photoComp = getComparablePhotoData(
+              {
+                gridComp,
+                street: parsedAddr.street || gridComp.address,
+                address: gridComp.address,
+                label: `Rental #${rNum}`,
+                proximity: gridComp.proximity,
+                isRental: true
+              },
+              rNum - 1,
+              scanResult,
+              allData,
+              data
+            );
             deduped.push({
               pinInfo: {
-                street: gridComp.address,
+                street: parsedAddr.street || gridComp.address,
+                city: parsedAddr.city,
+                state: parsedAddr.state,
+                zipcode: parsedAddr.zipcode,
                 address: gridComp.address,
                 proximity: gridComp.proximity,
                 price: gridComp.sale_price,
@@ -1771,7 +1956,7 @@ const buildProcessedExhibitsRows = (rawSourceList, mapItem, scanResult, data, al
               isRental: true,
               num: rNum,
               milesVal: 999.0,
-              displayStreet: gridComp.address,
+              displayStreet: parsedAddr.street || gridComp.address,
               badgeLabel: `Rental #${rNum}`
             });
             usedNums.add(rNum);
@@ -2173,6 +2358,7 @@ export const MapAndSketchExhibitsSection = ({
   const [copiedKey, setCopiedKey] = useState(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [selectedCompPhotoModal, setSelectedCompPhotoModal] = useState(null);
+  const [selectedRoomPhotosModal, setSelectedRoomPhotosModal] = useState(null);
   const [selectedLocMapIdx, setSelectedLocMapIdx] = useState(null);
   const scannedFileRef = useRef('');
   const initializedReportRef = useRef('');
@@ -3699,6 +3885,12 @@ export const MapAndSketchExhibitsSection = ({
                                             size="small"
                                             sx={{ bgcolor: '#fef9c3', color: '#a16207', fontWeight: 700, border: '1px solid #fde047', fontSize: '0.72rem' }}
                                           />
+                                        ) : compInfo.isSynthesized && safeGridComp.address !== '—' ? (
+                                          <Chip
+                                            label="Grid Only"
+                                            size="small"
+                                            sx={{ bgcolor: '#e0f2fe', color: '#0369a1', fontWeight: 700, border: '1px solid #bae6fd', fontSize: '0.72rem' }}
+                                          />
                                         ) : (
                                           <Chip
                                             label={safeGridComp.matchLabel || 'Not in Grid'}
@@ -4090,7 +4282,7 @@ export const MapAndSketchExhibitsSection = ({
                           {(() => {
                             const impCounts = getImprovementsRoomCounts(data, allData);
                             const gridCounts = getSalesGridSubjectRoomCounts(data, allData);
-                            const photoCounts = getPhotoRoomCounts(data, allData);
+                            const photoCounts = getPhotoRoomCounts(data, allData, scanResult);
                             const sketchGLA = getSketchGLA(sketchItem);
 
                             const parseRoomNum = (val) => {
@@ -4292,6 +4484,7 @@ export const MapAndSketchExhibitsSection = ({
                                 gridDisplay: gridCounts.bedrooms ? `${gridCounts.bedrooms} Bedrooms` : '—',
                                 photoDisplay: photoCounts.bedroom_display || (photoCounts.bedroom_count ? `${photoCounts.bedroom_count} Bed${photoCounts.bedroom_count !== 1 ? 's' : ''}` : '—'),
                                 photoDetail: 'Photo Addendum Labels',
+                                photos: photoCounts.photos_by_category?.bedrooms || [],
                                 eval: bedEval
                               },
                               {
@@ -4303,6 +4496,7 @@ export const MapAndSketchExhibitsSection = ({
                                 gridDisplay: gridCounts.bathrooms ? `${gridCounts.bathrooms} Bath(s)` : '—',
                                 photoDisplay: photoCounts.bathroom_display || (photoCounts.bathroom_count ? `${photoCounts.bathroom_count} Bath(s)` : '—'),
                                 photoDetail: photoCounts.bathroom_detail || 'Full/Half Bath Count',
+                                photos: photoCounts.photos_by_category?.bathrooms || [],
                                 eval: bathEval
                               },
                               {
@@ -4314,6 +4508,7 @@ export const MapAndSketchExhibitsSection = ({
                                 gridDisplay: gridCounts.totalRooms ? `${gridCounts.totalRooms} Rooms` : '—',
                                 photoDisplay: photoCounts.total_room_display || (photoCounts.total_room_count ? `${photoCounts.total_room_count} Rooms` : '—'),
                                 photoDetail: '(Bedrooms + Living + Dining + Kitchen)',
+                                photos: photoCounts.photos_by_category?.total_rooms || [],
                                 eval: totEval
                               },
                               {
@@ -4327,6 +4522,7 @@ export const MapAndSketchExhibitsSection = ({
                                 gridDetail: gridBsmtDetail,
                                 photoDisplay: photoCounts.basement_display || '—',
                                 photoDetail: 'Photo Addendum Labels',
+                                photos: photoCounts.photos_by_category?.basement || [],
                                 eval: bsmtEval
                               },
                               ...(hasBasementInReport ? [{
@@ -4340,6 +4536,7 @@ export const MapAndSketchExhibitsSection = ({
                                 gridDetail: gridBgDisp.detail || 'Grid Rooms Below Grade',
                                 photoDisplay: photoBgDisp ? photoBgDisp.main : (photoCounts.basement_display || '—'),
                                 photoDetail: photoBgDisp ? `${photoBgDisp.detail}${photoCounts.basement_display && photoCounts.basement_display !== '—' ? ` (${photoCounts.basement_display})` : ''}` : 'Photo Addendum Labels',
+                                photos: photoCounts.photos_by_category?.below_grade || [],
                                 eval: belowGradeEval
                               }] : [])
                             ];
@@ -4429,13 +4626,65 @@ export const MapAndSketchExhibitsSection = ({
                                             </Typography>
                                           </TableCell>
                                           <TableCell sx={{ verticalAlign: 'middle' }}>
-                                            <Typography variant="body2" sx={{ fontWeight: 600, color: '#334155' }}>
-                                              {r.photoDisplay}
-                                            </Typography>
-                                            {r.photoDetail && (
-                                              <Typography variant="caption" sx={{ color: '#94a3b8', fontSize: '0.68rem', display: 'block' }}>
-                                                {r.photoDetail}
-                                              </Typography>
+                                            {r.metric !== 'Gross Living Area (GLA)' && r.photoDisplay && r.photoDisplay !== '—' ? (
+                                              <Tooltip title={r.photos?.length > 0 ? `Click to view ${r.photos.length} ${r.metric} photo${r.photos.length !== 1 ? 's' : ''}` : `Click to view ${r.metric} photos`} arrow>
+                                                <Box
+                                                  role="button"
+                                                  tabIndex={0}
+                                                  onClick={() => setSelectedRoomPhotosModal({
+                                                    title: r.metric,
+                                                    subtitle: r.photoDisplay,
+                                                    photos: r.photos || []
+                                                  })}
+                                                  onKeyDown={(e) => {
+                                                    if (e.key === 'Enter' || e.key === ' ') {
+                                                      e.preventDefault();
+                                                      setSelectedRoomPhotosModal({
+                                                        title: r.metric,
+                                                        subtitle: r.photoDisplay,
+                                                        photos: r.photos || []
+                                                      });
+                                                    }
+                                                  }}
+                                                  sx={{
+                                                    display: 'inline-flex',
+                                                    flexDirection: 'column',
+                                                    cursor: 'pointer',
+                                                    px: 1,
+                                                    py: 0.5,
+                                                    ml: -1,
+                                                    borderRadius: 1.5,
+                                                    transition: 'all 0.15s ease',
+                                                    '&:hover': {
+                                                      bgcolor: '#eef2ff',
+                                                      boxShadow: 'inset 0 0 0 1px #c7d2fe'
+                                                    }
+                                                  }}
+                                                >
+                                                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6 }}>
+                                                    <Typography variant="body2" sx={{ fontWeight: 700, color: '#4338ca', textDecoration: 'underline', textDecorationStyle: 'dotted', textUnderlineOffset: '3px' }}>
+                                                      {r.photoDisplay}
+                                                    </Typography>
+                                                    <PhotoLibraryIcon sx={{ fontSize: 14, color: '#6366f1' }} />
+                                                  </Box>
+                                                  {r.photoDetail && (
+                                                    <Typography variant="caption" sx={{ color: '#64748b', fontSize: '0.68rem', display: 'block' }}>
+                                                      {r.photoDetail}
+                                                    </Typography>
+                                                  )}
+                                                </Box>
+                                              </Tooltip>
+                                            ) : (
+                                              <>
+                                                <Typography variant="body2" sx={{ fontWeight: 600, color: '#334155' }}>
+                                                  {r.photoDisplay}
+                                                </Typography>
+                                                {r.photoDetail && (
+                                                  <Typography variant="caption" sx={{ color: '#94a3b8', fontSize: '0.68rem', display: 'block' }}>
+                                                    {r.photoDetail}
+                                                  </Typography>
+                                                )}
+                                              </>
                                             )}
                                           </TableCell>
                                           <TableCell sx={{ verticalAlign: 'middle' }}>
@@ -5323,6 +5572,168 @@ export const MapAndSketchExhibitsSection = ({
           )}
         </Stack>
       )}
+
+      {/* Room Count Photo Addendum Gallery Dialog (Moveable Frame) */}
+      <Dialog
+        open={Boolean(selectedRoomPhotosModal)}
+        onClose={() => setSelectedRoomPhotosModal(null)}
+        maxWidth="md"
+        fullWidth
+        PaperComponent={DraggableDialogPaper}
+        aria-labelledby="draggable-dialog-title-room-photos"
+        disableEnforceFocus
+        PaperProps={{ sx: { borderRadius: 3, overflow: 'hidden' } }}
+      >
+        <DialogTitle
+          id="draggable-dialog-title-room-photos"
+          component="div"
+          sx={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            cursor: 'grab',
+            userSelect: 'none',
+            bgcolor: '#0f172a',
+            color: '#fff',
+            py: 1.5,
+            px: 2.5,
+            borderBottom: '1px solid rgba(255, 255, 255, 0.1)',
+            '&:active': { cursor: 'grabbing' },
+          }}
+        >
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+            <Tooltip title="Moveable Frame: Click and drag anywhere on this title bar to move this window">
+              <OpenWithIcon sx={{ fontSize: 20, color: '#38bdf8', cursor: 'grab' }} />
+            </Tooltip>
+            <PhotoLibraryIcon sx={{ fontSize: 20, color: '#818cf8' }} />
+            <Typography component="span" variant="subtitle1" sx={{ fontWeight: 700, color: '#f8fafc' }}>
+              {selectedRoomPhotosModal?.title} — Photo Addendum
+            </Typography>
+            <Chip
+              label={`${selectedRoomPhotosModal?.photos?.length || 0} Photo${(selectedRoomPhotosModal?.photos?.length || 0) !== 1 ? 's' : ''}`}
+              size="small"
+              sx={{
+                bgcolor: 'rgba(129, 140, 248, 0.2)',
+                color: '#c7d2fe',
+                border: '1px solid rgba(129, 140, 248, 0.4)',
+                fontWeight: 700,
+                fontSize: '0.72rem'
+              }}
+            />
+          </Box>
+          <IconButton
+            size="small"
+            onClick={() => setSelectedRoomPhotosModal(null)}
+            sx={{ color: '#94a3b8', '&:hover': { color: '#ef4444', bgcolor: 'rgba(239, 68, 68, 0.15)' } }}
+          >
+            <CloseIcon fontSize="small" />
+          </IconButton>
+        </DialogTitle>
+        <DialogContent sx={{ p: 2.5, bgcolor: '#f8fafc', maxHeight: '75vh', overflowY: 'auto' }}>
+          {selectedRoomPhotosModal?.photos?.length > 0 ? (
+            <Grid container spacing={2}>
+              {selectedRoomPhotosModal.photos.map((photo, idx) => {
+                const rawSrc = photo?.base64_preview || photo?.thumbnail || photo?.image_preview || photo?.image_data || photo?.image_url || photo?.url || '';
+                const imgSrc = rawSrc && !rawSrc.startsWith('data:') && !rawSrc.startsWith('http') && !rawSrc.startsWith('/') ? `data:image/jpeg;base64,${rawSrc}` : rawSrc;
+                const label = photo?.caption || photo?.title || photo?.original_label || photo?.label || `Photo ${idx + 1}`;
+                return (
+                  <Grid key={idx} size={{ xs: 12, sm: 6, md: 4 }}>
+                    <Card
+                      variant="outlined"
+                      sx={{
+                        borderRadius: 2,
+                        overflow: 'hidden',
+                        bgcolor: '#ffffff',
+                        borderColor: '#e2e8f0',
+                        height: '100%',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        transition: 'transform 0.15s ease, box-shadow 0.15s ease',
+                        '&:hover': {
+                          transform: 'translateY(-2px)',
+                          boxShadow: '0 6px 16px rgba(15, 23, 42, 0.1)'
+                        }
+                      }}
+                    >
+                      <Box
+                        onClick={() => {
+                          if (imgSrc) {
+                            setPreviewImage(imgSrc);
+                            setRotation(0);
+                          }
+                        }}
+                        sx={{
+                          position: 'relative',
+                          height: 180,
+                          bgcolor: '#0f172a',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: imgSrc ? 'pointer' : 'default',
+                          overflow: 'hidden'
+                        }}
+                      >
+                        {imgSrc ? (
+                          <>
+                            <img
+                              src={imgSrc}
+                              alt={label}
+                              style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                            />
+                            <Tooltip title="Expand Full Resolution" arrow>
+                              <IconButton
+                                size="small"
+                                sx={{
+                                  position: 'absolute',
+                                  top: 6,
+                                  right: 6,
+                                  bgcolor: 'rgba(15, 23, 42, 0.72)',
+                                  color: '#fff',
+                                  '&:hover': { bgcolor: 'rgba(15, 23, 42, 0.9)' }
+                                }}
+                              >
+                                <FullscreenIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                          </>
+                        ) : (
+                          <Typography variant="caption" sx={{ color: '#94a3b8' }}>
+                            No image preview available
+                          </Typography>
+                        )}
+                      </Box>
+                      <CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}>
+                        <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', lineHeight: 1.3 }}>
+                          {label}
+                        </Typography>
+                        <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 0.75 }}>
+                          <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 600 }}>
+                            {photo?.page ? `Page ${photo.page}` : 'Photo Addendum'}
+                          </Typography>
+                          {imgSrc && (
+                            <Typography
+                              variant="caption"
+                              onClick={() => {
+                                setPreviewImage(imgSrc);
+                                setRotation(0);
+                              }}
+                              sx={{ color: '#4338ca', fontWeight: 700, cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
+                            >
+                              Zoom
+                            </Typography>
+                          )}
+                        </Stack>
+                      </CardContent>
+                    </Card>
+                  </Grid>
+                );
+              })}
+            </Grid>
+          ) : (
+            <Alert severity="info">No photos found for this category.</Alert>
+          )}
+        </DialogContent>
+      </Dialog>
 
       {/* Modal Zoom & Rotate Dialog (Moveable Frame) */}
       <Dialog

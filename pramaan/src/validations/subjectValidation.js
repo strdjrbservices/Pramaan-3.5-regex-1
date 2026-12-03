@@ -53,9 +53,20 @@ export const checkSubjectFieldsNotBlank = (field, text) => {
 };
 
 export const checkAssignmentTypeConsistency = (field, text, data) => {
-    if (field !== 'Assignment Type') return null;
+    if (field !== 'Assignment Type' && field !== 'Assignment Reason') return null;
 
-    const assignmentType = String(text || data?.['Assignment Type'] || data?.Subject?.['Assignment Type'] || data?.CONTRACT?.['Assignment Type'] || '').trim().toLowerCase();
+    const assignmentType = String(
+        text ||
+        data?.['Assignment Type'] ||
+        data?.['Assignment Reason'] ||
+        data?.SUMMARY?.['Assignment Reason'] ||
+        data?.ASSIGNMENT?.['Assignment Reason'] ||
+        data?.Subject?.['Assignment Type'] ||
+        data?.Subject?.['Assignment Reason'] ||
+        data?.CONTRACT?.['Assignment Type'] ||
+        data?.CONTRACT?.['Assignment Reason'] ||
+        ''
+    ).trim().toLowerCase();
     const contractData = data?.CONTRACT || {};
 
     if (assignmentType.includes('purchase')) {
@@ -103,7 +114,7 @@ export const checkAssignmentTypeConsistency = (field, text, data) => {
         return { isError: true, message: `need to find the comment` };
     }
 
-    return { isError: true, message: `Assignment Type is required or invalid.` };
+    return { isError: true, message: `Assignment Type / Assignment Reason is required or invalid.` };
 };
 export const checkRETaxes = (field, text) => {
     if (field !== 'R.E. Taxes $') return null;

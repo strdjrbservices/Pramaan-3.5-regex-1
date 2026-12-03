@@ -556,7 +556,7 @@ const SalesComparisonSection = ({
                       </TableCell>
                       {comparableSales.map((sale, cidx) => {
                         const compObj = getCompData(sale);
-                        const asp = compObj['Adjusted Sale Price of Comparable'] || compObj['Adjusted Sale Price of Comparable $'] || compObj['Adjusted Sale Price'] || '';
+                        const asp = compObj['Adjusted Sale Price of Comparable'] || compObj['Adjusted Sale Price of Comparable $'] || compObj['Adjusted Sale Price'] || compObj['Adjusted Price'] || compObj['Adjusted Price $'] || '';
                         const aspData = getPctData(asp);
 
                         return (

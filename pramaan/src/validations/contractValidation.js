@@ -3,11 +3,33 @@ import { parseStandardDate } from './appraiserLenderValidation';
 
 export const getAssignmentType = (data) => {
     if (!data) return '';
-    const raw = data['Assignment Type'] || data?.Subject?.['Assignment Type'] || data?.CONTRACT?.['Assignment Type'] || data?.data?.['Assignment Type'] || '';
+    const raw =
+        data['Assignment Type'] ||
+        data['Assignment Reason'] ||
+        data?.SUMMARY?.['Assignment Type'] ||
+        data?.SUMMARY?.['Assignment Reason'] ||
+        data?.Summary?.['Assignment Type'] ||
+        data?.Summary?.['Assignment Reason'] ||
+        data?.ASSIGNMENT?.['Assignment Type'] ||
+        data?.ASSIGNMENT?.['Assignment Reason'] ||
+        data?.Subject?.['Assignment Type'] ||
+        data?.Subject?.['Assignment Reason'] ||
+        data?.CONTRACT?.['Assignment Type'] ||
+        data?.CONTRACT?.['Assignment Reason'] ||
+        data?.data?.['Assignment Type'] ||
+        data?.data?.['Assignment Reason'] ||
+        '';
     return String(raw).trim();
 };
 
-export const checkContractFieldsMandatory = (field, text, data, fieldPath) => {
+const isComparableSaleContext = (fieldPath, saleName, data) => Boolean(
+    (saleName && /^(?:COMPARABLE|COMP)/i.test(String(saleName))) ||
+    (typeof data === 'string' && /^(?:COMPARABLE|COMP)/i.test(data)) ||
+    (Array.isArray(fieldPath) && fieldPath.some(p => /^(?:COMPARABLE|COMP)/i.test(String(p))))
+);
+
+export const checkContractFieldsMandatory = (field, text, data, fieldPath, saleName) => {
+    if (isComparableSaleContext(fieldPath, saleName, data) || !data || typeof data !== 'object') return null;
     if (fieldPath && fieldPath[0] !== 'CONTRACT' && fieldPath[0] !== 'Subject') return null;
 
     const assignmentType = getAssignmentType(data).toLowerCase();
@@ -35,11 +57,11 @@ export const checkContractFieldsMandatory = (field, text, data, fieldPath) => {
         return { isError: true, message: `need to find the comment` };
     }
 
-    return { isError: true, message: `Assignment Type is required or invalid.` };
+    return { isError: true, message: `Assignment Type / Assignment Reason is required or invalid.` };
 };
 
-export const checkContractAnalysisConsistency = (field, text, data) => {
-    if (!data) return null;
+export const checkContractAnalysisConsistency = (field, text, data, fieldPath, saleName) => {
+    if (isComparableSaleContext(fieldPath, saleName, data) || !data || typeof data !== 'object') return null;
 
     const assignmentType = getAssignmentType(data).toLowerCase();
 
@@ -292,7 +314,8 @@ export const getAsOfDateStr = (allData, text) => {
     return '';
 };
 
-export const checkContractDateVsAsOfDate = (field, text, data) => {
+export const checkContractDateVsAsOfDate = (field, text, data, fieldPath, saleName) => {
+    if (isComparableSaleContext(fieldPath, saleName, data) || !data || typeof data !== 'object') return null;
     const cleanField = String(field || '').trim().toLowerCase();
     const isContractDateField =
         cleanField === 'date of contract' ||

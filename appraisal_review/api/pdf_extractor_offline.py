@@ -6518,9 +6518,19 @@ def extract_photos_and_captions(doc, pdf_path=None, pages_text: Optional[List[st
                 return True
             return False
 
+        is_rental_header = any(k in header_text for k in [
+            "RENTAL PHOTO", "RENTAL PROPERTY PHOTO", "RENTALS PHOTO",
+            "COMPARABLE RENTAL", "RENTAL COMPARABLE", "RENTAL ADDENDUM", "DLSTRNT"
+        ])
+        is_comp_header = any(k in header_text for k in [
+            "COMPARABLE PHOTO", "COMPARABLE PROPERTY PHOTO", "COMPARABLES PHOTO",
+            "COMPARABLE SALES PHOTO", "ADDITIONAL COMPARABLE", "PICPIX.CR"
+        ])
         is_predominantly_interior = (
-            "INTERIOR" in header_text
-            or any(k in text_upper for k in ["KITCHEN", "BEDROOM", "BATHROOM", "LIVING ROOM", "DINING"])
+            not is_rental_header and not is_comp_header and (
+                "INTERIOR" in header_text
+                or any(k in text_upper for k in ["KITCHEN", "BEDROOM", "BATHROOM", "LIVING ROOM", "DINING"])
+            )
         )
 
         # 3. Dynamic Extraction from Real Placed Images (Handles 3-photo, 6-photo, 9-photo, 12-photo, 15-photo grids!)
@@ -6632,27 +6642,27 @@ def extract_photos_and_captions(doc, pdf_path=None, pages_text: Optional[List[st
 
                 cap_upper = caption_clean.upper()
                 category = "General"
-                if any(k in cap_upper for k in ["FRONT", "REAR", "STREET", "SIDE", "ACROSS STREET", "BEHIND SUBJECT", "DRIVEWAY", "PORCH", "PATIO", "DECK", "YARD", "EXTERIOR"]):
-                    category = "Subject"
-                elif any(k in cap_upper for k in [
+                if any(k in cap_upper for k in [
                     "HUD PLATE", "HUD CERTIFICATION", "HUD CERTIFICATE", "DATA PLATE",
                     "COMPLIANCE CERTIFICATE", "HUD LABEL"
                 ]) or re.search(r'\b(?:HUD\s+PLATE|PLATE\s*[#\d]|HUD\s+CERT(?:IFICATE)?|DATA\s+PLATE)\b', cap_upper):
                     category = "Subject"
                 elif any(k in header_text for k in ["HUD CERTIFICATION", "HUD PLATE", "DATA PLATE", "COMPLIANCE CERTIFICATE"]):
                     category = "Subject"
-                elif any(k in cap_upper for k in ["COMPARABLE", "COMP #", "COMP 1", "COMP 2", "COMP 3", "COMP 4", "COMP 5", "COMP 6"]):
-                    category = "Comparable"
-                elif any(k in cap_upper for k in ["LISTING"]):
-                    category = "Comparable"
-                elif any(k in cap_upper for k in ["RENTAL"]):
+                elif any(k in cap_upper for k in ["RENTAL"]) or is_rental_header:
                     category = "Rental"
+                elif any(k in cap_upper for k in ["COMPARABLE", "COMP #", "COMP 1", "COMP 2", "COMP 3", "COMP 4", "COMP 5", "COMP 6", "LISTING"]) or is_comp_header:
+                    category = "Comparable"
+                elif any(k in cap_upper for k in ["FRONT", "REAR", "STREET", "SIDE", "ACROSS STREET", "BEHIND SUBJECT", "DRIVEWAY", "PORCH", "PATIO", "DECK", "YARD", "EXTERIOR"]):
+                    category = "Subject"
                 elif any(k in cap_upper for k in ["KITCHEN", "BATH", "LIVING", "BEDROOM", "DINING", "GARAGE", "FOYER", "DEN", "UTILITY", "BASEMENT", "ROOM", "HALL", "INTERIOR", "ENTRY", "FAMILY", "CLOSET", "OFFICE", "LAUNDRY"]):
                     category = "Interior"
                 elif is_predominantly_interior:
                     category = "Interior"
                 elif "SUBJECT" in header_text:
                     category = "Subject"
+                elif "RENTAL" in header_text:
+                    category = "Rental"
                 elif "COMPARABLE" in header_text or "LISTING" in header_text:
                     category = "Comparable"
 

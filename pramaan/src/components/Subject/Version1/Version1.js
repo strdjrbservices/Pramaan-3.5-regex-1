@@ -123,6 +123,7 @@ const Version1 = ({
     'Borrower Name',
     'Current Owner of Public Record',
     'Listing Status',
+    'Contract Price',
     'Property Valuation Method',
     'Appraiser Name',
     'Construction Method',
@@ -182,15 +183,15 @@ const Version1 = ({
     { label: "Property Rights Appraised", valueKey: "Property Rights Appraised" },
     { label: "Site Size", valueKey: "Site Size", adjustmentKey: "Site Size Adjustment" },
     { label: "Location", valueKey: "Site Influence (Location)", adjustmentKey: "Location Adjustment" },
-    { label: "View", valueKey: "View" },
+    { label: "View", valueKey: "View", adjustmentKey: "View Adjustment" },
     { label: "Range of View", valueKey: "Range of View" },
     { label: "Year Built", valueKey: "Year Built", adjustmentKey: "Year Built Adjustment" },
     { label: "Construction Method", valueKey: "Construction Method", adjustmentKey: "Construction Method Adjustment" },
     { label: "Heating", valueKey: "Heating", adjustmentKey: "Heating Adjustment" },
     { label: "Amenities", valueKey: "Amenities", adjustmentKey: "Amenities Adjustment" },
     { label: "Bedrooms", valueKey: "Bedrooms", adjustmentKey: "Bedrooms Adjustment" },
-    { label: "Bathrooms - Full", valueKey: "Bathrooms - Full" },
-    { label: "Bathrooms - Half", valueKey: "Bathrooms - Half" },
+    { label: "Bathrooms - Full", valueKey: "Bathrooms - Full", adjustmentKey: "Bathrooms - Full Adjustment" },
+    { label: "Bathrooms - Half", valueKey: "Bathrooms - Half", adjustmentKey: "Bathrooms - Half Adjustment" },
     { label: "GLA / GBA", valueKey: "Finished Area Above Grade", adjustmentKey: "Finished Area Above Grade Adjustment" },
     { label: "Finished Area Below Grade", valueKey: "Finished Area Below Grade", adjustmentKey: "Finished Area Below Grade Adjustment" },
     { label: "Unfinished Area Below Grade", valueKey: "Unfinished Area Below Grade", adjustmentKey: "Unfinished Area Below Grade Adjustment" },
@@ -1402,7 +1403,7 @@ const Version1 = ({
             'Cooperative',
             'Condop'
           ].map(cb => {
-            const isChecked = (data.PROJECT_INFO?.[cb] || data[cb] || '').toLowerCase() === 'yes';
+            const isChecked = (data.PROJECT_INFO?.[cb] || data[cb] || data.SUMMARY?.[cb] || '').toLowerCase() === 'yes';
             return (
               <Box key={cb} sx={{ display: 'flex', alignItems: 'center' }}>
                 <Checkbox
@@ -1417,28 +1418,64 @@ const Version1 = ({
         </Box>
 
         <Box sx={{ p: 2 }}>
-          <Box sx={{ mb: 3 }}>
-            <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 1, color: '#334155' }}>General Project Info</Typography>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '12px 24px' }}>
-              <div style={{ borderBottom: '1px solid #e2e8f0', paddingBottom: '4px' }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 'bold', color: '#64748b', display: 'block' }}>Project Information Data Source</span>
-                <EditableField
-                  fieldPath={['PROJECT_INFO', 'Project Information Data Source']}
-                  value={data.PROJECT_INFO?.['Project Information Data Source'] || data['Project Information Data Source'] || ''}
-                  onDataChange={handleDataChange}
-                  editingField={editingField}
-                  setEditingField={setEditingField}
-                  isEditable={true}
-                  allData={allData}
-                  placeholder="e.g. Builder or Developer"
-                />
+          <Box sx={{ mb: 3, display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 3 }}>
+            <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5, bgcolor: '#fcfcfc' }}>
+              <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 1.5, color: '#334155' }}>General Project Info</Typography>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px 20px' }}>
+                {[
+                  { label: 'Project Name', key: 'Project Name', placeholder: 'e.g. Shadow Lake Village' },
+                  { label: 'Project Information Data Source', key: 'Project Information Data Source', placeholder: 'e.g. Assessor Record, HOA, MLS' },
+                  { label: 'Total Units', key: 'Total Units', placeholder: 'e.g. 35' },
+                  { label: 'Units Sold', key: 'Units Sold', placeholder: 'e.g. 35' },
+                  { label: 'Units for Sale', key: 'Units for Sale', placeholder: 'e.g. 2' },
+                  { label: 'Units Rented', key: 'Units Rented', placeholder: 'e.g. 2' }
+                ].map(item => (
+                  <div key={item.key} style={{ borderBottom: '1px solid #e2e8f0', paddingBottom: '4px' }}>
+                    <span style={{ fontSize: '0.75rem', fontWeight: 'bold', color: '#64748b', display: 'block' }}>{item.label}</span>
+                    <EditableField
+                      fieldPath={['PROJECT_INFO', item.key]}
+                      value={data.PROJECT_INFO?.[item.key] || data[item.key] || ''}
+                      onDataChange={handleDataChange}
+                      editingField={editingField}
+                      setEditingField={setEditingField}
+                      isEditable={true}
+                      allData={allData}
+                      placeholder={item.placeholder}
+                    />
+                  </div>
+                ))}
               </div>
-            </div>
+            </Paper>
+
+            <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.5, bgcolor: '#fcfcfc' }}>
+              <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 1.5, color: '#334155' }}>Project Completeness</Typography>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '12px' }}>
+                {[
+                  { label: 'Are units, common areas, and amenities in project complete?', key: 'Project Complete', placeholder: 'Yes / No' },
+                  { label: 'Converted in Past 3 Years', key: 'Converted in Past 3 Years', placeholder: 'Yes / No' },
+                  { label: 'Ground Rent', key: 'Ground Rent', placeholder: 'Yes / No' }
+                ].map(item => (
+                  <div key={item.key} style={{ borderBottom: '1px solid #e2e8f0', paddingBottom: '4px' }}>
+                    <span style={{ fontSize: '0.75rem', fontWeight: 'bold', color: '#64748b', display: 'block' }}>{item.label}</span>
+                    <EditableField
+                      fieldPath={['PROJECT_INFO', item.key]}
+                      value={data.PROJECT_INFO?.[item.key] || data[item.key] || ''}
+                      onDataChange={handleDataChange}
+                      editingField={editingField}
+                      setEditingField={setEditingField}
+                      isEditable={true}
+                      allData={allData}
+                      placeholder={item.placeholder}
+                    />
+                  </div>
+                ))}
+              </div>
+            </Paper>
           </Box>
 
           <Paper variant="outlined" sx={{ p: 2, mb: 3, borderRadius: 1.5, bgcolor: '#fcfcfc' }}>
             <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 1.5, color: '#1e293b' }}>Mandatory Fees (HOA, PUD, or Co-op)</Typography>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '16px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
               <div style={{ borderBottom: '1px solid #e2e8f0', paddingBottom: '4px' }}>
                 <span style={{ fontSize: '0.75rem', fontWeight: 'bold', color: '#64748b', display: 'block' }}>Monthly Amount</span>
                 <EditableField
@@ -1449,7 +1486,7 @@ const Version1 = ({
                   setEditingField={setEditingField}
                   isEditable={true}
                   allData={allData}
-                  placeholder="e.g. $250"
+                  placeholder="e.g. $500"
                 />
               </div>
               <div style={{ borderBottom: '1px solid #e2e8f0', paddingBottom: '4px' }}>
@@ -1478,6 +1515,19 @@ const Version1 = ({
                   placeholder="e.g. None"
                 />
               </div>
+              <div style={{ borderBottom: '1px solid #e2e8f0', paddingBottom: '4px' }}>
+                <span style={{ fontSize: '0.75rem', fontWeight: 'bold', color: '#64748b', display: 'block' }}>Observed Deficiencies</span>
+                <EditableField
+                  fieldPath={['PROJECT_INFO', 'Observed Deficiencies']}
+                  value={data.PROJECT_INFO?.['Observed Deficiencies'] || data['Observed Deficiencies'] || ''}
+                  onDataChange={handleDataChange}
+                  editingField={editingField}
+                  setEditingField={setEditingField}
+                  isEditable={true}
+                  allData={allData}
+                  placeholder="Yes / No"
+                />
+              </div>
             </div>
           </Paper>
 
@@ -1488,8 +1538,8 @@ const Version1 = ({
             <Table size="small">
               <TableHead>
                 <TableRow sx={{ bgcolor: '#f8fafc' }}>
-                  <TableCell sx={{ fontWeight: 'bold', fontSize: '0.8rem', py: 1, width: '220px' }}>Project Factor</TableCell>
-                  <TableCell sx={{ fontWeight: 'bold', fontSize: '0.8rem', py: 1, width: '120px' }}>Detail</TableCell>
+                  <TableCell sx={{ fontWeight: 'bold', fontSize: '0.8rem', py: 1, width: '240px' }}>Project Factor</TableCell>
+                  <TableCell sx={{ fontWeight: 'bold', fontSize: '0.8rem', py: 1, width: '200px' }}>Detail</TableCell>
                   <TableCell sx={{ fontWeight: 'bold', fontSize: '0.8rem', py: 1, width: '140px' }}>Impact</TableCell>
                   <TableCell sx={{ fontWeight: 'bold', fontSize: '0.8rem', py: 1 }}>Comment</TableCell>
                 </TableRow>
@@ -1497,7 +1547,10 @@ const Version1 = ({
               <TableBody>
                 {[
                   { label: 'Developer/Sponsor in Control', key: 'Developer/Sponsor in Control' },
+                  { label: 'Single Entity Ownership of Multiple Units', key: 'Single Entity Ownership of Multiple Units' },
+                  { label: 'Commercial Space', key: 'Commercial Space' },
                   { label: 'Known Legal Actions', key: 'Known Legal Actions' },
+                  { label: 'Unit Transfer Fees', key: 'Unit Transfer Fees' },
                   { label: 'Unit Special Assessments', key: 'Unit Special Assessments' },
                   { label: 'Unit Tax Abatements or Exemptions', key: 'Unit Tax Abatements or Exemptions' }
                 ].map(factor => {
@@ -1611,12 +1664,12 @@ const Version1 = ({
             Prior sales and/or transfers of the subject property (minimum 3 year look back)
           </Typography>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px 24px', marginBottom: '20px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px 24px', marginBottom: '16px' }}>
             <div style={{ borderBottom: '1px solid #e0e0e0', paddingBottom: '4px' }}>
               <span style={{ fontSize: '0.75rem', fontWeight: 'bold', color: '#666', display: 'block' }}>Prior Sales or Transfers</span>
               <EditableField
                 fieldPath={['Prior Sales or Transfers']}
-                value={data['Prior Sales or Transfers'] || ''}
+                value={data.PRIOR_SALE_HISTORY?.['Prior Sales or Transfers'] || data['Prior Sales or Transfers'] || ''}
                 onDataChange={handleDataChange}
                 editingField={editingField}
                 setEditingField={setEditingField}
@@ -1628,7 +1681,7 @@ const Version1 = ({
               <span style={{ fontSize: '0.75rem', fontWeight: 'bold', color: '#666', display: 'block' }}>Data Source</span>
               <EditableField
                 fieldPath={['Subject Transfer History Data Source']}
-                value={data['Subject Transfer History Data Source'] || ''}
+                value={data.PRIOR_SALE_HISTORY?.['Subject Transfer History Data Source'] || data['Subject Transfer History Data Source'] || ''}
                 onDataChange={handleDataChange}
                 editingField={editingField}
                 setEditingField={setEditingField}
@@ -1638,11 +1691,40 @@ const Version1 = ({
             </div>
           </div>
 
+          <TableContainer component={Paper} variant="outlined" sx={{ mb: 3, borderRadius: 1, overflow: 'hidden' }}>
+            <Table size="small">
+              <TableHead>
+                <TableRow sx={{ bgcolor: '#fafafa' }}>
+                  <TableCell sx={{ fontWeight: 'bold', fontSize: '0.8rem', py: 1 }}>Transfer Terms</TableCell>
+                  <TableCell sx={{ fontWeight: 'bold', fontSize: '0.8rem', py: 1 }}>Date</TableCell>
+                  <TableCell sx={{ fontWeight: 'bold', fontSize: '0.8rem', py: 1 }}>Amount</TableCell>
+                  <TableCell sx={{ fontWeight: 'bold', fontSize: '0.8rem', py: 1 }}>Data Source</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                <TableRow hover>
+                  <TableCell sx={{ py: 0.5 }}>
+                    <EditableField fieldPath={['Subject Transfer Terms']} value={data.PRIOR_SALE_HISTORY?.['Subject Transfer Terms'] || data['Subject Transfer Terms'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} />
+                  </TableCell>
+                  <TableCell sx={{ py: 0.5 }}>
+                    <EditableField fieldPath={['Subject Transfer Date']} value={data.PRIOR_SALE_HISTORY?.['Subject Transfer Date'] || data['Subject Transfer Date'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} />
+                  </TableCell>
+                  <TableCell sx={{ py: 0.5 }}>
+                    <EditableField fieldPath={['Subject Transfer Amount']} value={data.PRIOR_SALE_HISTORY?.['Subject Transfer Amount'] || data['Subject Transfer Amount'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} />
+                  </TableCell>
+                  <TableCell sx={{ py: 0.5 }}>
+                    <EditableField fieldPath={['Subject Transfer History Data Source']} value={data.PRIOR_SALE_HISTORY?.['Subject Transfer History Data Source'] || data['Subject Transfer History Data Source'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} />
+                  </TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
+          </TableContainer>
+
           <Paper variant="outlined" sx={{ p: 2, mb: 4, borderRadius: 1 }}>
             <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 1 }}>Analysis of Prior Sale and Transfer History of Subject Property</Typography>
             <EditableField
               fieldPath={['Analysis of Prior Sale and Transfer History of Subject Property']}
-              value={data['Analysis of Prior Sale and Transfer History of Subject Property'] || ''}
+              value={data.PRIOR_SALE_HISTORY?.['Analysis of Prior Sale and Transfer History of Subject Property'] || data['Analysis of Prior Sale and Transfer History of Subject Property'] || ''}
               onDataChange={handleDataChange}
               editingField={editingField}
               setEditingField={setEditingField}
@@ -1674,7 +1756,20 @@ const Version1 = ({
                 </TableRow>
               </TableHead>
               <TableBody>
-                {[1, 2, 3].map(idx => {
+                {(() => {
+                  let maxComp = 3;
+                  for (let i = 4; i <= 10; i++) {
+                    if (
+                      data.PRIOR_SALE_HISTORY?.[`Comparable ${i} Transfer Terms`] !== undefined ||
+                      data[`Comparable ${i} Transfer Terms`] !== undefined ||
+                      data.SALES_GRID?.[`Comp${i}`] ||
+                      data[`Comparable ${i}`]
+                    ) {
+                      maxComp = i;
+                    }
+                  }
+                  return Array.from({ length: maxComp }, (_, i) => i + 1);
+                })().map(idx => {
                   const termsKey = `Comparable ${idx} Transfer Terms`;
                   const dateKey = `Comparable ${idx} Transfer Date`;
                   const amountKey = `Comparable ${idx} Transfer Amount`;
@@ -1684,16 +1779,16 @@ const Version1 = ({
                     <TableRow key={idx} hover>
                       <TableCell sx={{ py: 0.5, textAlign: 'center', fontWeight: 'bold' }}>{idx}</TableCell>
                       <TableCell sx={{ py: 0.5 }}>
-                        <EditableField fieldPath={[termsKey]} value={data[termsKey] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} showBlankValidation={extractionAttempted} />
+                        <EditableField fieldPath={[termsKey]} value={data.PRIOR_SALE_HISTORY?.[termsKey] ?? data[termsKey] ?? ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} showBlankValidation={extractionAttempted} />
                       </TableCell>
                       <TableCell sx={{ py: 0.5 }}>
-                        <EditableField fieldPath={[dateKey]} value={data[dateKey] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} showBlankValidation={extractionAttempted} />
+                        <EditableField fieldPath={[dateKey]} value={data.PRIOR_SALE_HISTORY?.[dateKey] ?? data[dateKey] ?? ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} showBlankValidation={extractionAttempted} />
                       </TableCell>
                       <TableCell sx={{ py: 0.5 }}>
-                        <EditableField fieldPath={[amountKey]} value={data[amountKey] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} showBlankValidation={extractionAttempted} />
+                        <EditableField fieldPath={[amountKey]} value={data.PRIOR_SALE_HISTORY?.[amountKey] ?? data[amountKey] ?? ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} showBlankValidation={extractionAttempted} />
                       </TableCell>
                       <TableCell sx={{ py: 0.5 }}>
-                        <EditableField fieldPath={[dsKey]} value={data[dsKey] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} showBlankValidation={extractionAttempted} />
+                        <EditableField fieldPath={[dsKey]} value={data.PRIOR_SALE_HISTORY?.[dsKey] ?? data[dsKey] ?? ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} showBlankValidation={extractionAttempted} />
                       </TableCell>
                     </TableRow>
                   );

@@ -15,6 +15,8 @@ import json
 import io
 import hashlib
 import argparse
+import zipfile
+import tempfile
 from typing import Dict, Any, List, Optional, Union, Tuple
 from difflib import SequenceMatcher
 import xml.etree.ElementTree as ET
@@ -1272,14 +1274,62 @@ def extract_appraisal_source(path: str) -> Dict[str, Any]:
       - MISMO 3.x XML (<SalesContractAmount>, <SalesContractDate>, <PARTY>, <AddressLineText>)
       - Fannie Mae / Freddie Mac URAR PDF Form 1004, 1025, 1073, UAD 3.6
     """
+    if path.lower().endswith(".zip") and os.path.exists(path):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            xml_member_path = None
+            pdf_member_path = None
+            with zipfile.ZipFile(path, "r") as zf:
+                for member in zf.namelist():
+                    low = member.lower()
+                    if low.endswith(".xml") and not xml_member_path:
+                        xml_member_path = zf.extract(member, tmp_dir)
+                    elif low.endswith(".pdf") and not pdf_member_path:
+                        pdf_member_path = zf.extract(member, tmp_dir)
+            if xml_member_path:
+                return extract_appraisal_source(xml_member_path)
+            if pdf_member_path:
+                return extract_appraisal_source(pdf_member_path)
+
     is_xml = path.lower().endswith(".xml")
-    if not is_xml and os.path.exists(path):
+    header_sample = b""
+    if os.path.exists(path):
         with open(path, "rb") as f:
-            header_sample = f.read(200)
-            if b"<?xml" in header_sample or b"<VALUATION_RESPONSE" in header_sample:
-                is_xml = True
+            header_sample = f.read(1024)
+        if not is_xml and (b"<?xml" in header_sample or b"<VALUATION_RESPONSE" in header_sample):
+            is_xml = True
 
     if is_xml:
+        # Check if UAD 3.6 XML (<VALUATION_RESPONSE> or MISMO 3.x) -> delegate to uad36_extractor
+        if b"VALUATION_RESPONSE" in header_sample or b"mismo.org/residential/2009/schemas" in header_sample:
+            try:
+                try:
+                    from .uad36_extractor import extract_fields_from_uad36_xml
+                except ImportError:
+                    from uad36_extractor import extract_fields_from_uad36_xml  # type: ignore
+                u_res = extract_fields_from_uad36_xml(path, extract_images=False)
+                u_fields = u_res.get("fields", {}) if isinstance(u_res, dict) else {}
+                u_subj = u_fields.get("SUBJECT", {})
+                if u_subj:
+                    u_price = clean_currency(u_subj.get("Contract Price"))
+                    u_raw_date = str(u_subj.get("Contract Date") or "").strip() or None
+                    u_date = parse_date_to_iso(u_raw_date) if u_raw_date else None
+                    u_conc = clean_currency(u_subj.get("Sales Concessions"))
+                    u_owner = str(u_subj.get("Current Owner of Public Record") or "").strip() or None
+                    u_borrower = str(u_subj.get("Borrower Name") or "").strip() or None
+                    u_addr = str(u_subj.get("Physical Address") or "").strip() or None
+                    if u_price is not None or u_date or u_addr or u_borrower:
+                        return {
+                            "price": u_price,
+                            "date": u_date,
+                            "raw_date": u_raw_date or u_date,
+                            "concessions": u_conc,
+                            "owner_of_record": u_owner,
+                            "borrower": u_borrower,
+                            "property_address": u_addr,
+                        }
+            except Exception:
+                pass
+
         tree = ET.parse(path)
         root = tree.getroot()
 

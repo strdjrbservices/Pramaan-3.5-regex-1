@@ -1066,7 +1066,7 @@ def extract_eo_copy_data(page, p_no: int, use_ocr: bool = True, appraiser_hint: 
     if use_ocr and needs_ocr and len(page.get_images()) > 0:
         ocr_boxes = []
         try:
-            pix = page.get_pixmap(dpi=200, colorspace=pymupdf.csRGB)
+            pix = page.get_pixmap(dpi=250, colorspace=pymupdf.csRGB)
             ocr_boxes = _run_ocr_boxes(_pixmap_to_numpy(pix))
             if ocr_boxes:
                 spatial_ocr_text = _reconstruct_lines_from_ocr_boxes(ocr_boxes)

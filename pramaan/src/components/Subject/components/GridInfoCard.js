@@ -8557,6 +8557,148 @@ const isNoneChecked = (
 
       </div>
 
+      {id === 'certifications' && (() => {
+        const allPhotos = allData?.extracted_photos || allData?.EXTRACTED_PHOTOS || data?.extracted_photos || data?.EXTRACTED_PHOTOS || [];
+        const eoPhoto = allPhotos.find(p => p?.category === 'E&O Insurance' || /e\s*&\s*o|errors\s*(?:&|and)\s*omissions/i.test(p?.caption || '')) || null;
+        const eoObj = [
+          data?.EO, data?.eo_data, allData?.EO, allData?.eo_data,
+          allData?.clean_data?.EO, allData?.clean_data?.eo_data, eoPhoto?.eo_data
+        ].find(o => o && typeof o === 'object' && !Array.isArray(o)) || {};
+        const getEoVal = (...keys) => {
+          for (const k of keys) {
+            const v = eoObj?.[k] || eoPhoto?.eo_data?.[k] || data?.[k] || allData?.CERTIFICATION?.[k] || allData?.[k];
+            if (v && typeof v === 'string' && v.trim()) return v.trim();
+          }
+          return '';
+        };
+        const eoImgSrc = eoPhoto?.base64_preview || eoObj?.base64_preview || '';
+        const eoPageNum = getEoVal('E&O Page', 'Page') || eoPhoto?.page || '';
+        const isEoPresent = String(data?.['E&O'] || allData?.['E&O'] || allData?.CERTIFICATION?.['E&O'] || '').toLowerCase().includes('present') ||
+          String(data?.['E&O Attached'] || allData?.['E&O Attached'] || '').toLowerCase() === 'yes' ||
+          Boolean(data?.has_eo || allData?.has_eo || eoObj?.has_eo || eoImgSrc);
+
+        const invoiceInfo = data?.INVOICE || data?.Invoice || data?.invoice_data || allData?.INVOICE || allData?.Invoice || allData?.invoice_data || {};
+        const invAttachedVal = data?.['Invoice Attached'] ?? data?.['Invoice Present'] ?? allData?.['Invoice Attached'] ?? allData?.['Invoice Present'] ?? '';
+        const invoicePhoto = allPhotos.find(p => p?.category === 'Invoice' || /invoice\s*copy|appraisal\s*invoice/i.test(p?.caption || '')) || null;
+        const invoiceImgSrc = invoicePhoto?.base64_preview || invoiceInfo?.base64_preview || '';
+        const hasInvoice = invAttachedVal === 'Yes' || Boolean(data?.has_invoice || allData?.has_invoice || invoiceImgSrc || invoiceInfo?.['Invoice Number'] || invoiceInfo?.['Invoice Total']);
+
+        if (!isEoPresent && !hasInvoice) return null;
+
+        return (
+          <div style={{ padding: '0 16px 16px 16px' }}>
+            {isEoPresent && (
+              <div style={{ marginTop: '12px', border: '1.5px solid #059669', borderRadius: '8px', backgroundColor: '#f8fafc', overflow: 'hidden' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 16px', backgroundColor: '#ecfdf5', borderBottom: '1px solid #a7f3d0' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <VerifiedUserIcon sx={{ color: '#059669', fontSize: '1.25rem' }} />
+                    <span style={{ fontWeight: 700, fontSize: '0.95rem', color: '#065f46' }}>E&O Insurance Certificate Details & Copy</span>
+                    {eoPageNum && <Chip size="small" label={`Page ${eoPageNum}`} sx={{ height: '20px', fontSize: '0.72rem', fontWeight: 600, backgroundColor: '#059669', color: '#fff' }} />}
+                  </div>
+                  <Chip size="small" label="Present" sx={{ height: '22px', fontSize: '0.72rem', fontWeight: 700, backgroundColor: '#d1fae5', color: '#065f46', border: '1px solid #6ee7b7' }} />
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', padding: '16px', alignItems: 'flex-start' }}>
+                  <div style={{ flex: '1 1 320px', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: '10px' }}>
+                    {[
+                      { label: 'Policy Number', val: getEoVal('E&O Insurance', 'Policy Number', 'Certificate Number', 'Policy #') },
+                      { label: 'Insurance Carrier', val: getEoVal('E&O Carrier', 'Insurance Carrier', 'Carrier') },
+                      { label: 'Policy Period From', val: getEoVal('Policy Period From', 'Effective Date', 'Inception Date') },
+                      { label: 'Policy Period To', val: getEoVal('Policy Period To', 'Expiration Date') },
+                      { label: 'Insured Name', val: getEoVal('E&O Insured', 'Insured Name') },
+                      { label: 'Limit of Liability', val: getEoVal('E&O Limit', 'Limit of Liability', 'Limits') },
+                      { label: 'Deductible', val: getEoVal('E&O Deductible', 'Deductible') },
+                    ].filter(item => item.val).map((item, idx) => (
+                      <div key={idx} style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '6px', padding: '8px 10px' }}>
+                        <div style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>{item.label}</div>
+                        <div style={{ fontSize: '0.86rem', color: '#0f172a', fontWeight: 700, marginTop: '2px' }}>{item.val}</div>
+                      </div>
+                    ))}
+                  </div>
+                  {eoImgSrc && (
+                    <div
+                      onClick={() => setEoModalOpen(true)}
+                      title="Click to view full-resolution E&O Insurance certificate"
+                      style={{ width: '240px', cursor: 'pointer', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '6px', backgroundColor: '#ffffff', display: 'flex', flexDirection: 'column', alignItems: 'center' }}
+                    >
+                      <img src={eoImgSrc} alt="E&O Insurance Certificate" style={{ width: '100%', maxHeight: '180px', objectFit: 'contain', borderRadius: '4px' }} />
+                      <div style={{ marginTop: '6px', display: 'flex', alignItems: 'center', gap: '4px', color: '#059669', fontSize: '0.78rem', fontWeight: 600 }}>
+                        <ZoomInIcon sx={{ fontSize: '1rem' }} />
+                        <span>View Full Resolution</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {hasInvoice && (
+              <div style={{ marginTop: '16px', border: '1.5px solid #0284c7', borderRadius: '8px', backgroundColor: '#f8fafc', overflow: 'hidden' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 16px', backgroundColor: '#e0f2fe', borderBottom: '1px solid #bae6fd' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <ReceiptIcon sx={{ color: '#0369a1', fontSize: '1.25rem' }} />
+                    <span style={{ fontWeight: 700, fontSize: '0.95rem', color: '#0c4a6e' }}>Appraisal Invoice Details & Copy</span>
+                    {invoiceInfo?.['Invoice Page'] && <Chip size="small" label={`Page ${invoiceInfo['Invoice Page']}`} sx={{ height: '20px', fontSize: '0.72rem', fontWeight: 600, backgroundColor: '#0284c7', color: '#fff' }} />}
+                  </div>
+                  <Chip size="small" label="Attached" sx={{ height: '22px', fontSize: '0.72rem', fontWeight: 700, backgroundColor: '#bae6fd', color: '#0369a1' }} />
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', padding: '16px', alignItems: 'flex-start' }}>
+                  <div style={{ flex: '1 1 320px', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: '10px' }}>
+                    {[
+                      { label: 'Invoice Number', val: invoiceInfo?.['Invoice Number'] },
+                      { label: 'Invoice Date', val: invoiceInfo?.['Invoice Date'] },
+                      { label: 'Invoice Total', val: invoiceInfo?.['Invoice Total'] },
+                      { label: 'Billed To', val: invoiceInfo?.['Billed To'] },
+                    ].filter(item => item.val).map((item, idx) => (
+                      <div key={idx} style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '6px', padding: '8px 10px' }}>
+                        <div style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>{item.label}</div>
+                        <div style={{ fontSize: '0.86rem', color: '#0f172a', fontWeight: 700, marginTop: '2px' }}>{item.val}</div>
+                      </div>
+                    ))}
+                  </div>
+                  {invoiceImgSrc && (
+                    <div
+                      onClick={() => setInvoiceModalOpen(true)}
+                      title="Click to view full-resolution Appraisal Invoice"
+                      style={{ width: '240px', cursor: 'pointer', border: '1px solid #cbd5e1', borderRadius: '8px', padding: '6px', backgroundColor: '#ffffff', display: 'flex', flexDirection: 'column', alignItems: 'center' }}
+                    >
+                      <img src={invoiceImgSrc} alt="Appraisal Invoice" style={{ width: '100%', maxHeight: '180px', objectFit: 'contain', borderRadius: '4px' }} />
+                      <div style={{ marginTop: '6px', display: 'flex', alignItems: 'center', gap: '4px', color: '#0284c7', fontSize: '0.78rem', fontWeight: 600 }}>
+                        <ZoomInIcon sx={{ fontSize: '1rem' }} />
+                        <span>View Full Resolution</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {eoModalOpen && eoImgSrc && (
+              <Dialog open={eoModalOpen} onClose={() => setEoModalOpen(false)} maxWidth="lg" fullWidth PaperComponent={DraggableDialogPaper}>
+                <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', py: 1.5, px: 2.5, backgroundColor: '#1e293b', color: '#fff' }}>
+                  <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>E&O Insurance Certificate Copy {eoPageNum ? `(Page ${eoPageNum})` : ''}</Typography>
+                  <IconButton size="small" onClick={() => setEoModalOpen(false)} sx={{ color: '#94a3b8' }}><CloseIcon /></IconButton>
+                </DialogTitle>
+                <DialogContent sx={{ p: 0, backgroundColor: '#020617', minHeight: '500px' }}>
+                  <InteractiveZoomImageViewer src={eoImgSrc} alt="E&O Insurance Certificate Copy" maxHeight="78vh" minHeight="520px" allowRotate={true} />
+                </DialogContent>
+              </Dialog>
+            )}
+
+            {invoiceModalOpen && invoiceImgSrc && (
+              <Dialog open={invoiceModalOpen} onClose={() => setInvoiceModalOpen(false)} maxWidth="lg" fullWidth PaperComponent={DraggableDialogPaper}>
+                <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', py: 1.5, px: 2.5, backgroundColor: '#1e293b', color: '#fff' }}>
+                  <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>Appraisal Invoice Copy</Typography>
+                  <IconButton size="small" onClick={() => setInvoiceModalOpen(false)} sx={{ color: '#94a3b8' }}><CloseIcon /></IconButton>
+                </DialogTitle>
+                <DialogContent sx={{ p: 0, backgroundColor: '#020617', minHeight: '500px' }}>
+                  <InteractiveZoomImageViewer src={invoiceImgSrc} alt="Appraisal Invoice Copy" maxHeight="78vh" minHeight="520px" allowRotate={true} />
+                </DialogContent>
+              </Dialog>
+            )}
+          </div>
+        );
+      })()}
+
     </Paper>
 
   );
