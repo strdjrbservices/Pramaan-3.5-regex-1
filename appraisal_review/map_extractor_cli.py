@@ -475,8 +475,10 @@ class MapExtractor:
             ]),
             ("Location Map", [
                 r"\b(?:COMPARABLE\s+(?:SALES\s+)?)?LOCATION\s+MAP(?:\s+ADDENDUM)?\b",
+                r"\bSALES\s+COMPARISON\s+(?:APPROACH\s+)?MAP\b",
                 r"\bCOMPARABLE\s+SALES\s+MAP\b",
                 r"\bSALES\s+COMPARABLES?\s+MAP\b",
+                r"\bLAND\s+COMPARABLE\s+MAP\b",
                 r"\bCOMP\s+MAP\b",
                 r"\bLOCATION\s+MAP\b"
             ])
@@ -498,12 +500,14 @@ class MapExtractor:
             return map_pages
 
         # Non-map exhibit disqualifiers (e.g. Table of Contents, Invoices, Transmittal letters)
+        # Note: Do not disqualify "UNIFORM RESIDENTIAL APPRAISAL" unconditionally because UAD 3.6
+        # map exhibit pages include "Uniform Residential Appraisal Report" in their page footer.
         disqualifiers = [
             "TABLE OF CONTENTS", "TABLE OF CONTENT", "INDEX OF EXHIBITS", "INDEX",
             "INVOICE", "LETTER OF TRANSMITTAL", "APPRAISER'S CERTIFICATION",
             "SUPERVISORY APPRAISER", "COMPARABLE RENT SCHEDULE", "RENTALS PHOTO",
             "SUBJECT PROPERTY PHOTO", "COMPARABLE PROPERTY PHOTO", "INTERIOR PHOTOS",
-            "EXTERIOR PHOTOS", "UNIFORM RESIDENTIAL APPRAISAL", "SMALL RESIDENTIAL INCOME",
+            "EXTERIOR PHOTOS", "SMALL RESIDENTIAL INCOME",
             "INDIVIDUAL CONDOMINIUM UNIT", "CONDONMINIUM UNIT APPRAISAL", "USPAP ADDENDUM"
         ]
 
@@ -1922,8 +1926,9 @@ class MapExtractor:
             if m_apn:
                 apn = m_apn.group(1).strip()
 
-            # 1. Distance & Direction
-            m_prox = re.search(r'([0-9]+(?:\.[0-9]+)?)\s*(?:miles?|mi|mlles?)(?:\s*([NSEWnsew]{1,2}|North|South|East|West)\b|\b)', combined, re.I)
+            # 1. Distance & Direction (fix OCR 'O.' -> '0.' before distance)
+            combined_prox = re.sub(r'(?<![A-Za-z0-9])[Oo](\.\d+\s*(?:miles?|mi|mlles?)\b)', r'0\1', combined, flags=re.I)
+            m_prox = re.search(r'([0-9]+(?:\.[0-9]+)?)\s*(?:miles?|mi|mlles?)(?:\s*([NSEWnsew]{1,2}|North|South|East|West)\b|\b)', combined_prox, re.I)
             if m_prox:
                 miles_val = m_prox.group(1)
                 distance = f"{miles_val} miles"
@@ -1954,6 +1959,8 @@ class MapExtractor:
             text_clean = re.sub(hdr_pat_inner, '', combined, flags=re.I).strip()
             text_clean = re.sub(r'[\$sS5]\d{1,3}(?:,\d{3})+', '', text_clean).strip()
             text_clean = re.sub(r'\b(?:APN|PARCEL(?:\s*ID)?|TAX\s*ID)[:\s]+[0-9A-Za-z\-.]+', '', text_clean, flags=re.I).strip()
+            text_clean = re.sub(r'-?\d{1,3}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,}', '', text_clean).strip()
+            text_clean = re.sub(r'\s-?\d{1,3}\.\d{4,}\s*$', '', text_clean).strip()
             text_clean = re.sub(r'[0-9]+(?:\.[0-9]+)?\s*(?:miles?|mi|mlles?)(?:\s*(?:[NSEWnsew]{1,2}|North|South|East|West)\b|\b)', '', text_clean, flags=re.I).strip()
             text_clean = re.sub(r'[;,.\s]+\b(?:[NSEW]{1,2}|North|South|East|West)\b\s*$', '', text_clean, flags=re.I).strip()
             text_clean = re.sub(r'^[;,.\s:=-]+|[;,.\s:=-]+$', '', text_clean).strip()
@@ -1976,8 +1983,13 @@ class MapExtractor:
                     continue
                 if re.search(r'^(?:APN|PARCEL)', l_str, re.I):
                     continue
+                if re.search(r'^-?\d{1,3}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,}$', l_str):
+                    continue
+                # Fix OCR digit-for-letter confusions in city names (e.g. "Ro5eville" -> "Roseville")
+                l_csz = re.sub(r'(?<=[A-Za-z])5(?=[A-Za-z])', 's', l_str)
+                l_csz = re.sub(r'(?<=[A-Za-z])0(?=[A-Za-z])', 'o', l_csz)
                 # Line is City, State Zip: e.g. "Manville, NJ 08835" or "Havre De Grace, MD 21078"
-                m_csz_line = re.search(r'^([A-Za-z\s.,\'-]+?)[,\s]+(' + US_STATES + r')\s+([0-9]{5}(?:-[0-9]{4})?)$', l_str, re.I)
+                m_csz_line = re.search(r'^([A-Za-z\s.,\'-]+?)[,\s]+(' + US_STATES + r')\s+([0-9]{5}(?:-[0-9]{4})?)$', l_csz, re.I)
                 if m_csz_line:
                     city = m_csz_line.group(1).replace(',', '').strip()
                     state = m_csz_line.group(2).upper()
@@ -1990,7 +2002,9 @@ class MapExtractor:
 
             # Parse from combined text if not found line-by-line
             if not (city and state and zipcode):
-                m_csz = re.search(r'([A-Za-z\s]+?)[,\s]+(' + US_STATES + r')\s+([0-9]{5}(?:-[0-9]{4})?)\b', text_clean, re.I)
+                tc_csz = re.sub(r'(?<=[A-Za-z])5(?=[A-Za-z])', 's', text_clean)
+                tc_csz = re.sub(r'(?<=[A-Za-z])0(?=[A-Za-z])', 'o', tc_csz)
+                m_csz = re.search(r'([A-Za-z\s]+?)[,\s]+(' + US_STATES + r')\s+([0-9]{5}(?:-[0-9]{4})?)\b', tc_csz, re.I)
                 if m_csz:
                     raw_c = m_csz.group(1).strip()
                     m_suf = re.search(r'(?:^|.*?\b)' + STREET_SUFFIX + r'\b[,.\s]*(.*)', raw_c, re.I)
@@ -2021,7 +2035,13 @@ class MapExtractor:
 
             # 4. Fallback: match any house number followed by street words (e.g. "12462 E Summerlin", "10228 Little T")
             if not street:
-                m_num = re.search(r'\b([0-9]{1,6}(?:-[0-9]{1,6})?\s+[A-Za-z0-9#\s.,\'-]+)', text_clean)
+                tc_st = re.sub(r'(?<=[A-Za-z])5(?=[A-Za-z])', 's', text_clean)
+                tc_st = re.sub(r'(?<=[A-Za-z])0(?=[A-Za-z])', 'o', tc_st)
+                if city and state and zipcode:
+                    tc_st = re.sub(r'[,\s\-]*' + re.escape(city) + r'[,\s]+' + re.escape(state) + r'\s+' + re.escape(zipcode) + r'.*$', '', tc_st, flags=re.I).strip()
+                else:
+                    tc_st = re.sub(r'[,\s\-]*[A-Za-z\s]+?[,\s]+' + US_STATES + r'\s+[0-9]{5}(?:-[0-9]{4})?.*$', '', tc_st, flags=re.I).strip()
+                m_num = re.search(r'\b([0-9]{1,6}(?:-[0-9]{1,6})?\s+[A-Za-z0-9#\s.,\'-]+)', tc_st)
                 if m_num:
                     cand = m_num.group(1).strip()
                     cand = re.sub(r'[;,.\s]+\b(?:[NSEW]{1,2}|North|South|East|West)\b\s*$', '', cand, flags=re.I)
