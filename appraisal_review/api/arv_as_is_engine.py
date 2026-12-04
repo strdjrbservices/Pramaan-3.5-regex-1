@@ -373,16 +373,23 @@ class ARVAsIsEngine:
         # -------------------------------------------------------------
         if re.search(r"As-Is\s+Addendum|Addendum.*As-Is", full_text, re.I):
             result["as_is_exhibits_present"]["as_is_addendum"] = True
-        if re.search(r"As-Is\s+Comparable\s+Sales|As-Is\s+Sales\s+Comparison|AS-IS\s+VALUE\s+comparables", full_text, re.I):
+        if re.search(r"As-Is\s+Comparable\s+Sales|As-Is\s+Sales\s+Comparison|AS-IS\s+VALUE\s+comparables|Comparable\s+Sales?\b", full_text, re.I):
             result["as_is_exhibits_present"]["as_is_grid"] = True
         if re.search(r"Site\s+Value\s+Is|Plans/\s*Permits\s+Is|Rough\s+Plumbing|Total\s+As\s+Is\s+Value", full_text, re.I):
             result["as_is_exhibits_present"]["cost_to_cure_breakdown"] = True
+
+        as_is_comparable_labels = []
+        if re.search(r"\bComparable\s+Sales?\b", full_text, re.I):
+            as_is_comparable_labels.append("Comparable Sale")
+        if re.search(r"\bComparable\s+Sites?\b", full_text, re.I):
+            as_is_comparable_labels.append("Comparable Site")
+        result["as_is_comparable_labels"] = as_is_comparable_labels
 
         if result["as_is_exhibits_present"]["as_is_grid"]:
             result["as_is_methodology"] = "Separate As-Is Sales Comparison Schedule / Grid"
         elif result["as_is_exhibits_present"]["cost_to_cure_breakdown"]:
             result["as_is_methodology"] = "Cost / Incurred Construction Costs Extraction Method"
-        elif re.search(r"lot\s+sales|site\s+value\s+of\s*\$|site\s+acquisition\s+value", full_text, re.I):
+        elif re.search(r"lot\s+sales|site\s+value\s+of\s*\$|site\s+acquisition\s+value|Comparable\s+Sites?\b", full_text, re.I):
             result["as_is_methodology"] = "Contributory Site Value & Land Sales Analysis"
         elif re.search(r"comps\s+analyzed\s+(?:for|to\s+arrive\s+at)\s+[\"\']?as-is[\"\']?", full_text, re.I):
             result["as_is_methodology"] = "Addendum Comparable Sales Analysis"

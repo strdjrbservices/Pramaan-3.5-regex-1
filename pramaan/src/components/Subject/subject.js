@@ -89,6 +89,7 @@ import ClientRequirementCheck, { CLIENT_REQUIREMENT_PROMPT } from '../check/Clie
 import EscalationCheck, { ESCALATION_CHECK_PROMPT } from '../check/EscalationCheck';
 import FhaCheck, { FHA_REQUIREMENTS_PROMPT } from '../check/FhaCheck';
 import ADUCheck, { ADU_REQUIREMENTS_PROMPT } from '../check/ADUCheck';
+import SubjectToAsIsCheck, { SUBJECT_TO_AS_IS_PROMPT } from '../check/SubjectToAsIsCheck';
 
 import { generateValidationLogPDF } from '../../utils/validationLogger';
 
@@ -287,6 +288,9 @@ function Subject({ defaultFormType }) {
   const [escalationLoading, setEscalationLoading] = useState(false);
   const [escalationResponse, setEscalationResponse] = useState(null);
   const [escalationError, setEscalationError] = useState('');
+  const [subjectToAsIsLoading, setSubjectToAsIsLoading] = useState(false);
+  const [subjectToAsIsResponse, setSubjectToAsIsResponse] = useState(null);
+  const [subjectToAsIsError, setSubjectToAsIsError] = useState('');
   const [extractedSections, setExtractedSections] = useState(new Set());
   const [visibleSections, setVisibleSections] = useState(new Set());
   const [htmlFile, setHtmlFile] = useState(null);
@@ -384,6 +388,7 @@ function Subject({ defaultFormType }) {
         if (valLog.promptAnalysis) setPromptAnalysisResponse(valLog.promptAnalysis);
         if (valLog.fhaCheck) setFhaResponse(valLog.fhaCheck);
         if (valLog.aduCheck) setADUResponse(valLog.aduCheck);
+        if (valLog.subjectToAsIsCheck) setSubjectToAsIsResponse(valLog.subjectToAsIsCheck);
       }
 
       const isRealFileName = (fn) => Boolean(fn && !/^(?:n\/?a|none|null|undefined|false|\[object object\])$/i.test(String(fn).trim()));
@@ -578,9 +583,9 @@ function Subject({ defaultFormType }) {
       'ADU Adjustment': [improvementsValidation.checkAduSalesGridPresence, salesComparisonValidation.checkExtraSalesGridFieldAdjustment],
       'Accessory Unit': [improvementsValidation.checkAduGridCell, improvementsValidation.checkAduSalesGridPresence, subjectValidation.checkPresence],
       'Accessory Dwelling Unit': [improvementsValidation.checkAduGridCell, improvementsValidation.checkAduSalesGridPresence, subjectValidation.checkPresence],
-      'FHA Case No.': [subjectValidation.checkFhaCaseNo],
-      'FHA Case #': [subjectValidation.checkFhaCaseNo],
-      'FHA Case Number': [subjectValidation.checkFhaCaseNo],
+      'FHA Case No.': [subjectValidation.checkFhaCaseNo, htmlDataValidation.checkFhaCaseNumberHtmlConsistency],
+      'FHA Case #': [subjectValidation.checkFhaCaseNo, htmlDataValidation.checkFhaCaseNumberHtmlConsistency],
+      'FHA Case Number': [subjectValidation.checkFhaCaseNo, htmlDataValidation.checkFhaCaseNumberHtmlConsistency],
       'Tax Year': [subjectValidation.checkTaxYear],
       'R.E. Taxes $': [subjectValidation.checkRETaxes],
       'Special Assessments $': [subjectValidation.checkSpecialAssessments],
@@ -2048,6 +2053,22 @@ function Subject({ defaultFormType }) {
         }
       } catch (e) { }
     }
+
+    try {
+      const fhaPath = ['FHA Case No.'];
+      if (!manualValidations || !manualValidations[JSON.stringify(fhaPath)]) {
+        const fhaHtmlRes = htmlDataValidation.checkFhaCaseNumberHtmlConsistency('FHA Case No.', '', allData, fhaPath);
+        if (fhaHtmlRes && fhaHtmlRes.isError) {
+          const properSection = 'Subject';
+          const actualFieldName = 'FHA Case #';
+          const errKey = `${properSection.toLowerCase()}|${actualFieldName.toLowerCase()}|${fhaHtmlRes.message.toLowerCase()}`;
+          if (!seenErrorKeys.has(errKey)) {
+            seenErrorKeys.add(errKey);
+            errors.push([properSection, actualFieldName, fhaHtmlRes.message, fhaPath]);
+          }
+        }
+      }
+    } catch (e) { }
 
     const uniqueErrors = [];
 
@@ -4659,9 +4680,11 @@ function Subject({ defaultFormType }) {
     setFhaResponse(null);
     setADUResponse(null);
     setEscalationResponse(null);
+    setSubjectToAsIsResponse(null);
     setStateReqError('');
     setClientReqError('');
     setEscalationError('');
+    setSubjectToAsIsError('');
     setActiveSection(null);
     setModalContent(null);
     setComparisonData({});
@@ -4725,9 +4748,11 @@ function Subject({ defaultFormType }) {
     setFhaResponse(null);
     setADUResponse(null);
     setEscalationResponse(null);
+    setSubjectToAsIsResponse(null);
     setStateReqError('');
     setClientReqError('');
     setEscalationError('');
+    setSubjectToAsIsError('');
     setActiveSection(null);
     setModalContent(null);
 
@@ -6003,6 +6028,71 @@ function Subject({ defaultFormType }) {
     }
   };
 
+  const isFormTypeFoundForSubjectToAsIs = (dataObj, formTypeOverride = null) => {
+    const rawFormType = String(
+      dataObj?.['From Type'] ||
+      dataObj?.['Form Type'] ||
+      dataObj?.formType ||
+      dataObj?.selectedFormType ||
+      formTypeOverride ||
+      ''
+    ).trim();
+    if (!rawFormType) return false;
+    const upper = rawFormType.toUpperCase();
+    if (['N/A', 'NA', 'NONE', 'UNKNOWN'].includes(upper)) return false;
+    if (upper === '1007' || upper === '1004D') return false;
+    return true;
+  };
+
+  const handleSubjectToAsIsCheck = async (promptOrForceReload = false, fileOverride = null, dataOverride = null, formTypeOverride = null) => {
+    const activeFile = fileOverride || selectedFile || xmlFile;
+    if (!activeFile) {
+      setSubjectToAsIsError('Please select a PDF or XML file first.');
+      return;
+    }
+
+    const activeData = dataOverride || data;
+    const activeFormType = formTypeOverride || activeData?.['From Type'] || activeData?.['Form Type'] || selectedFormType || '';
+    if (!isFormTypeFoundForSubjectToAsIs(activeData, activeFormType)) {
+      setSubjectToAsIsError('Subject-To / As-Is check only runs when a valid Form Type is found.');
+      return;
+    }
+
+    setSubjectToAsIsLoading(true);
+    setSubjectToAsIsError('');
+    setSubjectToAsIsResponse(null);
+
+    const commentPrompt = typeof promptOrForceReload === 'string' ? promptOrForceReload : SUBJECT_TO_AS_IS_PROMPT;
+
+    const formData = new FormData();
+    formData.append('file', activeFile);
+    formData.append('form_type', activeFormType);
+    formData.append('comment', commentPrompt);
+    formData.append('category', 'SUBJECT_TO_AS_IS_CHECK');
+    if (activeData && Object.keys(activeData).length > 0) {
+      formData.append('extracted_data', JSON.stringify(sanitizeExtractedDataForUpload(activeData)));
+    }
+
+    try {
+      const res = await fetchWithRetry(`${API_BASE_URL}/api/extract/`, {
+        method: 'POST',
+        body: formData,
+      }, 3, 1000);
+
+      const result = await res.json();
+      if (!res.ok) {
+        throw new Error(result.detail || `HTTP error! status: ${res.status}`);
+      }
+      const responseData = result.fields || result;
+      setSubjectToAsIsResponse(responseData);
+    } catch (e) {
+      const errorMsg = e.message || 'An unexpected error occurred.';
+      setSubjectToAsIsError(errorMsg);
+    } finally {
+      setSubjectToAsIsLoading(false);
+    }
+  };
+
   const triggerAutoRequirementChecks = async (activeFile, extractedData, formType) => {
     if (!activeFile) return;
 
@@ -6014,6 +6104,11 @@ function Subject({ defaultFormType }) {
       await handleClientRequirementCheck(true, activeFile, extractedData, formType);
       await new Promise(res => setTimeout(res, 250));
       await handleEscalationCheck(true, activeFile, extractedData, formType);
+
+      if (isFormTypeFoundForSubjectToAsIs(extractedData, formType)) {
+        await new Promise(res => setTimeout(res, 250));
+        await handleSubjectToAsIsCheck(true, activeFile, extractedData, formType);
+      }
 
       const hasFha = Boolean(
         extractedData?.['FHA Case No.'] ||
@@ -6460,6 +6555,7 @@ function Subject({ defaultFormType }) {
         escalationCheck: escalationResponse,
         fhaCheck: fhaResponse,
         aduCheck: ADUResponse,
+        subjectToAsIsCheck: subjectToAsIsResponse,
         validationErrors,
         validationSuccesses,
         consistencyErrors
@@ -7485,33 +7581,43 @@ function Subject({ defaultFormType }) {
                     )}
 
                     <Grid container spacing={2}>
-                      {(data['FHA Case No.'] || data['FHA Case #'] || data['FHA Case Number'] || data?.Subject?.['FHA Case No.'] || data?.Subject?.['FHA Case #'] || data?.Subject?.['FHA Case Number'] || data?.SUBJECT?.['FHA Case No.'] || data?.SUBJECT?.['FHA Case #'] || data?.SUBJECT?.['FHA Case Number']) && (
-                        <Grid size={{ xs: 12, sm: 6, md: 4 }}>
-                          <Paper variant="outlined" sx={{ p: 1.5, display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: '100%', borderColor: ((data['FHA Case No.'] || data['FHA Case #'] || data?.Subject?.['FHA Case No.'] || data?.SUBJECT?.['FHA Case No.']) === '000-0000000') ? 'error.main' : 'divider', bgcolor: ((data['FHA Case No.'] || data['FHA Case #'] || data?.Subject?.['FHA Case No.'] || data?.SUBJECT?.['FHA Case No.']) === '000-0000000') ? '#fff5f5' : 'background.paper' }}>
-                            <Box sx={{ overflow: 'hidden' }}>
-                              <Typography variant="caption" color="secondary.main" fontWeight="bold" display="block" noWrap>FHA Case #</Typography>
-                              <EditableField fieldPath={['FHA Case No.']} value={data['FHA Case No.'] || data['FHA Case #'] || data['FHA Case Number'] || data?.Subject?.['FHA Case No.'] || data?.Subject?.['FHA Case #'] || data?.Subject?.['FHA Case Number'] || data?.SUBJECT?.['FHA Case No.'] || data?.SUBJECT?.['FHA Case #'] || data?.SUBJECT?.['FHA Case Number'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={isEditable} allData={data} />
-                            </Box>
-                            <Tooltip title="Scroll to FHA Requirements Check">
-                              <IconButton
-                                onClick={() => {
-                                  const elem = document.getElementById('fha-requirement-check');
-                                  if (elem) {
-                                    elem.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                                  }
-                                  if (!fhaResponse && !fhaLoading) {
-                                    handleFhaCheck();
-                                  }
-                                }}
-                                size="small"
-                                color="info"
-                              >
-                                <Info fontSize="small" />
-                              </IconButton>
-                            </Tooltip>
-                          </Paper>
-                        </Grid>
-                      )}
+                      {(() => {
+                        const reportFhaVal = data['FHA Case No.'] || data['FHA Case #'] || data['FHA Case Number'] || data?.Subject?.['FHA Case No.'] || data?.Subject?.['FHA Case #'] || data?.Subject?.['FHA Case Number'] || data?.SUBJECT?.['FHA Case No.'] || data?.SUBJECT?.['FHA Case #'] || data?.SUBJECT?.['FHA Case Number'] || '';
+                        const fhaHtmlRes = htmlDataValidation.checkFhaCaseNumberHtmlConsistency('FHA Case No.', reportFhaVal, { ...data, comparisonData }, ['FHA Case No.']);
+                        if (!reportFhaVal && !fhaHtmlRes) return null;
+                        const isManuallyValidated = manualValidations && (
+                          manualValidations[JSON.stringify(['FHA Case No.'])] ||
+                          manualValidations['FHA Case No.']
+                        );
+                        const isFhaErr = (reportFhaVal === '000-0000000') || (!isManuallyValidated && Boolean(fhaHtmlRes?.isError));
+                        return (
+                          <Grid size={{ xs: 12, sm: 6, md: 4 }}>
+                            <Paper variant="outlined" sx={{ p: 1.5, display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: '100%', borderColor: isFhaErr ? 'error.main' : 'divider', bgcolor: isFhaErr ? '#fff5f5' : 'background.paper' }}>
+                              <Box sx={{ overflow: 'hidden' }}>
+                                <Typography variant="caption" color="secondary.main" fontWeight="bold" display="block" noWrap>FHA Case #</Typography>
+                                <EditableField fieldPath={['FHA Case No.']} value={reportFhaVal} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={isEditable} allData={{ ...data, comparisonData }} />
+                              </Box>
+                              <Tooltip title="Scroll to FHA Requirements Check">
+                                <IconButton
+                                  onClick={() => {
+                                    const elem = document.getElementById('fha-requirement-check');
+                                    if (elem) {
+                                      elem.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                    }
+                                    if (!fhaResponse && !fhaLoading) {
+                                      handleFhaCheck();
+                                    }
+                                  }}
+                                  size="small"
+                                  color="info"
+                                >
+                                  <Info fontSize="small" />
+                                </IconButton>
+                              </Tooltip>
+                            </Paper>
+                          </Grid>
+                        );
+                      })()}
 
                       {(data['ADU File Check'] || data?.Subject?.['ADU File Check']) && (() => {
                         const aduCheckVal = data['ADU File Check'] || data?.Subject?.['ADU File Check'] || '';
@@ -8307,6 +8413,18 @@ function Subject({ defaultFormType }) {
                   error={fhaError}
                 />
               </div>
+
+              {isFormTypeFoundForSubjectToAsIs(data, selectedFormType) && (
+                <div id="subject-to-as-is-requirement-check" className="mb-4">
+                  <SubjectToAsIsCheck
+                    onPromptSubmit={handleSubjectToAsIsCheck}
+                    loading={subjectToAsIsLoading}
+                    response={subjectToAsIsResponse}
+                    error={subjectToAsIsError}
+                    formType={data?.['From Type'] || data?.['Form Type'] || selectedFormType}
+                  />
+                </div>
+              )}
 
               <PromptAnalysis
                 onPromptSubmit={handlePromptAnalysis}

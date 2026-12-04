@@ -1208,3 +1208,137 @@ export const checkAppraiserVendorNameConsistency = (field, text, allData, fieldP
 
 export const checkAssignedToVendorHtmlConsistency = checkAppraiserVendorNameConsistency;
 export const checkVendorNameHtmlConsistency = checkAppraiserVendorNameConsistency;
+
+export const normalizeFhaCaseNumber = (val) => {
+    if (val === undefined || val === null) return '';
+    const s = String(val).trim();
+    if (!s) return '';
+    const upper = s.toUpperCase();
+    if (upper === 'N/A' || upper === 'NA' || upper === 'NONE' || upper === 'NOT PRESENT') {
+        return '';
+    }
+    return upper.replace(/[\s-]/g, '');
+};
+
+export const checkFhaCaseNumberHtmlConsistency = (field, text, allData, fieldPath) => {
+    if (!allData) return null;
+
+    const fieldStr = String(field || '').trim();
+    const fieldLower = fieldStr.toLowerCase();
+
+    const isHtmlField = (
+        fieldLower === 'fha case number' ||
+        fieldLower === 'fha_case_number' ||
+        (Array.isArray(fieldPath) && fieldPath[0] === 'comparisonData' && fieldLower.includes('fha case'))
+    );
+    const isReportField = (
+        fieldLower === 'fha case no.' ||
+        fieldLower === 'fha case #' ||
+        fieldLower === 'fha case number' ||
+        fieldLower === 'fha_case_no' ||
+        fieldLower === 'fha_case_number' ||
+        fieldLower === 'fha/va case no' ||
+        fieldLower === 'fha/va case #'
+    );
+
+    if (!isHtmlField && !isReportField) {
+        return null;
+    }
+
+    const compData = allData?.comparisonData || allData?.clean_data?.comparisonData || {};
+    if (!compData || Object.keys(compData).length === 0) {
+        return null;
+    }
+
+    const getHtmlFhaCase = () => {
+        return String(
+            compData['FHA Case Number'] ||
+            compData['FHA CASE NUMBER'] ||
+            compData['fha case number'] ||
+            compData['fha_case_number'] ||
+            compData['FHA Case #'] ||
+            compData['FHA Case No.'] ||
+            compData?.Subject?.['FHA Case Number'] ||
+            compData?.Subject?.['FHA Case #'] ||
+            compData?.Subject?.['FHA Case No.'] ||
+            ''
+        ).trim();
+    };
+
+    const getReportFhaCase = () => {
+        return String(
+            allData?.['FHA Case No.'] ||
+            allData?.['FHA Case #'] ||
+            allData?.['FHA Case Number'] ||
+            allData?.Subject?.['FHA Case No.'] ||
+            allData?.Subject?.['FHA Case #'] ||
+            allData?.Subject?.['FHA Case Number'] ||
+            allData?.SUBJECT?.['FHA Case No.'] ||
+            allData?.SUBJECT?.['FHA Case #'] ||
+            allData?.SUBJECT?.['FHA Case Number'] ||
+            allData?.SUMMARY?.['FHA Case No.'] ||
+            allData?.SUMMARY?.['FHA Case #'] ||
+            allData?.SUMMARY?.['FHA Case Number'] ||
+            allData?.clean_data?.['FHA Case No.'] ||
+            allData?.clean_data?.['FHA Case #'] ||
+            allData?.clean_data?.['FHA Case Number'] ||
+            allData?.clean_data?.Subject?.['FHA Case No.'] ||
+            allData?.clean_data?.Subject?.['FHA Case #'] ||
+            allData?.clean_data?.Subject?.['FHA Case Number'] ||
+            allData?.data?.['FHA Case No.'] ||
+            allData?.data?.['FHA Case #'] ||
+            allData?.data?.['FHA Case Number'] ||
+            ''
+        ).trim();
+    };
+
+    const htmlFromData = getHtmlFhaCase();
+    const reportFromData = getReportFhaCase();
+
+    let isHtmlSide = false;
+    if (Array.isArray(fieldPath) && fieldPath[0] === 'comparisonData') {
+        isHtmlSide = true;
+    } else if (fieldLower === 'fha case no.' || fieldLower === 'fha case #' || fieldLower === 'fha/va case no' || fieldLower === 'fha/va case #') {
+        isHtmlSide = false;
+    } else if (fieldLower === 'fha case number' || fieldLower === 'fha_case_number') {
+        const textTrim = text !== undefined && text !== null ? String(text).trim() : '';
+        if (textTrim && textTrim === htmlFromData && reportFromData !== htmlFromData) {
+            isHtmlSide = true;
+        } else if (
+            (compData['FHA Case Number'] !== undefined || compData['fha_case_number'] !== undefined) &&
+            allData?.['FHA Case Number'] === undefined &&
+            allData?.Subject?.['FHA Case Number'] === undefined &&
+            allData?.SUBJECT?.['FHA Case Number'] === undefined
+        ) {
+            isHtmlSide = true;
+        }
+    }
+
+    const htmlRaw = isHtmlSide
+        ? (text !== undefined && text !== null && String(text).trim() !== '' ? String(text).trim() : htmlFromData)
+        : htmlFromData;
+
+    const reportRaw = !isHtmlSide
+        ? (text !== undefined && text !== null && String(text).trim() !== '' ? String(text).trim() : reportFromData)
+        : reportFromData;
+
+    const htmlNorm = normalizeFhaCaseNumber(htmlRaw);
+    if (!htmlNorm) {
+        return null;
+    }
+
+    const reportNorm = normalizeFhaCaseNumber(reportRaw);
+    if (!reportNorm || htmlNorm !== reportNorm) {
+        return {
+            isError: true,
+            message: `FHA Case Number mismatch. HTML: '${htmlRaw}', Report: '${reportRaw || 'Not Present'}'.`
+        };
+    }
+
+    return {
+        isMatch: true,
+        message: isHtmlSide
+            ? `Valid: FHA Case Number matches Report FHA Case Number '${reportRaw}'.`
+            : `Valid: FHA Case Number matches HTML FHA Case Number '${htmlRaw}'.`
+    };
+};

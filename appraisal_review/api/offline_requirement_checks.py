@@ -8202,3 +8202,276 @@ def evaluate_photo_requirements(pdf_path: str, extracted_data: Optional[Dict[str
         "details": details
     }
 
+
+def evaluate_subject_to_as_is_requirements(pdf_path: str, extracted_data: Optional[Dict[str, Any]] = None) -> dict:
+    """Evaluates Subject-To / As-Is appraisal requirements offline for reports with a found Form Type."""
+    data = _normalize_extracted_data(pdf_path, extracted_data)
+
+    raw_form_type = str(
+        data.get("From Type")
+        or data.get("Form Type")
+        or data.get("formType")
+        or data.get("selectedFormType")
+        or data.get("form_type")
+        or _get_field_val(data, "Subject", "Form Type")
+        or _get_field_val(data, "Subject", "From Type")
+        or ""
+    ).strip()
+
+    form_upper = raw_form_type.upper()
+    if not raw_form_type or form_upper in ("N/A", "NA", "NONE", "UNKNOWN") or form_upper in ("1007", "1004D"):
+        return {
+            "summary": "Subject-To / As-Is check skipped: Form Type not found or not applicable for Subject-To / As-Is evaluation.",
+            "form_type": raw_form_type or "Not Found",
+            "details": [
+                {
+                    "requirement": "Form Type Eligibility",
+                    "status": "Not Applicable",
+                    "value_or_comment": f"Form Type '{raw_form_type or 'Not Found'}' does not contain a Subject-To / As-Is Reconciliation section."
+                }
+            ]
+        }
+
+    pages_text = _extract_full_text_with_pages(pdf_path)
+    if not pages_text and isinstance(extracted_data, dict):
+        if "pages_text" in extracted_data and isinstance(extracted_data["pages_text"], list):
+            pages_text = extracted_data["pages_text"]
+        elif "full_text" in extracted_data and isinstance(extracted_data["full_text"], str):
+            pages_text = [{"page_no": 1, "text": extracted_data["full_text"]}]
+    full_text = "\n".join([str(p.get("text") or "") for p in pages_text])
+
+    details = []
+
+    # 1. Form Type Found
+    details.append({
+        "requirement": "Form Type Eligibility",
+        "status": "Fulfilled",
+        "value_or_comment": f"Form Type '{raw_form_type}' detected; Subject-To / As-Is requirements apply."
+    })
+
+    # 2. Appraisal Condition ("As-Is" vs "Subject To")
+    recon_cond = str(
+        _get_field_val(data, "RECONCILIATION", "This appraisal is made")
+        or _get_field_val(data, "RECONCILIATION", 'This appraisal is made "as is"...')
+        or _get_field_val(data, "RECONCILIATION", "Reconciliation Status")
+        or _get_field_val(data, "Reconciliation", "This appraisal is made")
+        or data.get("This appraisal is made")
+        or data.get("Reconciliation Status")
+        or data.get("Market Value Condition")
+        or ""
+    ).strip()
+    recon_lower = recon_cond.lower()
+
+    as_is_page, _ = _find_keyword_in_pages(
+        pages_text,
+        [r"This\s+appraisal\s+is\s+made\s+[\"']?as[\s-]+is[\"']?", r"\[X\]\s*\"?as[\s-]+is\"?"]
+    )
+    subj_to_page, subj_to_snip = _find_keyword_in_pages(
+        pages_text,
+        [
+            r"This\s+appraisal\s+is\s+made\s+[\"']?subject\s+to",
+            r"\[X\]\s*\"?subject\s+to",
+            r"\bsubject\s+to\s+completion\s+per\s+plans",
+            r"\bsubject\s+to\s+the\s+following\s+repairs",
+            r"\bsubject\s+to\s+the\s+following\s+required\s+inspection",
+        ]
+    )
+
+    is_as_is = ("as is" in recon_lower or "as-is" in recon_lower) or bool(as_is_page)
+    is_subject_to = ("subject to" in recon_lower or "completion" in recon_lower or "repair" in recon_lower or "inspection" in recon_lower) or bool(subj_to_page)
+
+    if is_as_is and is_subject_to:
+        # Prefer explicit extracted field if it clearly picks one
+        if "subject to" in recon_lower and "as is" not in recon_lower:
+            is_as_is = False
+        elif ("as is" in recon_lower or "as-is" in recon_lower) and "subject to" not in recon_lower:
+            is_subject_to = False
+
+    if is_as_is and is_subject_to:
+        details.append({
+            "requirement": "Appraisal Condition (As-Is vs. Subject-To)",
+            "status": "Needs Review",
+            "value_or_comment": f"Both 'As-Is' and 'Subject-To' indicators detected (Field: '{recon_cond or 'N/A'}'). Verify Reconciliation checkbox."
+        })
+    elif is_subject_to:
+        details.append({
+            "requirement": "Appraisal Condition (As-Is vs. Subject-To)",
+            "status": "Fulfilled",
+            "value_or_comment": f"Report is conditioned 'Subject To' ({recon_cond or f'Page {subj_to_page or 3}'})."
+        })
+    elif is_as_is:
+        details.append({
+            "requirement": "Appraisal Condition (As-Is vs. Subject-To)",
+            "status": "Fulfilled",
+            "value_or_comment": f"Report is completed 'As-Is' ({recon_cond or f'Page {as_is_page or 3}'})."
+        })
+    else:
+        details.append({
+            "requirement": "Appraisal Condition (As-Is vs. Subject-To)",
+            "status": "Not Fulfilled",
+            "value_or_comment": "Appraisal condition ('As-Is' or 'Subject To') could not be identified in Reconciliation."
+        })
+
+    # 3. Physical Deficiencies vs. As-Is / Subject-To
+    phys_def = str(
+        _get_field_val(data, "IMPROVEMENTS", "Are there any physical deficiencies or adverse conditions that affect the livability, soundness, or structural integrity of the property?")
+        or _get_field_val(data, "Improvements", "Physical Deficiencies")
+        or data.get("Physical Deficiencies")
+        or ""
+    ).strip()
+
+    if phys_def.lower().startswith("yes"):
+        if is_subject_to:
+            details.append({
+                "requirement": "Physical Deficiencies vs. Appraisal Condition",
+                "status": "Fulfilled",
+                "value_or_comment": "Physical deficiencies marked 'YES' and report is appropriately conditioned 'Subject To' repairs/inspection."
+            })
+        else:
+            details.append({
+                "requirement": "Physical Deficiencies vs. Appraisal Condition",
+                "status": "Needs Review",
+                "value_or_comment": f"Physical deficiencies marked 'YES' ({phys_def[:80]}), but report is not conditioned 'Subject To'. Verify if repairs/inspection are required."
+            })
+    elif phys_def.lower().startswith("no"):
+        details.append({
+            "requirement": "Physical Deficiencies vs. Appraisal Condition",
+            "status": "Fulfilled",
+            "value_or_comment": "Physical deficiencies marked 'NO' in Improvements, consistent with appraisal condition."
+        })
+    else:
+        details.append({
+            "requirement": "Physical Deficiencies vs. Appraisal Condition",
+            "status": "Needs Review",
+            "value_or_comment": "Physical deficiencies checkbox status not clearly extracted; verify Improvements Page 1 against Reconciliation Page 3."
+        })
+
+    # 4. Repairs / Completion / Inspection Commentary
+    if is_subject_to:
+        has_subj_comment = bool(re.search(
+            r"(?:cost\s+to\s+cure|plans\s+and\s+specifications|repairs?\s+(?:required|needed|listed|include)|subject\s+to\s+(?:completion|repairs|inspection)\s+of)",
+            full_text,
+            re.I
+        )) or (len(recon_cond) > 25)
+        if has_subj_comment:
+            details.append({
+                "requirement": "Subject-To Condition Details & Cost-to-Cure",
+                "status": "Fulfilled",
+                "value_or_comment": "Supporting repair, completion, or inspection details identified for Subject-To condition."
+            })
+        else:
+            details.append({
+                "requirement": "Subject-To Condition Details & Cost-to-Cure",
+                "status": "Needs Review",
+                "value_or_comment": "Report is marked 'Subject To', but detailed repair/completion/inspection items or cost-to-cure commentary were not detected."
+            })
+    elif is_as_is:
+        rep_page, rep_snip = _find_keyword_in_pages(
+            pages_text,
+            [
+                r"\bstructural\s+crack\b",
+                r"\bsevere\s+deterioration\b",
+                r"\bdeferred\s+maintenance\b",
+                r"\broof\s+leak\b",
+                r"\bmajor\s+repair\b",
+                r"\buninhabitable\b",
+                r"\bbroken\s+windows?\b",
+                r"\bmold\s+infestation\b",
+            ]
+        )
+        if rep_page:
+            details.append({
+                "requirement": "As-Is Unaddressed Repairs / Deferred Maintenance",
+                "status": "Needs Review",
+                "value_or_comment": f"Report is 'As-Is', but potential repair/deficiency wording was found on Page {rep_page} ('{(rep_snip or '')[:80]}')."
+            })
+        else:
+            details.append({
+                "requirement": "As-Is Unaddressed Repairs / Deferred Maintenance",
+                "status": "Fulfilled",
+                "value_or_comment": "No unaddressed major repair or deferred maintenance flags detected for 'As-Is' valuation."
+            })
+
+    # 5. Construction Status Consistency (Existing / Proposed / Under Const.)
+    const_status = str(
+        _get_field_val(data, "IMPROVEMENTS", "Existing/Proposed/Under Const.")
+        or _get_field_val(data, "Improvements", "Existing/Proposed/Under Const.")
+        or _get_field_val(data, "IMPROVEMENTS", "Construction Status")
+        or data.get("Existing/Proposed/Under Const.")
+        or data.get("Construction Status")
+        or ""
+    ).strip()
+    const_lower = const_status.lower()
+
+    if "proposed" in const_lower or "under const" in const_lower:
+        if is_subject_to:
+            details.append({
+                "requirement": "Construction Status vs. Subject-To",
+                "status": "Fulfilled",
+                "value_or_comment": f"Construction status is '{const_status}' and report is conditioned 'Subject To'."
+            })
+        else:
+            details.append({
+                "requirement": "Construction Status vs. Subject-To",
+                "status": "Needs Review",
+                "value_or_comment": f"Construction status is '{const_status}', which normally requires 'Subject To completion per plans and specifications' instead of 'As-Is'."
+            })
+    elif const_status:
+        details.append({
+            "requirement": "Construction Status vs. Subject-To",
+            "status": "Fulfilled",
+            "value_or_comment": f"Construction status '{const_status}' is consistent with the reported appraisal condition."
+        })
+
+    # 6. As-Is Comparable Detection (Comparable Sale / Comparable Site labels)
+    comp_sale_page, comp_sale_snip = _find_keyword_in_pages(
+        pages_text,
+        [
+            r"\bAs[\s-]*Is\s+Comparable\s+Sales?\b",
+            r"\bComparable\s+Sales?\b",
+        ]
+    )
+    comp_site_page, comp_site_snip = _find_keyword_in_pages(
+        pages_text,
+        [
+            r"\bAs[\s-]*Is\s+Comparable\s+Sites?\b",
+            r"\bComparable\s+Site\s+Sales?\b",
+            r"\bComparable\s+Sites?\b",
+        ]
+    )
+
+    as_is_comparable_labels = []
+    label_notes = []
+    if comp_sale_page:
+        as_is_comparable_labels.append("Comparable Sale")
+        label_notes.append(f"Comparable Sale (Page {comp_sale_page}: '{(comp_sale_snip or '')[:60]}')")
+    if comp_site_page:
+        as_is_comparable_labels.append("Comparable Site")
+        label_notes.append(f"Comparable Site (Page {comp_site_page}: '{(comp_site_snip or '')[:60]}')")
+
+    if as_is_comparable_labels:
+        details.append({
+            "requirement": "As-Is Comparables (Comparable Sale / Comparable Site)",
+            "status": "Fulfilled",
+            "value_or_comment": f"Detected label(s): {', '.join(as_is_comparable_labels)} — {'; '.join(label_notes)}."
+        })
+    elif "arv" in form_upper or "as-is" in form_upper or "as is" in form_upper:
+        details.append({
+            "requirement": "As-Is Comparables (Comparable Sale / Comparable Site)",
+            "status": "Needs Review",
+            "value_or_comment": "No 'Comparable Sale' or 'Comparable Site' labels detected for As-Is comparables."
+        })
+
+    fulfilled_count = sum(1 for d in details if d["status"] == "Fulfilled")
+    total_count = len(details)
+    summary = f"Subject-To / As-Is requirement check completed for Form {raw_form_type}. {fulfilled_count} of {total_count} checks verified."
+
+    return {
+        "summary": summary,
+        "form_type": raw_form_type,
+        "condition": "Subject To" if is_subject_to and not is_as_is else ("As-Is" if is_as_is and not is_subject_to else "Needs Review"),
+        "as_is_comparable_labels": as_is_comparable_labels,
+        "details": details
+    }
+
+

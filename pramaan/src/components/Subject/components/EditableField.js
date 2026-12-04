@@ -11,7 +11,7 @@ import { checkLenderAddressInconsistency, checkLenderNameInconsistency, checkUnp
 import { checkCostNew, checkSourceOfCostData, checkIndicatedValueByCostApproach, checkCostApproachFieldsNotBlank, checkOpinionOfSiteValue, checkRemainingEconomicLife, checkBplCostApproachReplication, checkCostApproachGlaConsistency } from '../../../validations/costApproachValidation';
 import { checkResearchHistory, checkSubjectPriorSales, checkComparablePriorSales, checkDataSourceNotBlank, checkEffectiveDateIsCurrentYear, checkSubjectPriorSaleDate, checkCompPriorSaleDate, checkPriorSalePrice } from '../../../validations/salesHistoryValidation';
 import { checkStateRequirements } from '../../../validations/stateValidation';
-import { checkLenderAddressInconsistency as checkLenderAddressHtmlInconsistency, checkSubjectLenderNameVsHtml, checkBorrowerNameVsHtml, checkTransactionTypeHtmlConsistency, checkAppraisalTypeHtmlConsistency, checkCountyHtmlConsistency, checkPropertyAddressHtmlConsistency } from '../../../validations/htmldatavaliadtion';
+import { checkLenderAddressInconsistency as checkLenderAddressHtmlInconsistency, checkSubjectLenderNameVsHtml, checkBorrowerNameVsHtml, checkTransactionTypeHtmlConsistency, checkAppraisalTypeHtmlConsistency, checkCountyHtmlConsistency, checkPropertyAddressHtmlConsistency, checkFhaCaseNumberHtmlConsistency } from '../../../validations/htmldatavaliadtion';
 import {
   checkLeaseDates,
   checkOtherBasement,
@@ -224,9 +224,9 @@ export const EditableField = ({ fieldPath, value, onDataChange, editingField, se
     'ADU Adjustment': [checkAduSalesGridPresence, checkExtraSalesGridFieldAdjustment],
     'Accessory Unit': [checkAduGridCell, checkAduSalesGridPresence, checkPresence],
     'Accessory Dwelling Unit': [checkAduGridCell, checkAduSalesGridPresence, checkPresence],
-    'FHA Case No.': [checkFhaCaseNo],
-    'FHA Case #': [checkFhaCaseNo],
-    'FHA Case Number': [checkFhaCaseNo],
+    'FHA Case No.': [checkFhaCaseNo, checkFhaCaseNumberHtmlConsistency],
+    'FHA Case #': [checkFhaCaseNo, checkFhaCaseNumberHtmlConsistency],
+    'FHA Case Number': [checkFhaCaseNo, checkFhaCaseNumberHtmlConsistency],
     'Tax Year': [checkTaxYear],
     'R.E. Taxes $': [checkRETaxes],
     'Special Assessments $': [checkSpecialAssessments],
@@ -1304,6 +1304,8 @@ export const EditableField = ({ fieldPath, value, onDataChange, editingField, se
           checksToRun = [checkCountyHtmlConsistency];
         } else if (lowerLookup === 'from type' || lowerLookup === 'form type' || lowerLookup === 'form_type') {
           checksToRun = [checkAppraisalTypeHtmlConsistency];
+        } else if (lowerLookup === 'fha case no.' || lowerLookup === 'fha case #' || lowerLookup === 'fha case number' || lowerLookup === 'fha_case_no' || lowerLookup === 'fha_case_number') {
+          checksToRun = [checkFhaCaseNo, checkFhaCaseNumberHtmlConsistency];
         } else if (lowerLookup === 'assigned to vendor(s)' || lowerLookup === 'assigned to vendor' || lowerLookup === 'assigned_to_vendor' || lowerLookup.includes('assigned to vendor')) {
           checksToRun = [checkAppraiserVendorNameConsistency];
         } else if (lowerLookup === 'appraiser name' || lowerLookup === 'appraiser_name' || lowerLookup === 'name') {

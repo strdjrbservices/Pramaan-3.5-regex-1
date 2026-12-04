@@ -42,6 +42,7 @@ from .offline_requirement_checks import (
     evaluate_adu_requirements,
     evaluate_escalation_check,
     evaluate_fha_requirements,
+    evaluate_subject_to_as_is_requirements,
 )
 from .xml_extractor import extract_fields_from_xml, extract_photos_from_xml
 from .arv_as_is_engine import (
@@ -1169,6 +1170,9 @@ def extract_pdf(request):
             if category_clean in ["FHA_REQUIREMENT_CHECK", "FHA_CHECK", "FHA_REQUIREMENTS"]:
                 return Response(evaluate_fha_requirements(tmp_path, extracted_data=extracted_data_obj))
 
+            if category_clean in ["SUBJECT_TO_AS_IS_CHECK", "SUBJECT_TO_AS_IS", "SUBJECT_TO_ASIS_CHECK"]:
+                return Response(evaluate_subject_to_as_is_requirements(tmp_path, extracted_data=extracted_data_obj))
+
             if category_clean in ["ARV_AS_IS_CHECK", "ARV_CHECK", "ARV_AS_IS", "ARV_REQUIREMENTS"]:
                 return Response(extract_arv_as_is_report(tmp_path))
 
@@ -1215,6 +1219,11 @@ def extract_pdf(request):
                 "hud handbook 4000.1", "hud 4000.1", "fha case number"
             ]):
                 return Response(evaluate_fha_requirements(tmp_path, extracted_data=extracted_data_obj))
+
+            elif any(term in prompt_lower for term in [
+                "subject-to / as-is", "subject to / as-is", "subject to / as is", "subject-to/as-is", "subject to / asis"
+            ]):
+                return Response(evaluate_subject_to_as_is_requirements(tmp_path, extracted_data=extracted_data_obj))
 
             skip_photos = str(request.data.get("skip_photos", "false")).strip().lower() in ("true", "1", "yes")
             extract_images = not skip_photos
