@@ -1893,9 +1893,9 @@ def extract_photos_view(request):
         else:
             file_path = file_path_str
     try:
-        max_photos = int(request.data.get("max_photos", 60))
+        max_photos = int(request.data.get("max_photos", 250))
     except (TypeError, ValueError):
-        max_photos = 60
+        max_photos = 250
 
     try:
         dpi = int(request.data.get("dpi", 120))
@@ -1919,7 +1919,9 @@ def extract_photos_view(request):
             z_xml, z_pdf = _unpack_uad36_zip(tmp_path, os.path.dirname(tmp_path))
             if z_xml:
                 tmp_path = z_xml
-            if z_pdf and not tmp_companion_path:
+            elif z_pdf:
+                tmp_path = z_pdf
+            if z_pdf and not tmp_companion_path and tmp_path != z_pdf:
                 tmp_companion_path = z_pdf
         if companion_file:
             try:

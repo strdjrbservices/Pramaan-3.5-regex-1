@@ -2624,12 +2624,19 @@ class MapExtractor:
         for p_idx, page in enumerate(doc):
             txt = (page.get_text() or "").upper()
             header_sample = txt[:450]
+            if any(m in header_sample for m in [
+                "LOCATION MAP", "AERIAL MAP", "RENTAL MAP", "SALES COMPARISON MAP",
+                "COMPARABLE MAP", "COMPARABLE SALES MAP", "PLAT MAP", "FLOOD MAP"
+            ]):
+                continue
             if any(k in header_sample for k in [
                 "COMPARABLE PHOTO", "COMPARABLE PROPERTY PHOTO", "FORM PICPIX",
                 "COMPARABLES PHOTO", "COMPARABLE SALES PHOTO", "ADDITIONAL COMPARABLE",
                 "RENTAL PHOTO", "RENTAL PROPERTY PHOTO", "RENTALS PHOTO", "FORM DLSTRNT",
                 "COMPARABLE RENTAL", "RENTAL COMPARABLE", "RENTAL ADDENDUM", "RENTAL PROPERTY",
-                "RENT SCHEDULE PHOTO", "RENTAL COMP"
+                "RENT SCHEDULE PHOTO", "RENTAL COMP",
+                "SALES COMPARISON", "COMPARABLE SALES", "COMPARABLE PROPERTIES", "COMPARABLE EXHIBIT",
+                "RENTAL INFORMATION", "RENTAL ANALYSIS", "MARKET RENT", "RENTAL EXHIBIT"
             ]):
                 comp_pages.append({
                     "page_number": p_idx + 1,
@@ -2659,6 +2666,17 @@ class MapExtractor:
                 if b[1] >= frame.y1 - 15 and b[1] <= frame.y1 + 140
                 and b[2] >= frame.x0 - 30 and b[0] <= frame.x1 + 30
             ]
+        above_blocks = [
+            b for b in body_blocks
+            if b[3] >= 35.0 and b[1] <= frame.y0 + 10
+            and b[2] >= frame.x0 - 20 and b[0] <= frame.x1 + 20
+        ]
+        # In UAD 3.6 multi-column grids, thumbnails sit side-by-side; avoid reading the next column on the right
+        is_grid_thumb = frame.width <= 165 and frame.height <= 120
+        if above_blocks and is_grid_thumb:
+            right_blocks = above_blocks
+        elif above_blocks:
+            right_blocks = above_blocks + right_blocks
 
         def is_street_address_line(text: str) -> bool:
             t = text.strip()
@@ -2723,11 +2741,15 @@ class MapExtractor:
                 is_subject = True
             elif any(k in page_header_sample for k in [
                 "RENTAL PHOTO", "FORM DLSTRNT", "RENTALS PHOTO",
-                "COMPARABLE RENTAL", "RENTAL COMPARABLE", "RENTAL ADDENDUM", "RENTAL PROPERTY"
+                "COMPARABLE RENTAL", "RENTAL COMPARABLE", "RENTAL ADDENDUM", "RENTAL PROPERTY",
+                "RENTAL INFORMATION", "RENTAL ANALYSIS", "MARKET RENT", "RENTAL EXHIBIT"
             ]):
                 category = "Rental"
                 is_rental = True
-            elif any(k in page_header_sample for k in ["COMPARABLE PHOTO", "COMPARABLE PROPERTY", "FORM PICPIX.CR"]):
+            elif any(k in page_header_sample for k in [
+                "COMPARABLE PHOTO", "COMPARABLE PROPERTY", "FORM PICPIX.CR",
+                "SALES COMPARISON", "COMPARABLE SALES", "COMPARABLE PROPERTIES", "COMPARABLE EXHIBIT"
+            ]):
                 category = "Comparable"
                 is_comp = True
 

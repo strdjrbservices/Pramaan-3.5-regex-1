@@ -166,17 +166,31 @@ def _classify_pdf_photo(raw_caption: str, section_header: str, p_idx: int, bbox:
         clean = re.sub(r"^property\s+boundaries\s*-\s*", "", cap, flags=re.I).strip()
         return "Maps & Aerials", clean
 
+    # Section header context (used to disambiguate Rental/Comparable exhibits from Subject views)
+    hdr_is_rental = any(k in hdr_l for k in ("rental", "market rent", "rent schedule"))
+    hdr_is_comp = any(k in hdr_l for k in ("comparable", "sales comparison")) and not hdr_is_rental
+
     # Explicit Comparable # (check Rental Information section vs Sales Comparison)
-    m_comp = re.search(r"comparable\s*(?:sale\s*)?#?\s*(\d+)", cap_l) or re.search(r"comp\s*#?\s*(\d+)", cap_l)
+    m_comp = (
+        re.search(r"(?:comparable\s*(?:sale\s*)?|comp\s*)#?\s*(\d+)", cap_l)
+        or (re.search(r"\bsale\s*#?\s*(\d+)", cap_l) if "prior sale" not in cap_l and "for sale" not in cap_l else None)
+    )
     if m_comp and "prior sale" not in cap_l:
-        if "rental" in hdr_l or "rent" in hdr_l:
+        if hdr_is_rental or "rent" in cap_l:
             return "Rental property", f"Rental Comp #{m_comp.group(1)}"
         return "Comparable property", cap if "-" in cap else f"Comparable Sale #{m_comp.group(1)}"
 
     # Explicit Rental #
-    m_rent = re.search(r"rental\s*(?:comp(?:arable)?\s*)?#?\s*(\d+)", cap_l)
+    m_rent = re.search(r"(?:rental\s*(?:comp(?:arable)?\s*)?|rent\s*(?:comp\s*)?)#?\s*(\d+)", cap_l)
     if m_rent:
         return "Rental property", f"Rental Comp #{m_rent.group(1)}"
+
+    # If the page section is Rental or Comparable (and caption doesn't explicitly say Subject),
+    # classify as Rental property / Comparable property before Subject view checks.
+    if hdr_is_rental and "subject" not in cap_l:
+        return "Rental property", cap or f"Rental Exhibit Page {p_idx + 1}"
+    if hdr_is_comp and "subject" not in cap_l and not re.match(r"^page\s*\d+$", cap_l):
+        return "Comparable property", cap or f"Comparable Exhibit Page {p_idx + 1}"
 
     # Explicit Subject views (preserve descriptive suffixes like "CAC UNIT", "View to right", etc.)
     if any(k in cap_l for k in ["front view", "dwelling front", "subject front", "front of subject"]) or cap_l == "front":
@@ -334,16 +348,49 @@ def extract_uad36_pdf_photos(doc: Any, dpi: int = 150) -> List[Dict[str, Any]]:
 
             raw_caption = cap_above or cap_below or cap_right or section_header or f"Exhibit Page {p_no}"
 
-            # Check if this is a Sales Comparison Grid small thumbnail (width ~100x84)
-            is_grid_thumb = rect.width <= 130 and rect.height <= 110 and "sales comparison" in section_header.lower()
+            # Check if this is a Sales Comparison or Rental Grid thumbnail
+            sec_l = (section_header or "").lower()
+            page_top_l = page_text[:450].lower()
+            is_grid_page = any(k in sec_l or k in page_top_l for k in ("sales comparison", "rental", "comparable"))
+            is_grid_thumb = rect.width <= 165 and rect.height <= 120 and is_grid_page
+            col_hdr = ""
             if is_grid_thumb:
-                col_hdr = _extract_caption_from_words(words, rect.x0 - 15, max(0.0, rect.y0 - 45), rect.x1 + 15, rect.y0 + 2)
-                if col_hdr:
-                    raw_caption = col_hdr
+                # Look in the same column from y=35 down to rect.y0 for column header (e.g. "Comparable #4", "Subject Property", "Rental #1")
+                col_text = _extract_caption_from_words(words, max(0.0, rect.x0 - 15), 35.0, min(page_w, rect.x1 + 15), rect.y0 + 2)
+                if col_text:
+                    m_ch = re.search(
+                        r"\b(Subject\s+Property|Comparable\s*(?:Sale\s*)?#?\s*\d+|Rental\s*(?:Comp(?:arable)?\s*)?#?\s*\d+|Rent\s*#?\s*\d+)\b",
+                        col_text,
+                        re.I,
+                    )
+                    if m_ch:
+                        col_hdr = m_ch.group(1).strip()
+                if col_hdr and col_hdr.lower() not in (cap_above or "").lower():
+                    raw_caption = f"{col_hdr} - {cap_above}" if cap_above else col_hdr
+                elif col_hdr:
+                    raw_caption = cap_above or col_hdr
+
+            # Extract street address from cap_above / cap_below if present (even after "Comparable #N - ")
+            extracted_addr = ""
+            for cand_txt in (cap_above, cap_below):
+                if not cand_txt:
+                    continue
+                cand_s = re.sub(
+                    r"^(?:Subject\s+Property|Comparable\s*(?:Sale\s*)?#?\s*\d+|Rental\s*(?:Comp(?:arable)?\s*)?#?\s*\d+|Rent\s*#?\s*\d+)\s*[-:]\s*",
+                    "",
+                    cand_txt.strip(),
+                    flags=re.I,
+                ).strip()
+                if re.search(r"^\d{1,6}\s+[A-Za-z]", cand_s):
+                    extracted_addr = cand_s
+                    break
 
             category, caption = _classify_pdf_photo(
                 raw_caption, section_header, p_idx, (rect.x0, rect.y0, rect.x1, rect.y1)
             )
+            if col_hdr and col_hdr.lower().startswith("subject"):
+                category = "Subject property"
+                caption = f"Subject Property - {extracted_addr}" if extracted_addr else "Subject Property"
 
             # Extract image bytes
             img_b64 = ""
@@ -368,9 +415,19 @@ def extract_uad36_pdf_photos(doc: Any, dpi: int = 150) -> List[Dict[str, Any]]:
                     img_b64 = ""
 
             if img_b64:
+                m_cnum = (
+                    re.search(r"#\s*(\d+)", caption or "")
+                    or re.search(r"#\s*(\d+)", raw_caption or "")
+                    or re.search(r"(?:comp(?:arable)?|sale|rental|rent)\s*#?\s*(\d+)", raw_caption or "", re.I)
+                )
+                cnum_val = m_cnum.group(1) if (m_cnum and category in ("Comparable property", "Rental property")) else ""
                 results.append({
                     "page": p_no,
                     "category": category,
+                    "is_rental": category == "Rental property",
+                    "comp_num": cnum_val,
+                    "comp_number": cnum_val,
+                    "address": extracted_addr,
                     "label": caption,
                     "caption": caption,
                     "title": caption,
@@ -543,7 +600,7 @@ def _load_image_from_disk_or_zip(
 
 def extract_photos_from_uad36_xml(
     xml_path_or_bytes: Any,
-    max_photos: int = 100,
+    max_photos: int = 250,
     dpi: int = 72,
     include_images: bool = True,
     reference_records: Optional[Dict[str, Any]] = None,
@@ -644,7 +701,11 @@ def extract_photos_from_uad36_xml(
         loc_id = _get_val(img_node, "ImageFileLocationIdentifier")
         mime_id = _get_val(img_node, "MIMETypeIdentifier") or "image/jpeg"
 
-        val_use = prop_node.attrib.get("ValuationUseType", "") if prop_node is not None else "SubjectProperty"
+        val_use = (
+            (prop_node.attrib.get("ValuationUseType") or _get_val(prop_node, "ValuationUseType") or "")
+            if prop_node is not None
+            else "SubjectProperty"
+        )
         prop_addr = ""
         street_only = ""
         comp_num = ""
@@ -731,11 +792,11 @@ def extract_photos_from_uad36_xml(
                 else:
                     category = "Subject property"
                 caption = caption or "Subject Property"
-        elif val_use == "SalesComparable":
+        elif val_use in ("SalesComparable", "ComparableSale"):
             category = "Comparable property"
             c_label = f"Comparable Sale #{comp_num}" if comp_num else "Comparable Sale"
             caption = caption or (f"{c_label} - {prop_addr}" if prop_addr else c_label)
-        elif val_use in ("RentalComparable", "GrossRentMultiplierComparable"):
+        elif val_use in ("RentalComparable", "GrossRentMultiplierComparable", "Rental"):
             category = "Rental property"
             c_label = f"Rental Comp #{comp_num}" if comp_num else "Rental Comparable"
             caption = caption or (f"{c_label} - {prop_addr}" if prop_addr else c_label)
@@ -955,6 +1016,9 @@ def extract_photos_from_uad36_xml(
                 "original_caption": p_cap,
                 "original_label": p_cap,
                 "category": p_cand.get("category") or "General",
+                "is_rental": bool(p_cand.get("is_rental")) or (p_cand.get("category") == "Rental property"),
+                "comp_num": p_cand.get("comp_num") or "",
+                "comp_number": p_cand.get("comp_number") or p_cand.get("comp_num") or "",
                 "page": p_cand.get("page", 1),
                 "index": len(photos),
                 "match_status": "matched",

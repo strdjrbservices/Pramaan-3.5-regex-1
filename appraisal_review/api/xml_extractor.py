@@ -2876,7 +2876,7 @@ def _assess_photo_quality(pix: Any) -> Optional[Dict[str, Any]]:
 
 def extract_photos_from_xml(
     xml_path_or_bytes: Any,
-    max_photos: int = 100,
+    max_photos: int = 250,
     dpi: int = 72,
     include_images: bool = True,
     reference_records: Optional[Dict[str, Any]] = None,
@@ -8719,7 +8719,7 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         if extract_images:
             extracted_photos = extract_photos_from_xml(
                 xml_path_or_bytes,
-                max_photos=100,
+                max_photos=250,
                 dpi=72,
                 include_images=True,
                 reference_records=refs_for_photos

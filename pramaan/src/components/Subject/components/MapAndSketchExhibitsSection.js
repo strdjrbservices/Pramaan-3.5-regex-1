@@ -2259,21 +2259,48 @@ const synthesizeUad36Exhibits = (data, allData) => {
     is_vector_exhibit: isVectorSketch
   });
 
-  // Comparable photos
+  // Comparable & Rental photos
   const compPhotos = [];
-  const cPhotosRaw = photos.filter(p => p.category === 'Comparable property' || p.category === 'Comparable' || p.comp_num);
+  const rentalCompsList = root?.RENTAL_INFORMATION?.comparables || root?.RENTAL_COMPARABLES || root?.rental_comps || [];
+  const cPhotosRaw = photos.filter(p =>
+    p && (
+      p.category === 'Comparable property' ||
+      p.category === 'Comparable' ||
+      p.category === 'Rental property' ||
+      p.category === 'Rental' ||
+      p.is_rental ||
+      p.comp_num ||
+      p.comp_number
+    )
+  );
   cPhotosRaw.forEach(cp => {
     const cLbl = cp.label || cp.caption || '';
-    const mC = cLbl.match(/#?(\d+)/);
-    const cNum = mC ? parseInt(mC[1], 10) : (cp.comp_num ? parseInt(cp.comp_num, 10) : compPhotos.length + 1);
-    const matchedG = compsList.find(sc => sc.comp_num === cNum);
+    const isRental = Boolean(
+      cp.is_rental ||
+      cp.category === 'Rental property' ||
+      cp.category === 'Rental' ||
+      /rental/i.test(cLbl)
+    );
+    const mC = cLbl.match(/(?:comp(?:arable)?|sale|rental|rent)[^0-9]*#?\s*(\d+)/i) || cLbl.match(/#\s*(\d+)/);
+    const rawNum = cp.comp_num || cp.comp_number;
+    const cNum = rawNum ? parseInt(rawNum, 10) : (mC ? parseInt(mC[1], 10) : compPhotos.length + 1);
+    const matchedG = isRental
+      ? rentalCompsList.find(rc => parseInt(rc.comp_num, 10) === cNum)
+      : compsList.find(sc => sc.comp_num === cNum);
     compPhotos.push({
       comp_num: cNum,
-      label: `Comparable Sale #${cNum}`,
+      comp_number: cNum,
+      category: isRental ? 'Rental' : 'Comparable',
+      item_type: isRental ? 'Rental' : 'Comparable',
+      is_rental: isRental,
+      label: isRental ? `Rental Comp #${cNum}` : `Comparable Sale #${cNum}`,
+      title: cp.title || (isRental ? `Rental Comp #${cNum}` : `Comparable Sale #${cNum}`),
+      caption: cp.caption || (isRental ? `Rental Comp #${cNum}` : `Comparable Sale #${cNum}`),
       street: cleanAddressArtifacts(cp.address || matchedG?.street || ''),
       address: cleanAddressArtifacts(cp.address || matchedG?.address || ''),
       proximity: matchedG?.proximity || cp.proximity || '',
-      sale_price: matchedG?.price || cp.sale_price || '',
+      sale_price: isRental ? '' : (matchedG?.price || cp.sale_price || ''),
+      monthly_rent: isRental ? (matchedG?.monthly_rent || matchedG?.price || cp.monthly_rent || '') : '',
       thumbnail: getPhotoSrc(cp),
       base64_preview: getPhotoSrc(cp),
       page: cp.page || 1
@@ -2621,7 +2648,13 @@ export const MapAndSketchExhibitsSection = ({
             const newPhotos = result.comparable_photos || [];
             const mergedPhotos = [...existingPhotos];
             newPhotos.forEach(np => {
-              if (!mergedPhotos.some(p => p.page_number === np.page_number && p.comp_num === np.comp_num)) {
+              const npIsRental = Boolean(np.is_rental || np.category === 'Rental' || np.category === 'Rental property' || np.item_type === 'Rental');
+              const npPage = np.page || np.page_number || 1;
+              if (!mergedPhotos.some(p => {
+                const pIsRental = Boolean(p.is_rental || p.category === 'Rental' || p.category === 'Rental property' || p.item_type === 'Rental');
+                const pPage = p.page || p.page_number || 1;
+                return pPage === npPage && p.comp_num === np.comp_num && pIsRental === npIsRental;
+              })) {
                 mergedPhotos.push(np);
               }
             });
