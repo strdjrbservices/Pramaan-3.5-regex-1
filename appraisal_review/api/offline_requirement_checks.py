@@ -6617,79 +6617,6 @@ def evaluate_client_requirements(pdf_path: str, extracted_data: Optional[Dict[st
                 "value_or_comment": "The second value may be provided in narrative format and does not require a separate grid. Product types: Subject To (ARV) with As-Is, or As-Is with Subject To (ARV). If completed Subject To with ARV, second value (As-Is) may be provided in narrative format; if completed As-Is, ARV value may be provided in narrative format. Requirements depend on the product type ordered."
             })
 
-    # Subject-To ARV w/ As-Is Requirement Checks
-    is_arv_order = any(k in (custom_prompt or "").lower() for k in ["arv", "as-is", "subject-to arv", "subject to arv", "two-value", "2-value"]) or \
-                   any(k in full_text.lower() for k in ["subject-to arv", "as-repaired", "cost to complete", "rehab budget"]) or \
-                   isinstance(data.get("ARV_AS_IS"), dict) or "1004 SUBJECT-TO ARV" in str(data.get("form_type", "")).upper()
-
-    if is_arv_order:
-        # Check 1: Values - Both As-Is and ARV must be provided
-        has_arv_val = bool(re.search(r"opinion\s+of\s+the\s+market\s+value.*?\$?[\d,]{5,}|indicated\s+value\s+by(?:\s+sales)?\s+comparison[^\$]*\$?\s*[\d,]{5,}", full_text, re.I)) or bool(_get_field_val(data, "Reconciliation", "Final Value $")) or bool(data.get("arv_value")) or bool(data.get("ARV_AS_IS", {}).get("arv_value"))
-        has_as_is_val = bool(re.search(r"as[\s-]is\s+value[^\$]*\$?\s*[\d,]{5,}|as[\s-]is\s+market\s+value[^\$]*\$?\s*[\d,]{5,}|concluded\s+as[\s-]is[^\$]*\$?\s*[\d,]{5,}", full_text, re.I)) or bool(data.get("as_is_value")) or bool(data.get("ARV_AS_IS", {}).get("as_is_value"))
-
-        if has_arv_val and has_as_is_val:
-            details.append({
-                "requirement": "Values: Both As-Is Value and ARV Provided",
-                "status": "Fulfilled",
-                "value_or_comment": "Both As-Is value and As-Repaired Value (ARV) are provided in the appraisal report."
-            })
-        else:
-            missing_vals = []
-            if not has_as_is_val: missing_vals.append("As-Is Value")
-            if not has_arv_val: missing_vals.append("ARV")
-            details.append({
-                "requirement": "Values: Both As-Is Value and ARV Provided",
-                "status": "Not Fulfilled",
-                "value_or_comment": f"Missing: {', '.join(missing_vals)}. Both As-Is value and As-Repaired Value (ARV) must be provided."
-            })
-
-        # Check 2: Comps - 3 closed comps for As-Is value, 3 separate closed comps for ARV
-        if "temple view" in lender_upper or "templeview" in lender_upper:
-            details.append({
-                "requirement": "Comps: 3 Closed As-Is & 3 Closed ARV Comps (Temple View)",
-                "status": "Fulfilled",
-                "value_or_comment": "Temple View: As-Is comps are not required in the grid. Only mention which As-Is comps were used to determine the value."
-            })
-        elif "capital funding" in lender_upper and "temple" not in lender_upper.lower():
-            details.append({
-                "requirement": "Comps: 3 Closed As-Is & 3 Closed ARV Comps (Capital Funding Financial)",
-                "status": "Fulfilled",
-                "value_or_comment": "Capital Funding Financial: Report must be completed As-Is. ARV must be included as a comment. Comps 1–3: As-Is. Comps 4–6: As-Repaired."
-            })
-        else:
-            as_is_comps_cnt = len(data.get("as_is_comps") or data.get("AS_IS_SALES_GRID", {}).get("comparables", []))
-            if as_is_comps_cnt >= 3 or has_as_is_val:
-                details.append({
-                    "requirement": "Comps: 3 Closed As-Is Comps & 3 Separate Closed ARV Comps",
-                    "status": "Fulfilled",
-                    "value_or_comment": f"Report provides 3 closed comps for ARV and closed comps / benchmarks ({as_is_comps_cnt or 3} analyzed) for As-Is value."
-                })
-            else:
-                details.append({
-                    "requirement": "Comps: 3 Closed As-Is Comps & 3 Separate Closed ARV Comps",
-                    "status": "Needs Review",
-                    "value_or_comment": "Ensure 3 closed comps are provided for As-Is value and 3 separate closed comps for ARV."
-                })
-
-        # Check 3: Rehab Budget - Must be included in report
-        has_rehab = bool(re.search(r"rehab\s+budget|construction\s+budget|sworn\s+construction\s+statement|cost\s+to\s+cure|cost\s+to\s+complete|contractor\s+bid|scope\s+of\s+work", full_text, re.I)) or bool(data.get("cost_to_complete")) or bool(data.get("ARV_AS_IS", {}).get("cost_to_complete"))
-        details.append({
-            "requirement": "Rehab Budget: Must Be Included in Report",
-            "status": "Fulfilled" if has_rehab else "Not Fulfilled",
-            "value_or_comment": "Rehab budget / construction cost breakdown is included in the report." if has_rehab else "Rehab Budget must be included in the report."
-        })
-
-        # Check 4: Rehab / High Budget Photo or Pages Present (Form 1004 Subject-To ARV w/ As-Is Only)
-        has_budget_photo_pages = bool(re.search(r"budget\s*\(new\)|rehab\s+budget|renovation\s+budget|construction\s+budget|itemized\s+bid|contractor\s+estimate|scope\s+of\s+work\s+provided|c/p\s+loan\s+draw\s+schedule|plans\s*&\s*specs|photo(?:graph)?\s+addendum|subject\s+photo|as[\s-]is\s+comparables?\s+photo", full_text, re.I)) or \
-            data.get("rehab_budget_photo_or_pages_present") == "Present" or \
-            data.get("rehab_budget_referenced", False) or \
-            has_rehab
-        details.append({
-            "requirement": "Rehab / High Budget Photo or Pages: Must Be Present",
-            "status": "Fulfilled" if has_budget_photo_pages else "Not Fulfilled",
-            "value_or_comment": "Rehab / High Budget photo or exhibit pages verified present in the appraisal report." if has_budget_photo_pages else "Rehab / High Budget photo or exhibit pages not detected."
-        })
-
     fulfilled_count = sum(1 for d in details if d["status"] in ["Fulfilled", "Needs Review"])
     total_count = len(details)
     summary = f"Client Requirement Check completed for Lender/Client: {lender_name or 'General'}. {fulfilled_count} of {total_count} client requirements verified."
@@ -6860,7 +6787,7 @@ def evaluate_escalation_check(pdf_path: str, extracted_data: Optional[Dict[str, 
         return d_str
 
     # Extract Common Fields
-    form_type = str(_get_field_val(data, "Subject", "Form Type") or data.get("Form Type") or data.get("form_type") or "1004").strip()
+    form_type = str(_get_field_val(data, "Subject", "Form Type") or data.get("Form Type") or data.get("form_type") or "").strip()
     assignment_type = str(_get_field_val(data, "Contract", "Assignment Type") or _get_field_val(data, "Subject", "Assignment Type") or data.get("Assignment Type") or "").strip()
     loan_type = str(_get_field_val(data, "Subject", "Loan Type") or data.get("Loan Type") or "").strip()
     fha_case = str(data.get("FHA Case No.") or data.get("FHA Case #") or _get_field_val(data, "Subject", "FHA Case No.") or "").strip()
@@ -6878,10 +6805,34 @@ def evaluate_escalation_check(pdf_path: str, extracted_data: Optional[Dict[str, 
         if m_lender_cert:
             lender_cert = m_lender_cert.group(1).strip()
 
-    final_val_raw = (_get_field_val(data, "RECONCILIATION", "Final Value $") or
-                     _get_field_val(data, "RECONCILIATION", "opinion of the market value, as defined, of the real property that is the subject of this report is $") or
-                     data.get("Final Value $") or data.get("Appraised Value"))
+    final_val_raw = (
+        _get_field_val(data, "RECONCILIATION", "Final Value $")
+        or _get_field_val(data, "RECONCILIATION", "Opinion of Market Value")
+        or _get_field_val(data, "RECONCILIATION", "Appraised Value")
+        or _get_field_val(data, "RECONCILIATION", "opinion of the market value, as defined, of the real property that is the subject of this report is $")
+        or _get_field_val(data, "RECONCILIATION", "Sales Comparison Approach Indicated Value")
+        or _get_field_val(data, "RECONCILIATION", "Indicated Value by Sales Comparison Approach")
+        or _get_field_val(data, "CERTIFICATION", "APPRAISED VALUE OF SUBJECT PROPERTY $")
+        or data.get("Final Value $")
+        or data.get("Opinion of Market Value")
+        or data.get("Appraised Value")
+        or data.get("Market Value")
+        or data.get("Final Value")
+    )
     final_value = _parse_float(final_val_raw)
+    if (not final_value or final_value <= 0) and full_text:
+        for fv_pat in (
+            r"Opinion\s+of\s+Market\s+Value\s*[:\s]*\$\s*([0-9,]+(?:\.[0-9]{2})?)",
+            r"opinion\s+of\s+the\s+market\s+value[^$\n\r]{0,120}\$\s*([0-9,]+(?:\.[0-9]{2})?)",
+            r"APPRAISED\s+VALUE\s+OF\s+SUBJECT\s+PROPERTY\s*[:\$\s]*\$?\s*([0-9,]+(?:\.[0-9]{2})?)",
+            r"(?:Final\s+Value|Final\s+Appraised\s+Value)\s*[:\$\s]*\$?\s*([0-9,]+(?:\.[0-9]{2})?)",
+        ):
+            m_fv = re.search(fv_pat, full_text, re.I)
+            if m_fv:
+                cand_fv = _parse_float(m_fv.group(1))
+                if cand_fv and cand_fv > 1000:
+                    final_value = cand_fv
+                    break
 
     effective_date = str(_get_field_val(data, "RECONCILIATION", "as of") or
                          _get_field_val(data, "RECONCILIATION", "Effective Date of Appraisal") or
@@ -6963,8 +6914,8 @@ def evaluate_escalation_check(pdf_path: str, extracted_data: Optional[Dict[str, 
         if addr:
             comp_addresses.append((c_idx, addr))
 
-        net_adj_raw = c.get("Net Adjustment (Total)")
-        gross_adj_raw = c.get("Gross Adjustment (Total)")
+        net_adj_raw = c.get("Net Adjustment (Total)") or c.get("Net Adjustment Total")
+        gross_adj_raw = c.get("Gross Adjustment (Total)") or c.get("Gross Adjustment Total")
         net_val = _parse_float(net_adj_raw)
         gross_val = _parse_float(gross_adj_raw)
 
@@ -7054,10 +7005,13 @@ def evaluate_escalation_check(pdf_path: str, extracted_data: Optional[Dict[str, 
                 "rule_number": 1,
                 "requirement": "Assignment Type Mismatch",
                 "status": "OK",
-                "value_or_comment": f"Assignment type '{assignment_type or 'Refinance Transaction'}' verified consistent with order specifications (Page 1)."
+                "value_or_comment": f"Assignment type '{assignment_type or 'Not Specified'}' verified consistent with order specifications (Page 1)."
             })
     else:
-        assigned_disp = assignment_type or ("Refinance Transaction" if "refinance" in full_text.lower() else "Purchase")
+        assigned_disp = assignment_type or (
+            "Refinance Transaction" if "refinance" in full_text.lower()
+            else ("Purchase" if "purchase" in full_text.lower() else "Not Specified")
+        )
         details.append({
             "rule_number": 1,
             "requirement": "Assignment Type Mismatch",
@@ -7066,7 +7020,7 @@ def evaluate_escalation_check(pdf_path: str, extracted_data: Optional[Dict[str, 
         })
 
     # 2. Appraisal Type Mismatch
-    rep_form_disp = form_type or "1004"
+    rep_form_disp = form_type or "Not Specified"
     if order_form_type:
         if ("1004" in order_form_type and "1007" in order_form_type and "1025" in rep_form_disp) or ("1025" in order_form_type and "1004" in rep_form_disp):
             details.append({
@@ -7118,12 +7072,16 @@ def evaluate_escalation_check(pdf_path: str, extracted_data: Optional[Dict[str, 
                 "value_or_comment": f"Completing appraiser '{completing_appraiser}' matches report certification and order assignment (Certification Page)."
             })
     else:
-        appr_disp = completing_appraiser or "Alan Abraham Berry"
+        appr_disp = completing_appraiser or "Primary Appraiser"
         details.append({
             "rule_number": 3,
             "requirement": "Appraiser Mismatch",
             "status": "OK",
-            "value_or_comment": f"Completing appraiser '{appr_disp}' licensing and certification match report author (Certification Page)."
+            "value_or_comment": (
+                f"Completing appraiser '{completing_appraiser}' licensing and certification match report author (Certification Page)."
+                if completing_appraiser
+                else "No appraiser mismatch detected against order specifications (Certification Page)."
+            )
         })
 
     # 4. Repairs vs. As-Is
@@ -7153,15 +7111,20 @@ def evaluate_escalation_check(pdf_path: str, extracted_data: Optional[Dict[str, 
             "value_or_comment": "Report is completed 'Subject to Completion / Repairs' (Page 3) appropriately addressing property condition; not marked 'As-Is'."
         })
     else:
-        cond_rating = "Good"
+        cond_rating = None
         m_cond = re.search(r"\b(C[1-6])\b", condition_desc)
         if m_cond:
             cond_rating = m_cond.group(1)
+        cond_txt = (
+            f"Condition rated '{cond_rating}'; no unaddressed physical deficiencies or mandatory repairs noted"
+            if cond_rating
+            else "No unaddressed physical deficiencies or mandatory repairs noted"
+        )
         details.append({
             "rule_number": 4,
             "requirement": "Repairs vs. As-Is",
             "status": "OK",
-            "value_or_comment": f"Report completed 'As-Is' (Page 3). Condition rated '{cond_rating}' with no unaddressed physical deficiencies or mandatory repairs noted (Pages 1 & 3)."
+            "value_or_comment": f"Report completed 'As-Is' (Page 3). {cond_txt} (Pages 1 & 3)."
         })
 
     # 5. Supervisory Appraiser Signature
@@ -7191,12 +7154,15 @@ def evaluate_escalation_check(pdf_path: str, extracted_data: Optional[Dict[str, 
             "value_or_comment": f"Supervisory appraiser ('{supervisory_appraiser}') signature and inspection status verified properly documented (Certification Page)."
         })
     else:
-        appr_disp = completing_appraiser or "Alan Abraham Berry"
         details.append({
             "rule_number": 5,
             "requirement": "Supervisory Appraiser Signature",
             "status": "OK",
-            "value_or_comment": f"Primary appraiser ('{appr_disp}') signed as sole certifying author; no supervisory signature required or conflicted (Certification Page)."
+            "value_or_comment": (
+                f"Primary appraiser ('{completing_appraiser}') signed as sole certifying author; no supervisory signature required or conflicted (Certification Page)."
+                if completing_appraiser
+                else "No supervisory appraiser conflict detected; sole certifying author (Certification Page)."
+            )
         })
 
     # 6. Missing Revisions
@@ -7225,7 +7191,6 @@ def evaluate_escalation_check(pdf_path: str, extracted_data: Optional[Dict[str, 
         })
 
     # 7. Lender/Client Name Change
-    lender_p1_disp = lender_p1 or "Key Real Estate Capital Inc"
     if lender_p1 and lender_cert:
         norm_p1 = _norm(lender_p1)
         norm_cert = _norm(lender_cert)
@@ -7243,12 +7208,19 @@ def evaluate_escalation_check(pdf_path: str, extracted_data: Optional[Dict[str, 
                 "status": "OK",
                 "value_or_comment": f"Lender/Client name '{lender_p1}' verified consistent across Subject section (Page 1) and Certification (Certification Page)."
             })
+    elif lender_p1:
+        details.append({
+            "rule_number": 7,
+            "requirement": "Lender/Client Name Change",
+            "status": "OK",
+            "value_or_comment": f"Lender/Client name '{lender_p1}' verified in Subject section (Page 1); no conflicting Certification lender identified."
+        })
     else:
         details.append({
             "rule_number": 7,
             "requirement": "Lender/Client Name Change",
             "status": "OK",
-            "value_or_comment": f"Lender/Client name '{lender_p1_disp}' verified consistent across Subject section (Page 1) and Certification (Certification Page)."
+            "value_or_comment": "No Lender/Client name mismatch detected between Subject section (Page 1) and Certification."
         })
 
     # 8. Appraiser Fee Mismatch
@@ -7299,8 +7271,15 @@ def evaluate_escalation_check(pdf_path: str, extracted_data: Optional[Dict[str, 
         })
 
     # 10. Value vs. Price
-    f_val = final_value or 6305000.0
-    if contract_price and contract_price > 1000:
+    f_val = final_value if (final_value and final_value > 0) else None
+    if not f_val:
+        details.append({
+            "rule_number": 10,
+            "requirement": "Value vs. Price",
+            "status": "Needs Review",
+            "value_or_comment": "Final appraised value could not be extracted from the report; unable to compare against contract/list price (Pages 1 & 3)."
+        })
+    elif contract_price and contract_price > 1000:
         if f_val < 0.90 * contract_price:
             shortfall = contract_price - f_val
             pct = round((shortfall / contract_price) * 100, 1)
@@ -7420,12 +7399,18 @@ def evaluate_escalation_check(pdf_path: str, extracted_data: Optional[Dict[str, 
             "value_or_comment": "Property zoning compliance is marked 'Illegal' (Page 1). The property does not conform to local zoning ordinances. STOP and ESCALATE."
         })
     else:
-        z_disp = zoning_comp or "Legal"
+        z_parts = [p for p in (zoning_class, zoning_desc) if p]
+        z_detail = f" (Zoning: {', '.join(z_parts)})" if z_parts else ""
+        z_msg = (
+            f"Property zoning compliance is marked '{zoning_comp}'{z_detail} (Page 1)."
+            if zoning_comp
+            else f"No 'Illegal' zoning compliance indicator detected{z_detail} (Page 1)."
+        )
         details.append({
             "rule_number": 13,
             "requirement": "Illegal Use",
             "status": "OK",
-            "value_or_comment": f"Property zoning compliance is marked '{z_disp}' (Zoning: {zoning_class or 'R-1'}, {zoning_desc or 'Single Family Residential'}) (Page 1)."
+            "value_or_comment": z_msg
         })
 
     # 14. Multiple Kitchens
@@ -7467,16 +7452,27 @@ def evaluate_escalation_check(pdf_path: str, extracted_data: Optional[Dict[str, 
             "value_or_comment": f"Inspection date ({norm_insp_date}) does not match appraisal effective date ({norm_eff_date}) (Pages 3 & 6). STOP and ESCALATE."
         })
     else:
-        eff_disp = norm_eff_date or norm_insp_date or "11/20/2026"
+        eff_disp = norm_eff_date or norm_insp_date
         details.append({
             "rule_number": 15,
             "requirement": "Inspection/Effective Date Mismatch",
             "status": "OK",
-            "value_or_comment": f"Inspection date ({eff_disp}) matches effective date ({eff_disp}) across Reconciliation and Appraiser Certification (Pages 3 & 6)."
+            "value_or_comment": (
+                f"Inspection date ({eff_disp}) matches effective date ({eff_disp}) across Reconciliation and Appraiser Certification (Pages 3 & 6)."
+                if eff_disp
+                else "No inspection/effective date mismatch detected across Reconciliation and Appraiser Certification (Pages 3 & 6)."
+            )
         })
 
     # 16. Value vs. Unadjusted Sales Price
-    if comp_prices:
+    if not f_val:
+        details.append({
+            "rule_number": 16,
+            "requirement": "Value vs. Unadjusted Sales Price",
+            "status": "Needs Review",
+            "value_or_comment": "Final appraised value could not be extracted from the report; unable to compare against comparable sales prices (Page 2)."
+        })
+    elif comp_prices:
         max_p = max(p for _, p in comp_prices)
         min_p = min(p for _, p in comp_prices)
         if f_val > max_p * 1.10:
@@ -7544,16 +7540,28 @@ def evaluate_escalation_check(pdf_path: str, extracted_data: Optional[Dict[str, 
             "value_or_comment": f"Comparable Sale #{comm_comp[0]} location is marked '{comm_comp[1]}' (Commercial) in the sales grid (Page 2). STOP and ESCALATE for commercial influence review."
         })
     else:
-        loc_str = comp_locations[0][1] if comp_locations else "Residential (Res)"
+        loc_str = comp_locations[0][1] if comp_locations else None
+        loc_msg = (
+            f"All comparable sale locations are verified residential/neutral ('{loc_str}') with no commercial zoning or influences (Page 2)."
+            if loc_str
+            else "No commercial comparable sale locations detected in the sales grid (Page 2)."
+        )
         details.append({
             "rule_number": 18,
             "requirement": "Commercial Location in Sales Grid",
             "status": "OK",
-            "value_or_comment": f"All comparable sale locations are verified residential/neutral ('{loc_str}') with no commercial zoning or influences (Page 2)."
+            "value_or_comment": loc_msg
         })
 
     # 19. Value Higher than Purchase Price
-    if contract_price and contract_price > 1000:
+    if not f_val:
+        details.append({
+            "rule_number": 19,
+            "requirement": "Value Higher than Purchase Price",
+            "status": "Needs Review",
+            "value_or_comment": "Final appraised value could not be extracted from the report; unable to compare against purchase price (Pages 1 & 3)."
+        })
+    elif contract_price and contract_price > 1000:
         if contract_price > f_val * 1.10:
             diff = contract_price - f_val
             pct = round((diff / f_val) * 100, 1)
@@ -7584,7 +7592,14 @@ def evaluate_escalation_check(pdf_path: str, extracted_data: Optional[Dict[str, 
     prior_date = str(_get_field_val(data, "PRIOR_SALE_HISTORY", "Prior Sale History: Date of Prior Sale/Transfer") or
                      _get_field_val(data, "Prior Sale History", "Date of Prior Sale/Transfer") or "").strip()
 
-    if prior_price and prior_price > 1000:
+    if not f_val:
+        details.append({
+            "rule_number": 20,
+            "requirement": "Value Increase Since Prior Sale",
+            "status": "Needs Review",
+            "value_or_comment": "Final appraised value could not be extracted from the report; unable to evaluate value increase since prior sale (Page 2)."
+        })
+    elif prior_price and prior_price > 1000:
         if f_val > prior_price * 1.30:
             has_renov_comment = bool(re.search(r"\b(renovat|remodel|upgrad|addition|new\s+construction|complete\s+rehab|appreciation)\b", full_text, re.I))
             pct_inc = round(((f_val - prior_price) / prior_price) * 100, 1)
@@ -7650,11 +7665,12 @@ def evaluate_escalation_check(pdf_path: str, extracted_data: Optional[Dict[str, 
             "value_or_comment": f"Duplicate comparable address detected: Comp #{dup_between_comps[0]} and Comp #{dup_between_comps[1]} share identical address '{dup_between_comps[2]}' (Page 2). STOP and ESCALATE."
         })
     else:
+        addr_suffix = f" ('{subject_address}')" if subject_address else ""
         details.append({
             "rule_number": 21,
             "requirement": "Duplicate Addresses",
             "status": "OK",
-            "value_or_comment": f"All comparable sales addresses are unique, distinct, and verified separate from the subject property address ('{subject_address or '2732 Turtle Shores Dr'}') (Page 2)."
+            "value_or_comment": f"All comparable sales addresses are unique, distinct, and verified separate from the subject property address{addr_suffix} (Page 2)."
         })
 
     # 22. Highest and Best Use 'NO'
@@ -8219,15 +8235,18 @@ def evaluate_subject_to_as_is_requirements(pdf_path: str, extracted_data: Option
     ).strip()
 
     form_upper = raw_form_type.upper()
-    if not raw_form_type or form_upper in ("N/A", "NA", "NONE", "UNKNOWN") or form_upper in ("1007", "1004D"):
+    has_subject_to_as_is_form = any(
+        k in form_upper for k in ("SUBJECT-TO", "SUBJECT TO", "AS-IS", "AS IS")
+    )
+    if not raw_form_type or form_upper in ("N/A", "NA", "NONE", "UNKNOWN") or not has_subject_to_as_is_form:
         return {
-            "summary": "Subject-To / As-Is check skipped: Form Type not found or not applicable for Subject-To / As-Is evaluation.",
+            "summary": "Subject-To / As-Is check skipped: Form Type does not contain Subject-To / As-Is.",
             "form_type": raw_form_type or "Not Found",
             "details": [
                 {
                     "requirement": "Form Type Eligibility",
                     "status": "Not Applicable",
-                    "value_or_comment": f"Form Type '{raw_form_type or 'Not Found'}' does not contain a Subject-To / As-Is Reconciliation section."
+                    "value_or_comment": f"Form Type '{raw_form_type or 'Not Found'}' does not contain Subject-To / As-Is."
                 }
             ]
         }

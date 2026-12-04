@@ -6040,8 +6040,12 @@ function Subject({ defaultFormType }) {
     if (!rawFormType) return false;
     const upper = rawFormType.toUpperCase();
     if (['N/A', 'NA', 'NONE', 'UNKNOWN'].includes(upper)) return false;
-    if (upper === '1007' || upper === '1004D') return false;
-    return true;
+    return (
+      upper.includes('SUBJECT-TO') ||
+      upper.includes('SUBJECT TO') ||
+      upper.includes('AS-IS') ||
+      upper.includes('AS IS')
+    );
   };
 
   const handleSubjectToAsIsCheck = async (promptOrForceReload = false, fileOverride = null, dataOverride = null, formTypeOverride = null) => {

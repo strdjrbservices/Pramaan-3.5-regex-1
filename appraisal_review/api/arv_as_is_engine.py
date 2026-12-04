@@ -74,6 +74,11 @@ AS_IS_PATTERNS = [
     r'AS[\s-]*IS\s+VALUE[^\$]{0,500}\$([\d,]+)',
     r'as-is\s+market\s+valuation\s+of\s*\$?\s*([\d,]+)\s+accounts\s+for\s+the\s+tangible\s+components',
     r'establishes\s+an\s+indicated\s+as-is\s+market\s+value\s+of\s*\$?\s*([\d,]+)',
+    r'comparable\s+sales\s+with\s+an\s+as[\s-]*is(?:\s+value)?\s+of\s*\$?\s*([\d,]+(?:\.\d{2})?)',
+    r'es(?:ti|it)mated\s+as[\s-]*is(?:\s+value)?\s*(?:of|is|:|=)?\s*\$?\s*([\d,]+(?:\.\d{2})?)',
+    r'\b(?:aiv|arv)\s+as[\s-]*is\s+valu(?:e|se)\s*(?:of|is|:|=)?\s*\$?\s*([\d,]+(?:\.\d{2})?)',
+    r'\baiv\s+valu(?:e|se)\s*(?:of|is|:|=)?\s*\$?\s*([\d,]+(?:\.\d{2})?)',
+    r'["\'\s]*as[\s-]*is["\'\s]*(?:value\s*)?(?:of|is|:|=)?\s*\$\s*([\d,]+(?:\.\d{2})?)',
 ]
 
 
@@ -252,6 +257,8 @@ class ARVAsIsEngine:
         # Check Sales Comparison indicated value
         if not result["arv_value"]:
             sc_m = re.search(r"Indicated\s+Value\s+by(?:\s*Sales)?\s+Comparison\s+Approach[^\d\n]{0,30}\$?\s*([\d,]{5,})", full_text, re.I)
+            if not sc_m:
+                sc_m = re.search(r"\bARV\s+valu(?:e|se)\s*(?:of|is|:|=)?\s*\$?\s*([\d,]{5,}(?:\.\d{2})?)", full_text, re.I)
             if sc_m:
                 v_num = clean_numeric(sc_m.group(1))
                 if v_num and 40000 <= v_num <= 200000000:
