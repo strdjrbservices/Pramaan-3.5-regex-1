@@ -4,6 +4,7 @@
 
 export const detectFormTypeFromXmlString = (xmlString) => {
   if (!xmlString) return null;
+  if (xmlString.startsWith('PK')) return null;
   try {
     // 0. Check UAD 3.6 / Appraisal Version #1
     if (
@@ -109,6 +110,10 @@ export const detectFormTypeFromXmlString = (xmlString) => {
 
 export const detectFormTypeFromXmlFile = (file, callback) => {
   if (!file || typeof callback !== 'function') return;
+  if (file.name && file.name.toLowerCase().endsWith('.zip')) {
+    callback('Appraisal Version #1');
+    return;
+  }
   try {
     if (file.size <= 500000) {
       const reader = new FileReader();

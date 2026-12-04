@@ -583,7 +583,7 @@ class ContractPdfExtractor:
                     raw_txt = f"{raw_txt}\n{ocr_txt}".strip()
             else:
                 try:
-                    pix = page.get_pixmap(dpi=120)
+                    pix = page.get_pixmap(dpi=100)
                     enhanced = enhance_pixmap_for_ocr(pix)
                     ocr_txt = _fast_ocr_text(enhanced, ensure_easyocr_fn=self._ensure_reader, easyocr_reader=self.reader)
                     _GLOBAL_OCR_CACHE[cache_key] = ocr_txt
@@ -1211,10 +1211,22 @@ class ContractPdfExtractor:
                         if "effective_date" not in dates:
                             dates["effective_date"] = iso
 
-        # Sweep all pages for attached Addenda / Amendments overriding the purchase price or date
+        # Sweep pages for attached Addenda / Amendments overriding the purchase price or date
+        # Check digital text on all pages first (instant); only OCR the last 3 pages if scanned
         if form_family != "Contract Addendum / Amendment":
-            for p_idx in range(1, len(self.doc) + 1):
-                p_text = self.get_text(p_idx)
+            total_pages = len(self.doc)
+            for p_idx in range(1, total_pages + 1):
+                if p_idx in self._page_cache:
+                    p_text = self._page_cache[p_idx]
+                else:
+                    dig_txt = self.doc[p_idx - 1].get_text("text") or ""
+                    if len(re.findall(r"[a-zA-Z0-9]", dig_txt)) >= 25:
+                        p_text = dig_txt
+                        self._page_cache[p_idx] = dig_txt
+                    elif p_idx > max(1, total_pages - 3):
+                        p_text = self.get_text(p_idx)
+                    else:
+                        continue
                 if re.search(r"\b(?:ADDENDUM|AMENDMENT\s+TO)\b", p_text, re.I):
                     m_override = re.search(r'setting\s+(?:the\s+)?(?:contract\s+)?(?:purchase|sales)?\s*price\s+(?:at|to)\s*[$]?\s*([0-9.,uUoOD]+)', p_text, re.I)
                     if not m_override:
@@ -1691,12 +1703,18 @@ class ContractGroundTruthVerifier:
             })
 
         self._fallback_extractor = None
+        self._fallback_data = None
 
     def close(self):
         try:
             self.doc.close()
         except Exception:
             pass
+        if self._fallback_extractor is not None:
+            try:
+                self._fallback_extractor.close()
+            except Exception:
+                pass
 
     def _ensure_reader(self):
         if self.reader is None and not self._reader_attempted:
@@ -1737,8 +1755,8 @@ class ContractGroundTruthVerifier:
 
         try:
             page = self.doc[idx]
-            # Use 120 DPI with RapidOCR primary / EasyOCR fallback for optimal speed and digit recognition
-            pix = page.get_pixmap(dpi=120)
+            # Use 100 DPI with RapidOCR primary / EasyOCR fallback for optimal speed and digit recognition
+            pix = page.get_pixmap(dpi=100)
             enhanced_bytes = enhance_pixmap_for_ocr(pix)
             ocr_txt = _fast_ocr_text(enhanced_bytes, ensure_easyocr_fn=self._ensure_reader, easyocr_reader=self.reader, batch_size=8)
             _GLOBAL_OCR_CACHE[cache_key] = ocr_txt
@@ -1748,15 +1766,25 @@ class ContractGroundTruthVerifier:
             return ""
 
     def _get_fallback_contract_data(self) -> Dict[str, Any]:
+        if self._fallback_data is not None:
+            return self._fallback_data
         if self._fallback_extractor is None:
             if hasattr(self, "contract_path") and self.contract_path and os.path.exists(self.contract_path):
                 self._fallback_extractor = ContractPdfExtractor(self.contract_path, easyocr_reader=self.reader)
+                for p in self.pages_data:
+                    if not p["is_scanned"] and p["text"]:
+                        self._fallback_extractor._page_cache[p["page"]] = p["text"]
+                    elif p["ocr_text"]:
+                        self._fallback_extractor._page_cache[p["page"]] = p["ocr_text"]
             else:
-                return {}
+                self._fallback_data = {}
+                return self._fallback_data
         try:
-            return self._fallback_extractor.extract()
+            self._fallback_data = self._fallback_extractor.extract() or {}
+            return self._fallback_data
         except Exception:
-            return {}
+            self._fallback_data = {}
+            return self._fallback_data
 
     def _extract_snippet(self, text: str, start_pos: int, end_pos: int) -> str:
         start = max(0, start_pos - 45)
