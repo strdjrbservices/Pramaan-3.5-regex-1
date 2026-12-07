@@ -3001,9 +3001,11 @@ def extract_photos_from_xml(
                 reference_records["subject"] = {"street": st, "city": city, "state": state, "zipcode": zipc, "address": full}
 
             # 2. Extract from PDF text if doc is available
+            page_texts_cache = {}
             if doc:
                 for pno in range(len(doc)):
                     txt = doc[pno].get_text()
+                    page_texts_cache[pno] = txt
                     if not reference_records["subject"] and any(k in txt.upper() for k in ["SUBJECT PROPERTY", "UNIFORM RESIDENTIAL"]):
                         m_addr = re.search(r'Property\s+Address\s*[:\n]\s*([^\n]+)', txt, re.I)
                         if m_addr:
@@ -3144,9 +3146,9 @@ def extract_photos_from_xml(
             m_sketch_page = re.search(r'(?:PAGE\s*[-#]?\s*(\d+))', hdr_clip)
             if m_sketch_page:
                 caption = f"Building Sketch (Page {m_sketch_page.group(1)})"
-            pix = page.get_pixmap(clip=clip_rect, dpi=120)
+            pix = page.get_pixmap(clip=clip_rect, dpi=min(max(dpi, 72), 96))
             try:
-                img_bytes = pix.tobytes("jpeg", jpg_quality=80)
+                img_bytes = pix.tobytes("jpeg", jpg_quality=75)
             except TypeError:
                 img_bytes = pix.tobytes("jpeg")
             b64_str = base64.b64encode(img_bytes).decode("utf-8")
@@ -3205,8 +3207,12 @@ def extract_photos_from_xml(
             exhibit_caption = f"{first_hdr_line} (Page {p_no})" if first_hdr_line else f"Exhibit (Page {p_no})"
             b64_str = ""
             if include_images:
-                pix = page.get_pixmap(dpi=max(dpi, 120))
-                b64_str = f"data:image/jpeg;base64,{base64.b64encode(pix.tobytes('jpeg')).decode('utf-8')}"
+                pix = page.get_pixmap(dpi=min(max(dpi, 72), 96))
+                try:
+                    _ex_bytes = pix.tobytes("jpeg", jpg_quality=75)
+                except TypeError:
+                    _ex_bytes = pix.tobytes("jpeg")
+                b64_str = f"data:image/jpeg;base64,{base64.b64encode(_ex_bytes).decode('utf-8')}"
             photos.append({
                 "page": p_no,
                 "category": exhibit_cat,
@@ -3487,30 +3493,27 @@ def extract_photos_from_xml(
                             best_label = cand_lbl
                             break
 
-            # Check Layout D: pdfplumber targeted crop fallback only if PyMuPDF word matching missed
-            if not best_label and pdfplumber is not None and pdf_bytes:
+            # Check Layout D: fast PyMuPDF clip text fallback (avoids slow pdfplumber.open on full PDF)
+            if not best_label:
                 try:
-                    if plumber_doc is None:
-                        plumber_doc = pdfplumber.open(io.BytesIO(pdf_bytes))
-                    if p_idx < len(plumber_doc.pages):
-                        ppage = plumber_doc.pages[p_idx]
-                        crop_regions = [
-                            (max(0, frame.x0 - 30), max(82, frame.y1 - 8), min(ppage.width, frame.x1 + 30), min(ppage.height, min(next_row_y0 + 8, frame.y1 + 85))),
-                            (max(0, frame.x0 - 30), max(82, max(prev_row_y1 - 8, frame.y0 - 45)), min(ppage.width, frame.x1 + 30), min(ppage.height, frame.y0 + 8)),
-                            (max(0, frame.x0 + 4), max(82, frame.y1 - frame.height * 0.22), min(ppage.width, frame.x1 - 4), min(ppage.height, frame.y1)),
-                        ]
-                        if not has_right_neighbor:
-                            crop_regions.append((max(0, frame.x1 - 15), max(82, frame.y0 - 5), min(ppage.width, frame.x1 + 240), min(ppage.height, frame.y1 + 5)))
-                        for cr in crop_regions:
-                            if cr[2] > cr[0] + 10 and cr[3] > cr[1] + 5:
-                                cr_txt = (ppage.crop(cr).extract_text() or "").strip()
-                                for cr_ln in cr_txt.split("\n"):
-                                    cr_ln = cr_ln.strip()
-                                    if not _is_boilerplate_photo_label(cr_ln):
-                                        best_label = cr_ln
-                                        break
-                            if best_label:
-                                break
+                    pw, ph = page.rect.width, page.rect.height
+                    crop_regions = [
+                        (max(0, frame.x0 - 30), max(82, frame.y1 - 8), min(pw, frame.x1 + 30), min(ph, min(next_row_y0 + 8, frame.y1 + 85))),
+                        (max(0, frame.x0 - 30), max(82, max(prev_row_y1 - 8, frame.y0 - 45)), min(pw, frame.x1 + 30), min(ph, frame.y0 + 8)),
+                        (max(0, frame.x0 + 4), max(82, frame.y1 - frame.height * 0.22), min(pw, frame.x1 - 4), min(ph, frame.y1)),
+                    ]
+                    if not has_right_neighbor:
+                        crop_regions.append((max(0, frame.x1 - 15), max(82, frame.y0 - 5), min(pw, frame.x1 + 240), min(ph, frame.y1 + 5)))
+                    for cr in crop_regions:
+                        if cr[2] > cr[0] + 10 and cr[3] > cr[1] + 5:
+                            cr_txt = (page.get_text("text", clip=fitz.Rect(*cr)) or "").strip()
+                            for cr_ln in cr_txt.split("\n"):
+                                cr_ln = cr_ln.strip()
+                                if not _is_boilerplate_photo_label(cr_ln):
+                                    best_label = cr_ln
+                                    break
+                        if best_label:
+                            break
                 except Exception:
                     pass
 
@@ -3532,7 +3535,7 @@ def extract_photos_from_xml(
                     for s_rect in ocr_strips:
                         if s_rect.width < 20 or s_rect.height < 10:
                             continue
-                        s_pix = page.get_pixmap(clip=s_rect, dpi=150)
+                        s_pix = page.get_pixmap(clip=s_rect, dpi=100)
                         s_arr = np.frombuffer(s_pix.samples, dtype=np.uint8).reshape(s_pix.height, s_pix.width, s_pix.n)
                         s_bgr = cv2.cvtColor(s_arr, cv2.COLOR_RGBA2BGR) if s_pix.n == 4 else cv2.cvtColor(s_arr, cv2.COLOR_RGB2BGR)
                         ocr_hits = ocr_extractor.run_ocr(s_bgr)
