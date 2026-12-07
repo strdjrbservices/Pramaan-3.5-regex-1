@@ -656,7 +656,140 @@ const getSubjectGridData = (data, allData) => {
   };
 };
 
-const getImprovementsRoomCounts = (data, allData) => {
+const parseNumericValue = (val) => {
+  if (val === null || val === undefined || val === '') return null;
+  const m = String(val).replace(/,/g, '').match(/([0-9]+(?:\.[0-9]+)?)/);
+  return m ? parseFloat(m[1]) : null;
+};
+
+const isAppraisalVersion1Report = (data, allData, propFlag = false) => {
+  if (propFlag) return true;
+  const root = { ...(allData || {}), ...(data || {}) };
+  const summary = root.SUMMARY || root.Summary || {};
+  const fields = root.fields || {};
+  const ver =
+    root['Appraisal Version'] ||
+    summary['Appraisal Version'] ||
+    fields['Appraisal Version'] ||
+    root.formType ||
+    root.form_type ||
+    '';
+  const verStr = String(ver).trim();
+  return /^(?:#?1|version\s*1|appraisal\s*version\s*#?1)$/i.test(verStr) || /appraisal\s*version\s*#?1/i.test(verStr);
+};
+
+const normalizeLevelKey = (lvl) => {
+  const s = String(lvl || '').trim().toLowerCase();
+  if (!s) return '';
+  if (/\b(?:level\s*1|1st\s*floor|first\s*floor|main\s*level|main\s*floor)\b/i.test(s)) return 'level_1';
+  if (/\b(?:level\s*2|2nd\s*floor|second\s*floor|upper\s*level)\b/i.test(s)) return 'level_2';
+  if (/\b(?:level\s*3|3rd\s*floor|third\s*floor)\b/i.test(s)) return 'level_3';
+  if (/\b(?:level\s*4|4th\s*floor|fourth\s*floor)\b/i.test(s)) return 'level_4';
+  if (/\b(?:basement|bsmt|below\s*grade|lower\s*level|cellar)\b/i.test(s)) return 'basement';
+  if (/\battic\b/i.test(s)) return 'attic';
+  if (/\bgarage\b/i.test(s)) return 'garage';
+  if (/\badu\b/i.test(s)) return 'adu';
+  return s.replace(/[^a-z0-9]+/g, '_');
+};
+
+const extractUnitInteriorLevels = (data, allData) => {
+  const root = { ...(allData || {}), ...(data || {}) };
+  const imp = root.IMPROVEMENTS || root.Improvements || root.improvements || {};
+  const fields = root.fields?.IMPROVEMENTS || root.fields?.Improvements || {};
+  const clean = root.clean_data?.Improvements || {};
+
+  const getVal = (k) => {
+    if (imp[k] !== undefined && imp[k] !== null && String(imp[k]).trim() !== '') return String(imp[k]).trim();
+    if (fields[k] !== undefined && fields[k] !== null && String(fields[k]).trim() !== '') return String(fields[k]).trim();
+    if (clean[k] !== undefined && clean[k] !== null && String(clean[k]).trim() !== '') return String(clean[k]).trim();
+    if (root[k] !== undefined && root[k] !== null && String(root[k]).trim() !== '') return String(root[k]).trim();
+    return '';
+  };
+
+  const levels = [];
+  for (let rowIdx = 1; rowIdx <= 10; rowIdx++) {
+    const level = getVal(`Level in Unit Row ${rowIdx}`);
+    const grade = getVal(`Grade Level Detail Row ${rowIdx}`);
+    const finish = getVal(`Finish Row ${rowIdx}`);
+    const areaRaw = getVal(`Area Row ${rowIdx}`);
+    const roomSummaryRaw = getVal(`Room Summary Row ${rowIdx}`);
+
+    if (!level && !grade && !finish && !areaRaw && !roomSummaryRaw) continue;
+
+    const areaSqft = parseNumericValue(areaRaw);
+    const items = [];
+    let bedrooms = 0;
+    let fullBaths = 0;
+    let halfBaths = 0;
+    let livingCount = 0;
+    let kitchenCount = 0;
+    let diningCount = 0;
+
+    if (roomSummaryRaw) {
+      roomSummaryRaw.split(',').forEach((token) => {
+        const t = token.trim();
+        if (!t) return;
+        const m = t.match(/^(\d+)\s*-\s*(.+)$/);
+        const count = m ? parseInt(m[1], 10) : 1;
+        const name = (m ? m[2] : t).trim();
+        const classified = classifyRoomLabel(name);
+        items.push({
+          raw: t,
+          label: name,
+          count,
+          category: classified.category,
+          standardName: classified.standardName
+        });
+
+        if (classified.category === 'bedrooms') {
+          bedrooms += count;
+        } else if (classified.category === 'bathrooms') {
+          if (classified.standardName === 'Half Bath' || /half|1\/2|0\.5/i.test(name)) {
+            halfBaths += count;
+          } else {
+            fullBaths += count;
+          }
+        } else if (classified.category === 'living') {
+          livingCount += count;
+        } else if (classified.category === 'kitchen_dining') {
+          if (/kitchen/i.test(name)) kitchenCount += count;
+          else diningCount += count;
+        }
+      });
+    }
+
+    const totalBaths = fullBaths + (0.5 * halfBaths);
+    const habitableRooms = bedrooms + livingCount + kitchenCount + diningCount;
+    const isAboveGrade = !grade || /above\s*grade/i.test(grade);
+    const isFinished = !finish || (/finished/i.test(finish) && !/unfinished/i.test(finish));
+
+    levels.push({
+      rowIdx,
+      level: level || `Level ${rowIdx}`,
+      canonicalKey: normalizeLevelKey(level || `Level ${rowIdx}`),
+      grade,
+      finish,
+      isAboveGrade,
+      isFinished,
+      areaRaw,
+      areaSqft,
+      roomSummaryRaw,
+      items,
+      bedrooms,
+      fullBaths,
+      halfBaths,
+      totalBaths,
+      livingCount,
+      kitchenCount,
+      diningCount,
+      habitableRooms
+    });
+  }
+
+  return levels;
+};
+
+const getImprovementsRoomCounts = (data, allData, isV1 = false) => {
   const root = { ...(allData || {}), ...(data || {}) };
   const imp = root.IMPROVEMENTS || root.Improvements || root.improvements || {};
   const fields = root.fields?.IMPROVEMENTS || root.fields?.Improvements || {};
@@ -672,7 +805,7 @@ const getImprovementsRoomCounts = (data, allData) => {
     return '';
   };
 
-  const rawRooms = getVal([
+  let rawRooms = getVal([
     'Finished area above grade Rooms',
     'Rooms',
     'Total Rooms',
@@ -680,7 +813,7 @@ const getImprovementsRoomCounts = (data, allData) => {
     'Finished Area Above Grade Rooms'
   ]);
 
-  const rawBeds = getVal([
+  let rawBeds = getVal([
     'Finished area above grade Bedrooms',
     'Bedrooms',
     'Total Bedrooms',
@@ -688,7 +821,7 @@ const getImprovementsRoomCounts = (data, allData) => {
     'Finished Area Above Grade Bedrooms'
   ]);
 
-  const rawBaths = getVal([
+  let rawBaths = getVal([
     'Finished area above grade Bath(s)',
     'Finished area above grade Baths',
     'Bath(s)',
@@ -699,21 +832,53 @@ const getImprovementsRoomCounts = (data, allData) => {
     'Finished Area Above Grade Bath(s)',
     'Finished Area Above Grade Bathroom(s)'
   ]);
+  let bathsDetail = '';
 
-  const rawGLA = getVal([
+  let rawGLA = getVal([
     'Square Feet of Gross Living Area Above Grade',
     'Gross Living Area',
     'Gross Living Area: square feet',
     'Square Feet of Gross Living Area',
     'GLA',
     'Finished area above grade GLA',
-    'Above Grade Finished Area'
+    'Above Grade Finished Area',
+    ...(isV1 ? ['Finished Above Grade'] : [])
   ]);
+
+  if (isV1) {
+    const rawFullBath = getVal(['Total Bathrooms - Full', 'Bathrooms - Full']);
+    const rawHalfBath = getVal(['Total Bathrooms - Half', 'Bathrooms - Half']);
+    const fullNum = parseNumericValue(rawFullBath);
+    const halfNum = parseNumericValue(rawHalfBath);
+    if (fullNum !== null || halfNum !== null) {
+      const f = fullNum || 0;
+      const h = halfNum || 0;
+      const combined = f + (0.5 * h);
+      rawBaths = Number.isInteger(combined) ? `${combined}.0` : String(combined);
+      bathsDetail = `${f} Full, ${h} Half`;
+    }
+
+    const unitLevels = extractUnitInteriorLevels(data, allData);
+    const aboveFinLevels = unitLevels.filter(l => l.isAboveGrade && l.isFinished);
+    if (!rawGLA && aboveFinLevels.length > 0) {
+      const sumArea = aboveFinLevels.reduce((acc, l) => acc + (l.areaSqft || 0), 0);
+      if (sumArea > 0) rawGLA = String(sumArea);
+    }
+    if (!rawBeds && aboveFinLevels.length > 0) {
+      const sumBeds = aboveFinLevels.reduce((acc, l) => acc + l.bedrooms, 0);
+      if (sumBeds > 0) rawBeds = String(sumBeds);
+    }
+    if (!rawRooms && aboveFinLevels.length > 0) {
+      const sumRooms = aboveFinLevels.reduce((acc, l) => acc + l.habitableRooms, 0);
+      if (sumRooms > 0) rawRooms = String(sumRooms);
+    }
+  }
 
   const rawBasementArea = getVal([
     'Basement Area sq.ft.',
     'Basement Area',
-    'Improvements Basement Area'
+    'Improvements Basement Area',
+    ...(isV1 ? ['Finished Below Grade'] : [])
   ]);
 
   const rawBasementFinish = getVal([
@@ -735,6 +900,7 @@ const getImprovementsRoomCounts = (data, allData) => {
     totalRooms: rawRooms,
     bedrooms: rawBeds,
     bathrooms: rawBaths,
+    bathroomsDetail: bathsDetail,
     gla: rawGLA,
     basementArea: rawBasementArea,
     basementFinish: rawBasementFinish,
@@ -745,7 +911,7 @@ const getImprovementsRoomCounts = (data, allData) => {
   };
 };
 
-const getSalesGridSubjectRoomCounts = (data, allData) => {
+const getSalesGridSubjectRoomCounts = (data, allData, isV1 = false) => {
   const root = { ...(allData || {}), ...(data || {}) };
   const sGrid = root.SALES_GRID || root['Sales Grid'] || root.sales_grid || root.SALES_COMPARISON || {};
   const sSubj = sGrid.Subject || sGrid.SUBJECT || {};
@@ -754,13 +920,13 @@ const getSalesGridSubjectRoomCounts = (data, allData) => {
   const fieldsSubj = fieldsSGrid.Subject || fieldsSGrid.SUBJECT || root.fields?.Subject || {};
   const cleanGrid = root.clean_data?.['Sales Grid']?.Subject || root.clean_data?.SALES_GRID?.Subject || root.clean_data?.Subject || {};
 
-  const getVal = (keys) => {
+  const getVal = (keys, allowRootFallback = false) => {
     for (const k of keys) {
       if (sSubj[k] !== undefined && sSubj[k] !== null && String(sSubj[k]).trim() !== '') return String(sSubj[k]).trim();
       if (fieldsSubj[k] !== undefined && fieldsSubj[k] !== null && String(fieldsSubj[k]).trim() !== '') return String(fieldsSubj[k]).trim();
       if (cleanGrid[k] !== undefined && cleanGrid[k] !== null && String(cleanGrid[k]).trim() !== '') return String(cleanGrid[k]).trim();
       if (rootSubj[k] !== undefined && rootSubj[k] !== null && String(rootSubj[k]).trim() !== '') return String(rootSubj[k]).trim();
-      if (/^subject\b/i.test(k)) {
+      if (/^subject\b/i.test(k) || allowRootFallback) {
         if (sGrid[k] !== undefined && sGrid[k] !== null && String(sGrid[k]).trim() !== '') return String(sGrid[k]).trim();
         if (root[k] !== undefined && root[k] !== null && String(root[k]).trim() !== '') return String(root[k]).trim();
       }
@@ -780,7 +946,7 @@ const getSalesGridSubjectRoomCounts = (data, allData) => {
     'Subject Bedrooms',
     'Total Bedrooms',
     'Subject Above Grade Bedrooms'
-  ]);
+  ], isV1);
 
   let rawBaths = getVal([
     'Baths',
@@ -790,6 +956,21 @@ const getSalesGridSubjectRoomCounts = (data, allData) => {
     'Total Bathrooms',
     'Subject Above Grade Bathrooms'
   ]);
+  let bathsDetail = '';
+
+  if (isV1) {
+    const rawFullBath = getVal(['Bathrooms - Full', 'Subject Bathrooms - Full'], true);
+    const rawHalfBath = getVal(['Bathrooms - Half', 'Subject Bathrooms - Half'], true);
+    const fullNum = parseNumericValue(rawFullBath);
+    const halfNum = parseNumericValue(rawHalfBath);
+    if (fullNum !== null || halfNum !== null) {
+      const f = fullNum || 0;
+      const h = halfNum || 0;
+      const combined = f + (0.5 * h);
+      rawBaths = Number.isInteger(combined) ? `${combined}.0` : String(combined);
+      bathsDetail = `${f} Full, ${h} Half`;
+    }
+  }
 
   const rawAboveGrade = getVal([
     'Above Grade Room Count',
@@ -835,9 +1016,9 @@ const getSalesGridSubjectRoomCounts = (data, allData) => {
     'GLA',
     'Subject GLA',
     'Finished Area Above Grade'
-  ]);
+  ], isV1);
 
-  const rawBasement = getVal([
+  let rawBasement = getVal([
     'Basement & Finished Rooms Below Grade',
     'Subject Basement & Finished Rooms Below Grade',
     'Basement Description',
@@ -845,6 +1026,17 @@ const getSalesGridSubjectRoomCounts = (data, allData) => {
     'Subject Basement',
     'Other (e.g., basement, etc.)'
   ]);
+
+  if (isV1 && !rawBasement) {
+    const rawFinBg = getVal(['Finished Area Below Grade'], true);
+    const rawUnfinBg = getVal(['Unfinished Area Below Grade'], true);
+    const finNum = parseNumericValue(rawFinBg);
+    const unfinNum = parseNumericValue(rawUnfinBg);
+    if (finNum !== null || unfinNum !== null) {
+      const totalBg = (finNum || 0) + (unfinNum || 0);
+      rawBasement = `${totalBg} Sq Ft`;
+    }
+  }
 
   const rawBasementFinished = getVal([
     'Rooms Below Grade',
@@ -857,6 +1049,7 @@ const getSalesGridSubjectRoomCounts = (data, allData) => {
     totalRooms: rawRooms,
     bedrooms: rawBeds,
     bathrooms: rawBaths,
+    bathroomsDetail: bathsDetail,
     aboveGradeRoomCount: rawAboveGrade,
     gla: rawGLA,
     basement: rawBasement,
@@ -2361,7 +2554,9 @@ export const MapAndSketchExhibitsSection = ({
   selectedFile = null,
   verifyImagesUrl,
   onVerifyImagesClick,
+  isAppraisalVersion1 = false,
 }) => {
+  const isV1 = useMemo(() => isAppraisalVersion1Report(data, allData, isAppraisalVersion1), [data, allData, isAppraisalVersion1]);
   const handleVerifyImages = () => {
     if (typeof onVerifyImagesClick === 'function') {
       onVerifyImagesClick();
@@ -4313,8 +4508,8 @@ export const MapAndSketchExhibitsSection = ({
 
                           {/* Room Count & GLA Reconciliation: Building Sketch vs Improvements vs Sales Grid vs Photos */}
                           {(() => {
-                            const impCounts = getImprovementsRoomCounts(data, allData);
-                            const gridCounts = getSalesGridSubjectRoomCounts(data, allData);
+                            const impCounts = getImprovementsRoomCounts(data, allData, isV1);
+                            const gridCounts = getSalesGridSubjectRoomCounts(data, allData, isV1);
                             const photoCounts = getPhotoRoomCounts(data, allData, scanResult);
                             const sketchGLA = getSketchGLA(sketchItem);
 
@@ -4494,14 +4689,18 @@ export const MapAndSketchExhibitsSection = ({
                               ? rawBathDisp
                               : (activeBathCount ? `${activeBathCount} Bath(s)` : null);
 
+                            const impGlaNum = parseNumericValue(impCounts.gla);
+                            const gridGlaNum = parseNumericValue(gridCounts.gla);
+                            const sketchGlaNum = parseNumericValue(sketchGLA);
+
                             const rows = [
                               {
                                 metric: 'Gross Living Area (GLA)',
                                 icon: <ArchitectureIcon fontSize="small" sx={{ color: '#059669' }} />,
-                                sketchDisplay: sketchGLA ? `${Number(sketchGLA).toLocaleString()} Sq Ft` : (sketchItem.areas?.length > 0 ? `${sketchItem.areas[0].area}` : (impCounts.gla ? `${Number(String(impCounts.gla).replace(/,/g, '')).toLocaleString()} Sq Ft` : '—')),
-                                sketchDetail: sketchGLA ? 'Calculated Floor Plan Area' : (sketchItem.areas?.length > 0 ? 'Canvas Area Extract' : 'Reconciled from Appraisal Report'),
-                                impDisplay: impCounts.gla ? `${Number(String(impCounts.gla).replace(/,/g, '')).toLocaleString()} Sq Ft` : '—',
-                                gridDisplay: gridCounts.gla ? `${Number(String(gridCounts.gla).replace(/,/g, '')).toLocaleString()} Sq Ft` : '—',
+                                sketchDisplay: sketchGlaNum !== null ? `${sketchGlaNum.toLocaleString()} Sq Ft` : (sketchItem.areas?.length > 0 ? `${sketchItem.areas[0].area}` : (impGlaNum !== null ? `${impGlaNum.toLocaleString()} Sq Ft` : '—')),
+                                sketchDetail: sketchGlaNum !== null ? 'Calculated Floor Plan Area' : (sketchItem.areas?.length > 0 ? 'Canvas Area Extract' : 'Reconciled from Appraisal Report'),
+                                impDisplay: impGlaNum !== null ? `${impGlaNum.toLocaleString()} Sq Ft` : '—',
+                                gridDisplay: gridGlaNum !== null ? `${gridGlaNum.toLocaleString()} Sq Ft` : '—',
                                 photoDisplay: '—',
                                 photoDetail: 'Visual Only (Non-GLA)',
                                 eval: glaEval
@@ -4526,7 +4725,9 @@ export const MapAndSketchExhibitsSection = ({
                                 sketchDisplay: validBathDisp || '—',
                                 sketchDetail: validBathDisp ? 'Identified on Floor Plan' : 'Not labeled on sketch',
                                 impDisplay: impCounts.bathrooms ? `${impCounts.bathrooms} Bath(s)` : '—',
+                                impDetail: impCounts.bathroomsDetail || undefined,
                                 gridDisplay: gridCounts.bathrooms ? `${gridCounts.bathrooms} Bath(s)` : '—',
+                                gridDetail: gridCounts.bathroomsDetail || undefined,
                                 photoDisplay: photoCounts.bathroom_display || (photoCounts.bathroom_count ? `${photoCounts.bathroom_count} Bath(s)` : '—'),
                                 photoDetail: photoCounts.bathroom_detail || 'Full/Half Bath Count',
                                 photos: photoCounts.photos_by_category?.bathrooms || [],
@@ -4745,6 +4946,281 @@ export const MapAndSketchExhibitsSection = ({
                                 <Typography variant="caption" sx={{ color: '#64748b', mt: 1.25, display: 'block', fontSize: '0.72rem', fontStyle: 'italic' }}>
                                   * Note: As per ANSI Z765 & Fannie Mae guidelines, Gross Living Area (GLA) measures finished above-grade exterior dimensions. Total Rooms includes finished above-grade living rooms, bedrooms, kitchens, and dining rooms; bathrooms, hallways, basements, and utility rooms are excluded. Photo Addendum counts reflect distinctly labeled interior photos. In multi-unit (Form 1025) appraisals, Improvements shows total property count while Sales Grid reflects the subject evaluation unit.
                                 </Typography>
+                              </Paper>
+                            );
+                          })()}
+
+                          {/* Appraisal Version #1: Level and Room Detail (Unit Interior) vs Building Sketch Comparison */}
+                          {isV1 && (() => {
+                            const unitLevels = extractUnitInteriorLevels(data, allData);
+                            const sketchLevelKeys = Object.keys(roomLevels || {});
+                            if (unitLevels.length === 0 && sketchLevelKeys.length === 0) return null;
+
+                            const matchedSketchKeys = new Set();
+                            const levelRows = unitLevels.map((uLvl) => {
+                              // 1. Exact case-insensitive match first, then canonical level match
+                              let matchedKey = sketchLevelKeys.find(
+                                k => k.toLowerCase() === uLvl.level.toLowerCase()
+                              );
+                              if (!matchedKey) {
+                                matchedKey = sketchLevelKeys.find(
+                                  k => !matchedSketchKeys.has(k) && normalizeLevelKey(k) === uLvl.canonicalKey
+                                );
+                              }
+                              if (matchedKey) matchedSketchKeys.add(matchedKey);
+
+                              const sketchItems = matchedKey ? (roomLevels[matchedKey] || []) : [];
+                              const sBeds = sketchItems.filter(it => it.category === 'bedrooms').length;
+                              const sBathItems = sketchItems.filter(it => it.category === 'bathrooms');
+                              const sFullBaths = sBathItems.filter(it => it.standard_name !== 'Half Bath' && !/half|1\/2|0\.5/i.test(it.label || '')).length;
+                              const sHalfBaths = sBathItems.filter(it => it.standard_name === 'Half Bath' || /half|1\/2|0\.5/i.test(it.label || '')).length;
+                              const sTotalBaths = sFullBaths + (0.5 * sHalfBaths);
+
+                              // Match level area in effectiveAreaList (ignoring Total GLA summary rows)
+                              const nonTotalAreas = (effectiveAreaList || []).filter(ar => !ar.isTotalGLA && !/^total\b/i.test((ar.name || '').trim()));
+                              let matchedAreaObj = nonTotalAreas.find(
+                                ar => (ar.name || '').trim().toLowerCase() === uLvl.level.toLowerCase()
+                              );
+                              if (!matchedAreaObj) {
+                                matchedAreaObj = nonTotalAreas.find(
+                                  ar => normalizeLevelKey(ar.name) === uLvl.canonicalKey
+                                );
+                              }
+                              const sketchAreaNum = matchedAreaObj
+                                ? (parseNumericValue(matchedAreaObj.sqft) ?? parseNumericValue(matchedAreaObj.area))
+                                : null;
+
+                              // Evaluate match between Unit Interior Level and Building Sketch Level
+                              const diffs = [];
+                              if (!matchedKey && sketchItems.length === 0) {
+                                return {
+                                  ...uLvl,
+                                  matchedKey: null,
+                                  sketchItems: [],
+                                  sBeds: 0,
+                                  sFullBaths: 0,
+                                  sHalfBaths: 0,
+                                  sTotalBaths: 0,
+                                  sketchAreaNum,
+                                  status: {
+                                    label: 'Not in Sketch',
+                                    detail: `${uLvl.level} not labeled on Building Sketch`,
+                                    color: '#b45309',
+                                    bg: '#fef3c7',
+                                    border: '#fde68a',
+                                    isMatch: false
+                                  }
+                                };
+                              }
+
+                              if (uLvl.bedrooms !== sBeds) {
+                                diffs.push(`Beds: ${uLvl.bedrooms} vs ${sBeds}`);
+                              }
+                              if (uLvl.totalBaths !== sTotalBaths) {
+                                diffs.push(`Baths: ${uLvl.totalBaths} vs ${sTotalBaths}`);
+                              }
+                              if (uLvl.areaSqft !== null && sketchAreaNum !== null && Math.abs(uLvl.areaSqft - sketchAreaNum) > 1) {
+                                diffs.push(`Area: ${uLvl.areaSqft.toLocaleString()} vs ${sketchAreaNum.toLocaleString()} Sq Ft`);
+                              }
+
+                              const status = diffs.length === 0
+                                ? {
+                                    label: 'Level Match',
+                                    detail: `${uLvl.bedrooms} Bed, ${uLvl.totalBaths} Bath${sketchAreaNum !== null ? `, ${sketchAreaNum.toLocaleString()} Sq Ft` : ''} match`,
+                                    color: '#15803d',
+                                    bg: '#dcfce7',
+                                    border: '#bbf7d0',
+                                    isMatch: true
+                                  }
+                                : {
+                                    label: 'Variance Detected',
+                                    detail: diffs.join(' | '),
+                                    color: '#b45309',
+                                    bg: '#fef3c7',
+                                    border: '#fde68a',
+                                    isMatch: false
+                                  };
+
+                              return {
+                                ...uLvl,
+                                matchedKey,
+                                sketchItems,
+                                sBeds,
+                                sFullBaths,
+                                sHalfBaths,
+                                sTotalBaths,
+                                sketchAreaNum,
+                                status
+                              };
+                            });
+
+                            // Include any extra sketch levels that weren't matched (skip generic 1st Floor if Level 1 was already matched)
+                            const hasLevel1Matched = levelRows.some(r => r.canonicalKey === 'level_1' && r.matchedKey);
+                            sketchLevelKeys.forEach((sKey) => {
+                              if (matchedSketchKeys.has(sKey)) return;
+                              if (hasLevel1Matched && normalizeLevelKey(sKey) === 'level_1') return;
+                              const sketchItems = roomLevels[sKey] || [];
+                              const sBeds = sketchItems.filter(it => it.category === 'bedrooms').length;
+                              const sBathItems = sketchItems.filter(it => it.category === 'bathrooms');
+                              const sFullBaths = sBathItems.filter(it => it.standard_name !== 'Half Bath' && !/half|1\/2|0\.5/i.test(it.label || '')).length;
+                              const sHalfBaths = sBathItems.filter(it => it.standard_name === 'Half Bath' || /half|1\/2|0\.5/i.test(it.label || '')).length;
+                              const sTotalBaths = sFullBaths + (0.5 * sHalfBaths);
+
+                              levelRows.push({
+                                level: sKey,
+                                grade: '—',
+                                finish: '—',
+                                areaSqft: null,
+                                areaRaw: '—',
+                                roomSummaryRaw: '',
+                                items: [],
+                                bedrooms: 0,
+                                fullBaths: 0,
+                                halfBaths: 0,
+                                totalBaths: 0,
+                                matchedKey: sKey,
+                                sketchItems,
+                                sBeds,
+                                sFullBaths,
+                                sHalfBaths,
+                                sTotalBaths,
+                                sketchAreaNum: null,
+                                status: {
+                                  label: 'Sketch Only',
+                                  detail: `${sKey} present in Sketch but not in Unit Interior`,
+                                  color: '#475569',
+                                  bg: '#f1f5f9',
+                                  border: '#cbd5e1',
+                                  isMatch: false
+                                }
+                              });
+                            });
+
+                            const allLevelsMatched = levelRows.length > 0 && levelRows.every(r => r.status.isMatch);
+
+                            return (
+                              <Paper
+                                variant="outlined"
+                                sx={{
+                                  p: 2,
+                                  mb: 2.5,
+                                  borderRadius: 2,
+                                  bgcolor: '#ffffff',
+                                  borderColor: '#e2e8f0',
+                                  boxShadow: '0 1px 3px rgba(0,0,0,0.04)'
+                                }}
+                              >
+                                <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }} flexWrap="wrap" gap={1}>
+                                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                    <LayersIcon fontSize="small" sx={{ color: '#0284c7' }} />
+                                    <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#0f172a' }}>
+                                      Level & Room Detail Comparison: Unit Interior vs Building Sketch
+                                    </Typography>
+                                  </Box>
+                                  <Chip
+                                    label={allLevelsMatched ? 'All Levels Match' : 'Level Cross-Reference'}
+                                    size="small"
+                                    icon={allLevelsMatched ? <CheckCircleIcon sx={{ fontSize: '13px !important', color: '#16a34a !important' }} /> : undefined}
+                                    sx={{
+                                      fontWeight: 700,
+                                      fontSize: '0.72rem',
+                                      bgcolor: allLevelsMatched ? '#dcfce7' : '#f1f5f9',
+                                      color: allLevelsMatched ? '#15803d' : '#475569',
+                                      border: allLevelsMatched ? '1px solid #bbf7d0' : '1px solid #e2e8f0'
+                                    }}
+                                  />
+                                </Stack>
+
+                                <TableContainer>
+                                  <Table size="small">
+                                    <TableHead sx={{ bgcolor: '#f8fafc' }}>
+                                      <TableRow>
+                                        <TableCell sx={{ fontWeight: 700, width: '14%' }}>Level in Unit</TableCell>
+                                        <TableCell sx={{ fontWeight: 700, width: '13%' }}>Unit Interior Area</TableCell>
+                                        <TableCell sx={{ fontWeight: 700, width: '13%' }}>Sketch Area</TableCell>
+                                        <TableCell sx={{ fontWeight: 700, width: '24%' }}>Unit Interior Room Summary</TableCell>
+                                        <TableCell sx={{ fontWeight: 700, width: '24%' }}>Building Sketch Rooms</TableCell>
+                                        <TableCell sx={{ fontWeight: 700, width: '12%' }}>Status</TableCell>
+                                      </TableRow>
+                                    </TableHead>
+                                    <TableBody>
+                                      {levelRows.map((lr, lrIdx) => (
+                                        <TableRow key={lrIdx} hover>
+                                          <TableCell sx={{ verticalAlign: 'top' }}>
+                                            <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a' }}>
+                                              {lr.level}
+                                            </Typography>
+                                            {(lr.grade !== '—' || lr.finish !== '—') && (
+                                              <Typography variant="caption" sx={{ color: '#64748b', fontSize: '0.68rem', display: 'block' }}>
+                                                {[lr.grade, lr.finish].filter(Boolean).join(' · ')}
+                                              </Typography>
+                                            )}
+                                          </TableCell>
+                                          <TableCell sx={{ verticalAlign: 'top' }}>
+                                            <Typography variant="body2" sx={{ fontWeight: 600, color: '#334155' }}>
+                                              {lr.areaSqft !== null ? `${lr.areaSqft.toLocaleString()} Sq Ft` : (lr.areaRaw || '—')}
+                                            </Typography>
+                                          </TableCell>
+                                          <TableCell sx={{ verticalAlign: 'top' }}>
+                                            <Typography variant="body2" sx={{ fontWeight: 600, color: '#334155' }}>
+                                              {lr.sketchAreaNum !== null ? `${lr.sketchAreaNum.toLocaleString()} Sq Ft` : '—'}
+                                            </Typography>
+                                          </TableCell>
+                                          <TableCell sx={{ verticalAlign: 'top' }}>
+                                            {lr.roomSummaryRaw ? (
+                                              <>
+                                                <Typography variant="caption" sx={{ fontWeight: 700, color: '#1e293b', display: 'block', mb: 0.5 }}>
+                                                  {lr.bedrooms} Bed · {lr.fullBaths} Full{lr.halfBaths > 0 ? `, ${lr.halfBaths} Half` : ''} Bath
+                                                </Typography>
+                                                <Typography variant="caption" sx={{ color: '#475569', fontSize: '0.7rem', display: 'block' }}>
+                                                  {lr.roomSummaryRaw}
+                                                </Typography>
+                                              </>
+                                            ) : (
+                                              <Typography variant="caption" sx={{ color: '#94a3b8' }}>—</Typography>
+                                            )}
+                                          </TableCell>
+                                          <TableCell sx={{ verticalAlign: 'top' }}>
+                                            {lr.sketchItems.length > 0 ? (
+                                              <>
+                                                <Typography variant="caption" sx={{ fontWeight: 700, color: '#1e293b', display: 'block', mb: 0.5 }}>
+                                                  {lr.sBeds} Bed · {lr.sFullBaths} Full{lr.sHalfBaths > 0 ? `, ${lr.sHalfBaths} Half` : ''} Bath ({lr.matchedKey})
+                                                </Typography>
+                                                <Stack direction="row" flexWrap="wrap" gap={0.4}>
+                                                  {lr.sketchItems.map((si, sItmIdx) => (
+                                                    <Chip
+                                                      key={sItmIdx}
+                                                      label={si.label}
+                                                      size="small"
+                                                      sx={{ fontSize: '0.66rem', height: 20, bgcolor: '#f8fafc', border: '1px solid #e2e8f0' }}
+                                                    />
+                                                  ))}
+                                                </Stack>
+                                              </>
+                                            ) : (
+                                              <Typography variant="caption" sx={{ color: '#94a3b8' }}>Not labeled on sketch</Typography>
+                                            )}
+                                          </TableCell>
+                                          <TableCell sx={{ verticalAlign: 'top' }}>
+                                            <Tooltip title={lr.status.detail || ''} arrow>
+                                              <Chip
+                                                label={lr.status.label}
+                                                size="small"
+                                                sx={{
+                                                  fontWeight: 700,
+                                                  fontSize: '0.7rem',
+                                                  bgcolor: lr.status.bg,
+                                                  color: lr.status.color,
+                                                  border: `1px solid ${lr.status.border}`
+                                                }}
+                                              />
+                                            </Tooltip>
+                                          </TableCell>
+                                        </TableRow>
+                                      ))}
+                                    </TableBody>
+                                  </Table>
+                                </TableContainer>
                               </Paper>
                             );
                           })()}

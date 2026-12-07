@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+
 """
 Map Extractor CLI (map_extractor_cli.py)
 ---------------------------------------
@@ -29,7 +29,6 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import List, Dict, Any, Optional, Tuple
 import xml.etree.ElementTree as ET
 
-# Image & Document Processing
 try:
     import cv2
 except ImportError:
@@ -56,7 +55,6 @@ except ImportError:
 import warnings
 import threading
 
-# OCR Engines
 _GLOBAL_EASYOCR_READER = None
 _GLOBAL_RAPIDOCR_READER = None
 _EASYOCR_LOCK = threading.Lock()
@@ -180,9 +178,7 @@ class MapExtractor:
                 self.active_engine = "easyocr"
                 return
 
-        # Check PyTesseract
         if pytesseract is not None:
-            # Common Tesseract paths (Linux / PythonAnywhere & Windows)
             common_tesseract_paths = [
                 "/usr/bin/tesseract",
                 "/usr/local/bin/tesseract",
@@ -207,7 +203,6 @@ class MapExtractor:
         if img_bgr is None or img_bgr.size == 0:
             return []
 
-        # Preprocessing: convert to grayscale and upscale slightly for clearer text OCR
         h, w = img_bgr.shape[:2]
         if h < 40 or w < 80:
             scale = 2.0
@@ -215,7 +210,6 @@ class MapExtractor:
         else:
             resized = img_bgr
 
-        # 1. Try RapidOCR (fast ONNX CPU) if available
         if self._rapidocr_reader is not None:
             try:
                 def _parse_rapid(res_obj):
@@ -237,7 +231,6 @@ class MapExtractor:
                 if results and avg_conf >= 0.82 and len(results) >= 2:
                     return results
 
-                # Contrast & threshold fallbacks for low-confidence or partial OCR
                 gray = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
                 clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
                 enhanced = clahe.apply(gray)
@@ -257,14 +250,12 @@ class MapExtractor:
 
                 if best_results and best_conf >= 0.72:
                     return best_results
-                # Keep best_results as fallback if pytesseract isn't better
                 rapid_fallback = best_results
             except Exception:
                 rapid_fallback = []
         else:
             rapid_fallback = []
 
-        # 2. Try EasyOCR if explicitly requested or RapidOCR returned nothing
         easy_reader = self._easyocr_reader or (self._get_easyocr_reader() if self.ocr_engine_type == "easyocr" else None)
         if easy_reader is not None:
             try:
@@ -278,7 +269,6 @@ class MapExtractor:
                 if len(results) >= 2:
                     return results
 
-                # Contrast fallback (CLAHE) for solid colored pins (white text on dark red/blue/green background)
                 gray = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
                 clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
                 enhanced = clahe.apply(gray)
@@ -295,7 +285,6 @@ class MapExtractor:
             except Exception:
                 pass
 
-        # 2. Try PyTesseract with CLAHE contrast, inverted threshold, and PSM 6/11
         if pytesseract is not None:
             try:
                 gray = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
@@ -304,7 +293,6 @@ class MapExtractor:
                 _, thresh = cv2.threshold(enhanced, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
                 thresh_inv = cv2.bitwise_not(thresh)
 
-                # PSM 6: Assume a single uniform block of text (ideal for callout cards)
                 raw_text = pytesseract.image_to_string(thresh, config='--psm 6 --oem 3').strip()
                 if len(re.findall(r'[A-Za-z0-9]', raw_text)) < 4:
                     raw_text_inv = pytesseract.image_to_string(thresh_inv, config='--psm 6 --oem 3').strip()
@@ -359,7 +347,6 @@ class MapExtractor:
             except Exception:
                 pass
 
-        # PyTesseract box-level fallback (grouped by line)
         tess_results = []
         if pytesseract is not None:
             try:
@@ -404,7 +391,6 @@ class MapExtractor:
         if not os.path.exists(file_path):
             raise FileNotFoundError(f"File not found: {file_path}")
 
-        # If it's an XML file, look for base64 embedded document
         if file_path.lower().endswith(".xml"):
             try:
                 tree = ET.parse(file_path)
@@ -422,7 +408,6 @@ class MapExtractor:
             except Exception as e:
                 print(f"Warning: Could not parse XML base64 document from {file_path}: {e}")
 
-            # Check for companion PDF in same directory
             xml_dir = os.path.dirname(os.path.abspath(file_path))
             xml_stem = os.path.splitext(os.path.basename(file_path))[0]
             cand_pdf = os.path.join(xml_dir, f"{xml_stem}.pdf")
@@ -432,7 +417,6 @@ class MapExtractor:
                 except Exception:
                     pass
 
-        # If it's a standalone image file (PNG, JPG, JPEG, WEBP, etc.), wrap in a 1-page PDF document
         ext = os.path.splitext(file_path)[1].lower()
         if ext in [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"]:
             try:
@@ -446,7 +430,6 @@ class MapExtractor:
             except Exception as e:
                 print(f"Notice: Loading image document via fitz: {e}")
 
-        # Otherwise open as standard PDF
         return fitz.open(file_path), False
 
     def detect_map_pages(self, doc) -> List[Dict[str, Any]]:
@@ -484,7 +467,6 @@ class MapExtractor:
             ])
         ]
 
-        # If document has only 1 page (e.g. standalone map image or single-page map exhibit)
         if len(doc) == 1:
             first_txt = (doc[0].get_text() or "").upper()
             found_type = "Location Map"
@@ -498,10 +480,6 @@ class MapExtractor:
                 "page_obj": doc[0]
             })
             return map_pages
-
-        # Non-map exhibit disqualifiers (e.g. Table of Contents, Invoices, Transmittal letters)
-        # Note: Do not disqualify "UNIFORM RESIDENTIAL APPRAISAL" unconditionally because UAD 3.6
-        # map exhibit pages include "Uniform Residential Appraisal Report" in their page footer.
         disqualifiers = [
             "TABLE OF CONTENTS", "TABLE OF CONTENT", "INDEX OF EXHIBITS", "INDEX",
             "INVOICE", "LETTER OF TRANSMITTAL", "APPRAISER'S CERTIFICATION",
@@ -514,7 +492,6 @@ class MapExtractor:
         for p_idx, page in enumerate(doc):
             txt = (page.get_text() or "").upper()
             if not txt.strip():
-                # For scanned/raster PDF pages without text layer, OCR header strip
                 if len(page.get_images()) > 0:
                     try:
                         clip_top = fitz.Rect(0, 0, page.rect.width, min(page.rect.height, 130))
@@ -529,21 +506,17 @@ class MapExtractor:
                 if not txt.strip():
                     continue
 
-            # 1. Strictly disqualify Table of Contents, Invoices, and Certifications
             if any(k in txt for k in disqualifiers):
                 continue
 
-            # 2. Disqualify if it has Table of Contents dot leaders (e.g. "Location Map ...... 24")
             if len(re.findall(r'\.{3,}\s*\d+', txt)) >= 2:
                 continue
 
-            # 3. Disqualify if page has no visual graphics (maps require images or drawings)
             has_images = len(page.get_images()) > 0
             has_drawings = len(page.get_drawings()) > 10
             if not has_images and not has_drawings:
                 continue
 
-            # 4. Check header (top 500 characters) for map exhibit title
             header_sample = txt[:500]
             found_type = None
 
@@ -552,7 +525,6 @@ class MapExtractor:
                 for pat in patterns:
                     m = re.search(pat, header_sample, re.IGNORECASE)
                     if m:
-                        # Ensure not immediately followed by dot leaders or page number
                         after_match = header_sample[m.end():m.end() + 25]
                         if not re.match(r'^\s*[\.\-_]{2,}\s*\d+', after_match):
                             matched = True
@@ -561,7 +533,6 @@ class MapExtractor:
                     found_type = map_name
                     break
 
-            # If not in the first 500 chars, also check standalone title lines in top 15 lines
             if not found_type:
                 top_lines = [l.strip() for l in txt.split("\n") if l.strip()][:15]
                 for line in top_lines:
@@ -598,7 +569,6 @@ class MapExtractor:
             if not txt.strip():
                 continue
 
-            # Disqualify Table of Contents, forms, and photo pages
             if any(k in txt for k in sketch_disqualifiers):
                 continue
             if len(re.findall(r'\.{3,}\s*\d+', txt)) >= 2:
@@ -608,7 +578,6 @@ class MapExtractor:
             sketch_type = "Building Sketch"
 
             header_sample = txt[:350]
-            # Check for genuine sketch / floorplan headers
             if any(k in header_sample for k in ["BUILDING SKETCH", "FLOORPLAN SKETCH", "FLOOR PLAN", "SKETCH / FLOOR PLAN", "SKETCH ADDENDUM"]) \
                or ("SKETCH - PAGE" in header_sample) \
                or ("AREA CALCULATIONS SUMMARY" in txt and "UNIFORM RESIDENTIAL APPRAISAL" not in txt):
@@ -655,7 +624,6 @@ class MapExtractor:
                 (r'\bbed\s*\d+\b', 'Bedroom'),
             ],
             'bathrooms': [
-                # Half bath patterns (must precede full bath patterns)
                 (r'(?<![\d.])(?:0?\.5|1\/2)\s*(?:bath(?:room)?|bth\b|ba\b|b\b|hf\b|hb\b|hba\b)', 'Half Bath'),
                 (r'(?<![\d.])1(?:\.0)?\s*(?:hb\b|h\/b\b|hba\b|h\/ba\b|half\s*b(?:ath)?\b|half\s*ba\b)', 'Half Bath'),
                 (r'\b(?:half[\s-]*(?:bath(?:room)?|bth|ba|b)|h\/b|hb|hba|h\/ba)\b', 'Half Bath'),
@@ -663,7 +631,6 @@ class MapExtractor:
                 (r'\b(?:lav(?:atory)?|wc|w\.c\.)\b', 'Half Bath'),
                 (r'\b(?:bath(?:room)?|bth|ba)\s*(?:\(\s*)?(?:half|1\/2|0?\.5)(?:\s*\))?', 'Half Bath'),
 
-                # Full bath patterns
                 (r'\b(?:main|master|primary|m)\s*(?:bath(?:room)?|bth|ba|fb|f\/b)\b', 'Main Bath'),
                 (r'\bmba\b', 'Main Bath'),
                 (r'(?<![\d.])(?:[1-9](?:\.0)?)\s*(?:fb\b|f\/b\b|fba\b|f\/ba\b|full\s*b(?:ath)?\b|full\s*ba\b)', 'Full Bath'),
@@ -788,7 +755,6 @@ class MapExtractor:
             b_cat['other'] = []
             labels = []
 
-            # Pre-pass: merge split adjacent tokens (e.g., ["1/2", "Bath"] -> "1/2 Bath", ["0.5", "BA"] -> "0.5 BA")
             merged_lines = []
             ci = 0
             cn = len(candidate_lines)
@@ -867,7 +833,6 @@ class MapExtractor:
 
             return b_cat, b_level, labels
 
-        # Phase 1: Try parsing native vector text
         stop_pat = r'\b(?:area\s*calculations\s*summary|calculation\s*details)\b'
         filtered_lines = []
         for l in text_lines:
@@ -875,15 +840,12 @@ class MapExtractor:
                 break
             filtered_lines.append(l)
 
-        # Check if page has vector blocks or custom OCR blocks for high-precision spatial level clustering
         blocks = None
         cutoff_y = (page.rect.height - 20) if (page is not None and hasattr(page, "rect")) else 1000
         header_cutoff_y = 0.0
         if page is not None and hasattr(page, "get_text"):
             try:
-                # Extract line-level bounding boxes from dict so horizontally separated labels
-                # in the same PyMuPDF block (e.g. 'Bedroom\nBedroom\n' across floor 2 & floor 3)
-                # retain their exact individual coordinates.
+
                 page_dict = page.get_text("dict")
                 line_blocks = []
                 for blk in page_dict.get("blocks", []):
@@ -897,7 +859,6 @@ class MapExtractor:
                             line_blocks.append((bbox[0], bbox[1], bbox[2], bbox[3], txt_ln))
                 blocks = line_blocks if line_blocks else page.get_text("blocks")
 
-                # Detect form header region (y0 < 105) containing Borrower / Property Address / Lender metadata
                 top_txt = " ".join(b[4] for b in blocks if b[1] < 105).upper()
                 if any(k in top_txt for k in ["BORROWER", "PROPERTY ADDRESS", "LENDER/CLIENT", "BUILDING SKETCH", "FHA/VA"]):
                     header_cutoff_y = 105.0
@@ -915,7 +876,6 @@ class MapExtractor:
 
         if blocks:
             try:
-                # Filter blocks strictly to the drawing canvas (below form header, above summary table)
                 canvas_blocks = [b for b in blocks if header_cutoff_y <= b[1] < cutoff_y]
 
                 anchors = []
@@ -945,10 +905,7 @@ class MapExtractor:
                 elif not anchors:
                     anchors.append({'level': '1st Floor', 'cx': 300, 'cy': 400, 'x0': 300, 'y0': 400, 'x1': 300, 'y1': 400})
 
-                # Cluster candidate room blocks into separate floor-plan panels so a single
-                # Basement/Garage label on one panel does not swallow unlabeled above-grade panels.
-                # Exclude exterior/outdoor blocks (Deck, Porch, Patio, Shed, etc.) so they cannot
-                # bridge adjacent panels (e.g. a Deck between Basement and 1st Floor).
+
                 _ext_bridge_pat = r'^(?:wood\s*|covered\s*|open\s*|enclosed\s*|screened\s*)?(?:deck|porch|patio|shed|balcony|terrace|gazebo|breezeway|pool)\b'
                 cand_blocks = []
                 for b in canvas_blocks:
@@ -1038,7 +995,6 @@ class MapExtractor:
                                 continue
                             if any(re.search(pat, cleaned, re.I) for pat in ignore_patterns):
                                 continue
-                            # Skip pure level-header labels (e.g. 'floor 1', 'floor 2', 'Basement') so they don't appear as room chips
                             if any(re.search(lp, cleaned, re.I) for lp, _ in LEVEL_PATTERNS) and len(cleaned.split()) <= 3:
                                 continue
 
@@ -1083,7 +1039,6 @@ class MapExtractor:
         else:
             by_category, by_level, all_labels = parse_lines_for_rooms(filtered_lines)
 
-        # Phase 2: If vector text found no room labels, trigger OCR on the drawing area
         if len(all_labels) == 0 and page is not None and fitz is not None:
             try:
                 clip_rect = fitz.Rect(10, 75, page.rect.width - 10, page.rect.height - 25)
@@ -1128,7 +1083,6 @@ class MapExtractor:
         dining_count = 1 if has_dining else 0
         total_rooms = bed_count + living_count + kitchen_count + dining_count
 
-        # Below-grade (Basement) room breakdown matching Sales Grid UAD format: rr (rec), br (bed), ba (bath), o (other)
         bsmt_beds = [b for b in by_category.get('bedrooms', []) if _is_bsmt_item(b)]
         bsmt_baths = [b for b in by_category.get('bathrooms', []) if _is_bsmt_item(b)]
         bsmt_living = [b for b in by_category.get('living', []) if _is_bsmt_item(b)]
@@ -1215,7 +1169,6 @@ class MapExtractor:
                 return True
             return False
 
-        # 1. Parse Area Calculations Summary Table
         for i, line in enumerate(lines):
             line_clean = line.strip()
             if re.search(r'\b(?:area\s*calculations(?:\s*summary)?|calculation\s*details|area\s*summary|area\s*calculation)\b', line_clean, re.I):
@@ -1262,7 +1215,6 @@ class MapExtractor:
                             })
                             seen_area_names.add(clean_name.lower())
 
-        # 2. Parse Bracketed Area Callouts in floorplan drawings: e.g. "First Floor [805.57 Sq ft]" or "Second Floor [446.6 Sq ft]"
         for i, line in enumerate(lines):
             m_comb = re.search(r'^([A-Za-z0-9\s/,-]+?)\s*\[\s*(?:Area:\s*)?([0-9,]+(?:\.[0-9]+)?)\s*(?:sq\s*ft|ft[²2]|sf|[#?\"\w]{1,3})?\s*\]', line, re.I)
             if m_comb:
@@ -1317,7 +1269,6 @@ class MapExtractor:
                         })
                         seen_area_names.add(clean_name.lower())
 
-        # 3. Parse Inverted OCR / Sketch Lines: e.g. "816 f\" First Floor" or "408 f? Second Floor"
         for line in lines:
             m_inv = re.search(r'^([0-9,]+(?:\.[0-9]+)?)\s*(?:f[\"?\'#]|ft[²2]?|sq\s*ft|sf)\s+([A-Za-z0-9\s/,-]+)$', line, re.I)
             if m_inv:
@@ -1340,7 +1291,6 @@ class MapExtractor:
                         })
                         seen_area_names.add(clean_name.lower())
 
-        # Determine overall sketch GLA
         sketch_gla = None
         for ar in areas:
             if ar.get("is_total_gla"):
@@ -1429,14 +1379,12 @@ class MapExtractor:
             ab_cx = (ab[0] + ab[2]) / 2.0
             ab_cy = (ab[1] + ab[3]) / 2.0
 
-            # Find candidates vertically above ab
             cands = []
             for b in custom_blocks:
                 if b == ab:
                     continue
                 b_cx = (b[0] + b[2]) / 2.0
                 b_cy = (b[1] + b[3]) / 2.0
-                # Within horizontal proximity and directly above
                 if b_cy < ab_cy and abs(b_cx - ab_cx) < 140 and (ab_cy - b_cy) < 120:
                     cands.append((b, b_cy, b[4].strip()))
 
@@ -1498,17 +1446,13 @@ class MapExtractor:
         txt = page.get_text() or ""
         lines = [l.strip() for l in txt.split("\n") if l.strip()]
 
-        # 1. Extract Area Calculations Summary and Bracketed Areas
         areas, sketch_gla = self._parse_sketch_areas_from_text(txt)
 
-        # 2. Extract Exterior Wall Dimensions (e.g. 36', 30', 28.5')
         dim_matches = re.findall(r"(?:^|\s)([0-9]{1,3}(?:\.[0-9]+)?\s*['\"])", txt)
         dimensions = list(dict.fromkeys(dim_matches))
 
-        # 3. Extract Interior Room Labels & Layout with spatial level clustering
         room_data = self.extract_sketch_room_labels(page, txt)
 
-        # 4. Render base64 image preview
         clip_rect = fitz.Rect(10, 60, page.rect.width - 10, page.rect.height - 25) if fitz is not None else None
         pix = page.get_pixmap(clip=clip_rect, dpi=120) if clip_rect is not None else page.get_pixmap(dpi=120)
         try:
@@ -1517,7 +1461,6 @@ class MapExtractor:
             _sk_jpg = pix.tobytes("jpeg")
         b64_img = base64.b64encode(_sk_jpg).decode("utf-8")
 
-        # 5. OCR Fallback for scanned/raster or hybrid sketches where vector text is empty or incomplete
         has_images = bool(page.get_images(full=True)) if hasattr(page, "get_images") else False
         if not has_images and hasattr(page, "get_image_info"):
             try:
@@ -1532,8 +1475,6 @@ class MapExtractor:
         need_room_ocr = (has_images and vec_real_cnt < 6) or (len(txt.strip()) < 40 and vec_real_cnt < 3)
         if (need_area_ocr or need_room_ocr) and fitz is not None:
             try:
-                # Locate where the bottom Area Calculations Summary table starts so room OCR
-                # focuses strictly on the drawing canvas (above the summary table, below header).
                 canvas_bottom_y = page.rect.height - 25
                 try:
                     for blk in page.get_text("blocks"):
@@ -1542,7 +1483,6 @@ class MapExtractor:
                 except Exception:
                     pass
 
-                # Run OCR on the drawing canvas only for room labels (zero-copy RGB buffer, no JPEG roundtrip)
                 if need_room_ocr:
                     canvas_rect = fitz.Rect(10, 65, page.rect.width - 10, canvas_bottom_y)
                     canvas_pix = page.get_pixmap(clip=canvas_rect, dpi=130, colorspace=fitz.csRGB)
@@ -1566,7 +1506,6 @@ class MapExtractor:
                             if _real_room_cnt(ocr_room_data) > vec_real_cnt or len(ocr_room_data.get("all_labels", [])) > len(room_data.get("all_labels", [])):
                                 room_data = ocr_room_data
 
-                # Run full-page OCR only if Area Calculations Summary was missing from vector text
                 if need_area_ocr:
                     np_arr = np.frombuffer(pix.tobytes("jpeg"), np.uint8)
                     img_bgr = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
@@ -1636,7 +1575,6 @@ class MapExtractor:
         except Exception as e:
             return {"status": "error", "message": f"Base64 decode error: {e}"}
 
-        # Case 1: Base64 Encoded PDF
         if raw_bytes.startswith(b"%PDF") and fitz is not None:
             try:
                 doc = fitz.open(stream=raw_bytes, filetype="pdf")
@@ -1647,7 +1585,6 @@ class MapExtractor:
                         res = self.process_sketch_page(page, pno + 1, "Building Sketch", "base64_stream")
                         res["status"] = "success"
                         return res
-                # Check for any page containing sq ft and floor/living
                 for pno, page in enumerate(doc):
                     txt_u = (page.get_text("text") or "").upper()
                     if "SQ FT" in txt_u and ("FIRST FLOOR" in txt_u or "LIVING AREA" in txt_u):
@@ -1657,7 +1594,6 @@ class MapExtractor:
             except Exception as pdf_err:
                 print(f"Notice: base64 PDF sketch extraction error: {pdf_err}")
 
-        # Case 2: Base64 Encoded Image (JPEG/PNG/etc.)
         try:
             np_arr = np.frombuffer(raw_bytes, np.uint8)
             img_bgr = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
@@ -1720,7 +1656,6 @@ class MapExtractor:
         tokens = re.findall(r'[A-Za-z0-9]+', s)
         if len(tokens) < 2:
             return False
-        # Reject garbled OCR like "5 wi ty . op e, AL re" (many tiny 1-2 char non-ordinal tokens)
         tiny_alpha = [
             t for t in tokens[1:]
             if t.isalpha() and len(t) <= 2 and t.upper() not in (
@@ -1729,7 +1664,6 @@ class MapExtractor:
         ]
         if len(tiny_alpha) >= 3:
             return False
-        # Reject all-caps OCR gibberish without any street suffix or directional/ordinal (e.g. "55746 KODKLY UYUUNC")
         has_suffix = bool(re.search(
             r'\b(?:Dr|Drive|St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Way|Ct|Court|Lane|Ln|Place|Pl|Tr|Trail|Circle|Cir|Terrace|Ter|Terr|Parkway|Pkwy|Alley|Aly|Loop|Hwy|Highway|Park|Pk|Pike|Cove|Cv|Square|Sq|Ridge|Rdg|Run|Trace|Trce|Point|Pt|Crossing|Xing|Plaza|Plz|Row|Pass|Path|Walk|Bend|Hollow|Holw|Landing|Lndg|Bay|View|Vw|Branch|Br|Creek|Crk|Turnpike|Tpke|Freeway|Fwy|Heights|Hts|Estates|Est|Station|Stn|Glen|Harbor|Hbr|Isle|Island|Knoll|Meadow|Overlook|Pond|Reach|Spring|Spur)\b',
             s, re.I
@@ -1764,20 +1698,17 @@ class MapExtractor:
     def normalize_ocr_text(self, text: str) -> str:
         """Normalizes common OCR character misreadings in appraisal callouts."""
         t = text
-        # Fix comma decimals in miles: e.g. "0,16 miles" -> "0.16 miles" or "0,.47 miles" -> "0.47 miles"
         t = re.sub(r'([0-9]+)[,.\s]+([0-9]{2})\s*(?:miles?|m[li]{2,}es?|mi)\b', r'\1.\2 miles', t, flags=re.I)
         t = re.sub(r'\b0[.,\s]+([0-9]{2})\s*(?:miles?|m[li]{2,}es?|mi)\b', r'0.\1 miles', t, flags=re.I)
         t = re.sub(r'\b[LI]\.([0-9]{2})\s*(?:miles?|m[li]{2,}es?|mi)\b', r'1.\1 miles', t, flags=re.I)
         t = re.sub(r'\b[LIl1][0o]\s*([0-9]{1,2})\s*(?:miles?|m[li]{2,}es?|mi)\b', r'1.0\1 miles', t, flags=re.I)
         t = re.sub(r'\bm[li]{2,}es?\b', 'miles', t, flags=re.I)
         t = re.sub(r'[\'"]\s*([0-9]{2})\s*miles\b', r'0.\1 miles', t, flags=re.I)
-        # Fix common misread of direction 'S' as '$' or '§'
         t = re.sub(r'(?:miles?|mi)\s*[\$§]\b', 'miles S', t, flags=re.I)
         t = re.sub(r'(?<!\d)[\$§]\s+([A-Za-z])', r'S \1', t)
         t = re.sub(r'\b([0-9]{1,6})\s*[\$§]\s*([A-Za-z]+)', r'\1 S \2', t)
         t = re.sub(r'\b([0-9]{1,6}\s+(?:[NSEW]\s+)?(?!miles\b)[A-Za-z]+?)\s+S[EF]\b(?=\s+[0-9]+|\s*$)', r'\1 St', t, flags=re.I)
         t = re.sub(r'0\.(\d{2})\d+\s*miles', r'0.\1 miles', t)
-        # Fix misread rental / comp / listing headers
         t = re.sub(r'\b(?:REMIAL|RIMI[\s,.]+AL|RENTA[\s,.]*L|RENT[\s,.]+AL|REMTAL|RINIAL|RIN[\s,.]+AL|RIHIAL|REMTA[\s,.]*L|REN[I|T]AL)\b', 'RENTAL', t, flags=re.I)
         t = re.sub(r'\bRENTAL\s*No[:._]?\s*([0-9]+)\b', r'RENTAL No. \1', t, flags=re.I)
         t = re.sub(r'\bCOMPARABLE\s*No[:._]?\s*([0-9]+)\b', r'COMPARABLE No. \1', t, flags=re.I)
@@ -1808,7 +1739,6 @@ class MapExtractor:
         t = re.sub(r'\bListing_\b', 'Listing 1', t, flags=re.I)
         t = re.sub(r'\bRental_\b', 'Rental 1', t, flags=re.I)
         t = re.sub(r'\bComp_\b', 'Comp 1', t, flags=re.I)
-        # Generic distance and proximity cleanups
         t = re.sub(r'([0-9]+(?:\.[0-9]+)?)\s*(?:miles?|m[li]{2,}es?)(?=[NSEW]{1,2}\b|\s|$)', r'\1 miles ', t, flags=re.I)
         t = re.sub(r'([0-9]+(?:\.[0-9]+)?)\s*mi(?=[NSEW]{1,2}\b)', r'\1 miles ', t, flags=re.I)
         t = re.sub(r'\b([0-9])mies\b', r'\1 miles', t, flags=re.I)
@@ -1818,7 +1748,6 @@ class MapExtractor:
         t = re.sub(r'\b([A-Za-z]+)[;,.\s]+N[J\)\]\s]+([0-9]{5})\b', r'\1, NJ \2', t, flags=re.I)
         t = re.sub(r'\b([0-9]{1,6})\s+5\s+([A-Za-z]+)', r'\1 S \2', t)
         t = re.sub(r'\b([A-Za-z0-9]+)\s+SL\b', r'\1 St', t, flags=re.I)
-        # Fix missing spaces around headers, city/state/zip, and street tokens from tight map callout OCR
         t = re.sub(r'\b(COMPARABLE|RENTAL|LISTING)(No\.?|#)\s*', r'\1 \2 ', t, flags=re.I)
         t = re.sub(r'([A-Za-z]{2,})[.,\s]+(AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC)(\d{5}(?:-\d{4})?)\b', r'\1, \2 \3', t)
         t = re.sub(r'\b(\d{1,6})([NSEWnsew])(\d)', lambda m: f"{m.group(1)} {m.group(2).upper()} {m.group(3)}", t)
@@ -1864,13 +1793,11 @@ class MapExtractor:
             if is_rental_map:
                 is_rental = not is_sub
             else:
-                # On non-rental maps (Location Map / Sales Comps), only mark as Rental if explicitly designated Rental and not Sale
                 is_rental = bool(re.search(r'\b(?:RENTAL|RENTALS|RENT)\b', combined, re.I)) and not bool(re.search(r'\b(?:SALE|SALES)\b', combined, re.I))
             is_listing = bool(re.search(r'\bLISTING\b', combined, re.I)) or (
                 pin_color == "teal" and bool(re.search(r'\bLISTING\b|[\$sS5]\d{1,3}(?:,\d{3})+', combined, re.I))
             )
 
-            # Comp / Rental / Listing digit: 1 to 12
             m_comp_digit = re.search(
                 r'\b(?:COMPARABLE|COMP|CMP|RENTAL|LISTING|SALE)\b[^\d\n]*?([1-9]|1[0-2])\b',
                 combined,
@@ -1914,19 +1841,16 @@ class MapExtractor:
                 item_type = "Comparable"
                 label = "Comparable"
 
-            # Price extraction (e.g. $108,000, $118,000, $214,900, $114,900, $130,000)
             price = ""
             m_price = re.search(r'(?:^|\s)[\$sS5](\d{1,3}(?:,\d{3})+)\b', combined)
             if m_price:
                 price = f"${m_price.group(1)}"
 
-            # APN / Parcel ID extraction (e.g. APN: 38-00-05-4-040-007.001)
             apn = ""
             m_apn = re.search(r'\b(?:APN|PARCEL(?:\s*ID)?|TAX\s*ID)[:\s]+([0-9A-Za-z\-.]+)', combined, re.I)
             if m_apn:
                 apn = m_apn.group(1).strip()
 
-            # 1. Distance & Direction (fix OCR 'O.' -> '0.' before distance)
             combined_prox = re.sub(r'(?<![A-Za-z0-9])[Oo](\.\d+\s*(?:miles?|mi|mlles?)\b)', r'0\1', combined, flags=re.I)
             m_prox = re.search(r'([0-9]+(?:\.[0-9]+)?)\s*(?:miles?|mi|mlles?)(?:\s*([NSEWnsew]{1,2}|North|South|East|West)\b|\b)', combined_prox, re.I)
             if m_prox:
@@ -1946,7 +1870,6 @@ class MapExtractor:
                     direction = ""
                     proximity = ""
 
-            # Remove header, price, APN, and distance from text to leave pure address
             hdr_pat_inner = (
                 r'\b(?:'
                 r'SUBJECT'
@@ -1964,7 +1887,6 @@ class MapExtractor:
             text_clean = re.sub(r'[0-9]+(?:\.[0-9]+)?\s*(?:miles?|mi|mlles?)(?:\s*(?:[NSEWnsew]{1,2}|North|South|East|West)\b|\b)', '', text_clean, flags=re.I).strip()
             text_clean = re.sub(r'[;,.\s]+\b(?:[NSEW]{1,2}|North|South|East|West)\b\s*$', '', text_clean, flags=re.I).strip()
             text_clean = re.sub(r'^[;,.\s:=-]+|[;,.\s:=-]+$', '', text_clean).strip()
-            # Strip leading standalone 5-digit zip code left over after distance removal
             text_clean = re.sub(r'^[0-9]{5}(?:-[0-9]{4})?\s+(?=[A-Z]{3,}\b|$)', '', text_clean).strip()
 
             street = ""
@@ -1972,7 +1894,6 @@ class MapExtractor:
             state = ""
             zipcode = ""
 
-            # Check individual normalized lines first if available
             for l in norm_lines:
                 l_str = l.strip()
                 if re.search(r'^(?:SUBJECT|COMP|COMPARABLE|RENTAL|LISTING)\b', l_str, re.I):
@@ -1985,22 +1906,18 @@ class MapExtractor:
                     continue
                 if re.search(r'^-?\d{1,3}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,}$', l_str):
                     continue
-                # Fix OCR digit-for-letter confusions in city names (e.g. "Ro5eville" -> "Roseville")
                 l_csz = re.sub(r'(?<=[A-Za-z])5(?=[A-Za-z])', 's', l_str)
                 l_csz = re.sub(r'(?<=[A-Za-z])0(?=[A-Za-z])', 'o', l_csz)
-                # Line is City, State Zip: e.g. "Manville, NJ 08835" or "Havre De Grace, MD 21078"
                 m_csz_line = re.search(r'^([A-Za-z\s.,\'-]+?)[,\s]+(' + US_STATES + r')\s+([0-9]{5}(?:-[0-9]{4})?)$', l_csz, re.I)
                 if m_csz_line:
                     city = m_csz_line.group(1).replace(',', '').strip()
                     state = m_csz_line.group(2).upper()
                     zipcode = m_csz_line.group(3).strip()
                     continue
-                # Line is Street Address: e.g. "524 S Main St", "75-177 Kalani St", "25033 Deselby Sq"
                 m_st_line = re.search(r'^\s*(?:[1-9]\s+)?([0-9]{1,6}(?:-[0-9]{1,6})?\s+[A-Za-z0-9#\s.,\'-]+?' + STREET_SUFFIX + r')\b', l_str, re.I)
                 if m_st_line and not street:
                     street = m_st_line.group(1).strip()
 
-            # Parse from combined text if not found line-by-line
             if not (city and state and zipcode):
                 tc_csz = re.sub(r'(?<=[A-Za-z])5(?=[A-Za-z])', 's', text_clean)
                 tc_csz = re.sub(r'(?<=[A-Za-z])0(?=[A-Za-z])', 'o', tc_csz)
@@ -2015,25 +1932,21 @@ class MapExtractor:
                     state = m_csz.group(2).upper()
                     zipcode = m_csz.group(3).strip()
 
-            # 1. Primary match: Street with direction and standard suffix (e.g. "1445 EAST 100TH STREET", "1215 15th St N", "54 E Juniper St")
             if not street:
                 m_prim = re.search(r'\b([0-9]{1,6}\s+(?:(?:North|South|East|West|N|S|E|W)\s+)?[0-9A-Za-z\s]+?\b(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr|Way|Court|Ct|Circle|Cir|Place|Pl|Trail|Tr|Parkway|Pkwy|Pond|Bayview)(?:\s+(?:N|S|E|W|North|South|East|West))?)\b', text_clean, re.I)
                 if m_prim:
                     street = m_prim.group(1).strip()
 
-            # 2. Match street with 'Avenue X' format: e.g. "9816 Avenue J", "1234 Avenue K"
             if not street:
                 m_ave = re.search(r'\b([0-9]{1,6}\s+Avenue\s+[A-Za-z])\b', text_clean, re.I)
                 if m_ave:
                     street = m_ave.group(1).strip()
 
-            # 3. Match street with suffix from text_clean
             if not street:
                 m_st = re.search(r'\b([0-9]{1,6}(?:-[0-9]{1,6})?\s+[A-Za-z0-9#\s.,\'-]+?\s+(?:' + STREET_SUFFIX + r'))\b', text_clean, re.I)
                 if m_st:
                     street = m_st.group(1).strip()
 
-            # 4. Fallback: match any house number followed by street words (e.g. "12462 E Summerlin", "10228 Little T")
             if not street:
                 tc_st = re.sub(r'(?<=[A-Za-z])5(?=[A-Za-z])', 's', text_clean)
                 tc_st = re.sub(r'(?<=[A-Za-z])0(?=[A-Za-z])', 'o', tc_st)
@@ -2055,13 +1968,11 @@ class MapExtractor:
                     if cand and len(cand.split()) >= 2 and re.match(r'^[1-9]', cand) and self._is_clean_street_val(cand):
                         street = cand
 
-            # Clean comp digit prepended to house number (e.g. "1 345 N 6th Ave" -> "345 N 6th Ave")
             if comp_num and street.startswith(f"{comp_num} "):
                 m_sub = re.search(r'^[1-9]\s+([0-9]{1,6}(?:-[0-9]{1,6})?\s+.*)', street)
                 if m_sub:
                     street = m_sub.group(1).strip()
 
-            # Clean street name: reject house number 0 or streets with fewer than 3 letters
             if street:
                 m_house = re.match(r'^([0-9]+)\s+(.*)', street)
                 if m_house:
@@ -2073,13 +1984,11 @@ class MapExtractor:
                     if len(letters) < 3:
                         street = ""
 
-            # Inherit city/state/zip from subject if comp/rental lacked it
             if not (city and state and zipcode) and subject_csz and not is_sub:
                 city = city or subject_csz.get("city", "")
                 state = state or subject_csz.get("state", "")
                 zipcode = zipcode or subject_csz.get("zipcode", "")
 
-            # Compose Clean Whole Address
             addr_parts = []
             if street:
                 addr_parts.append(street)
@@ -2209,8 +2118,6 @@ class MapExtractor:
         pin_counter = 0
         base_name = os.path.splitext(os.path.basename(source_filename))[0]
 
-        # Collect all candidate pin crops across color masks first, deduplicating across masks,
-        # then run OCR in parallel with ThreadPoolExecutor (RapidOCR/ONNX releases the GIL).
         ocr_candidates = []
         seen_global_boxes = []
         morph_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
@@ -2261,7 +2168,6 @@ class MapExtractor:
                     if edge_ratio < 0.015:
                         continue
 
-                # Isolate crisp white interior card inside colored callout borders to remove pointer tails & map background clutter
                 ocr_crop = crop
                 try:
                     crop_hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
@@ -2306,7 +2212,6 @@ class MapExtractor:
                 has_price = bool(parsed.get("price") or re.search(r'[\$sS5]\d{1,3}(?:,\d{3})+', raw_txt))
                 has_hdr = bool(re.search(r'\b(?:Subject|Comp|Comparable|Rental|Listing|Sale)\b', parsed.get("label", "") or raw_txt, re.I))
 
-                # Disqualify standalone background road/highway names from map tiles that have no street number or comp header
                 st_val = (parsed.get("street") or "").strip()
                 is_standalone_hwy = bool(not re.search(r'\d', st_val) and re.search(r'\b(?:interstate|highway|hwy|fwy|freeway|expressway|turnpike|parkway|pkwy|beltway)\b', st_val, re.I))
                 letter_count = len(re.findall(r'[A-Za-z]', st_val))
@@ -2325,7 +2230,6 @@ class MapExtractor:
                 parsed["page_number"] = page_num
                 parsed["box_coords"] = f"x={x}, y={y}, w={w}, h={h}"
 
-                # Save cropped pin image if requested
                 crop_path = ""
                 if self.save_images:
                     safe_label = re.sub(r'[^A-Za-z0-9_]+', '_', parsed['label'] or f'pin_{pin_counter}')
@@ -2337,12 +2241,10 @@ class MapExtractor:
                 parsed["image_crop_path"] = crop_path
                 extracted_pins.append(parsed)
 
-                # Draw bounding box on annotated map
                 cv2.rectangle(annotated_img, (x, y), (x + w, y + h), draw_color, 2)
                 label_tag = f"{parsed['label'] or color_name.upper()}"
                 cv2.putText(annotated_img, label_tag, (x, max(20, y - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, draw_color, 2, cv2.LINE_AA)
 
-        # Ensure Subject pin has complete, non-garbled street and address, falling back to page header if needed
         sub_pin = next((p for p in extracted_pins if p.get("item_type") == "Subject"), None)
         if sub_pin and not self._is_clean_street_val(sub_pin.get("street", "")):
             sub_pin["street"] = ""
@@ -2363,7 +2265,6 @@ class MapExtractor:
                     if header_sub.get("address") and (not sub_pin.get("address") or not self._is_clean_street_val(sub_pin.get("street", ""))):
                         sub_pin["address"] = header_sub["address"]
 
-        # Deduplicate and enrich pins with Subject city/state/zipcode if missing
         if sub_pin and sub_pin.get("city"):
             sub_city = sub_pin.get("city", "")
             sub_state = sub_pin.get("state", "")
@@ -2377,7 +2278,6 @@ class MapExtractor:
                         if p.get("street"):
                             p["address"] = f"{p['street']}, {sub_city}, {sub_state} {sub_zip}".strip()
 
-        # Deduplicate pins across color passes (spatial box overlap, address number, or label match)
         def parse_box_coords(box_str):
             m = re.findall(r'(\w+)=(\d+)', box_str or '')
             d = {k: int(v) for k, v in m}
@@ -2397,7 +2297,6 @@ class MapExtractor:
                 ex_lbl = (ex.get("label") or "").strip().lower()
                 ex_item = ex.get("item_type")
 
-                # Match 1: Spatial overlap (IoU >= 0.40 or tight center distance <= 32px)
                 spatial_match = False
                 if px and ex_x:
                     xi1, yi1 = max(px, ex_x), max(py, ex_y)
@@ -2409,7 +2308,6 @@ class MapExtractor:
                     if iou >= 0.40 or (abs(px - ex_x) < 32 and abs(py - ex_y) < 25):
                         spatial_match = True
 
-                # Match 2: Same address number & street name
                 addr_match = False
                 if p_addr and ex_addr and len(p_addr) > 5 and len(ex_addr) > 5:
                     p_num = re.findall(r'^\d+', p_addr)
@@ -2417,7 +2315,6 @@ class MapExtractor:
                     if p_num and ex_num and p_num[0] == ex_num[0]:
                         addr_match = True
 
-                # Match 3: Same label (e.g. Comp #1) and same item_type
                 label_match = (p_lbl and ex_lbl and p_lbl == ex_lbl and p_item == ex_item and p_lbl not in ('comparable', 'rental', 'listing'))
 
                 if spatial_match or addr_match or label_match:
@@ -2450,7 +2347,6 @@ class MapExtractor:
             else:
                 deduped_pins.append(p)
 
-        # Guarantee Subject extraction for Aerial Map or any map exhibit where Subject was missing
         has_sub = any(p.get("item_type") == "Subject" for p in deduped_pins)
         if not has_sub or map_type == "Aerial Map":
             header_sub = self.extract_subject_from_page_header(page, map_type, page_num, source_filename)
@@ -2469,7 +2365,6 @@ class MapExtractor:
                         if header_sub.get("address"):
                             sub_p["address"] = header_sub["address"]
 
-        # Sort: Subject first, then Comparables in numerical order, then Rentals in numerical order, then Listings
         def comp_sort_key(p):
             if p.get("item_type") == "Subject":
                 return (0, 0)
@@ -2479,7 +2374,6 @@ class MapExtractor:
 
         deduped_pins.sort(key=comp_sort_key)
 
-        # Save annotated full map page if requested
         if self.save_images and deduped_pins:
             annotated_filename = f"{base_name}_p{page_num}_{re.sub(r'[^A-Za-z0-9_]+', '_', map_type)}_annotated.png"
             annotated_path = os.path.join(self.images_dir, annotated_filename)
@@ -2498,7 +2392,6 @@ class MapExtractor:
         zipcode = ""
         borrower = ""
 
-        # 1. Direct labeled lines
         for b in blocks:
             if b[1] < 130:
                 for l in [line.strip() for line in b[4].split('\n') if line.strip()]:
@@ -2518,7 +2411,6 @@ class MapExtractor:
                     if m_bor and not borrower:
                         borrower = m_bor.group(1).strip()
 
-        # 2. TOTAL software block structure (Borrower, Street, City, County, State, Zip)
         if not (street and city and state and zipcode):
             for b in blocks:
                 if b[1] < 140:
@@ -2540,7 +2432,6 @@ class MapExtractor:
                                     city = city or b_lines[idx+1]
                                 break
 
-        # 3. Block/column scanning if labels and values are separated
         if not (street and city and state and zipcode):
             for b in blocks:
                 if b[1] < 130:
@@ -2671,7 +2562,6 @@ class MapExtractor:
             if b[3] >= 35.0 and b[1] <= frame.y0 + 10
             and b[2] >= frame.x0 - 20 and b[0] <= frame.x1 + 20
         ]
-        # In UAD 3.6 multi-column grids, thumbnails sit side-by-side; avoid reading the next column on the right
         is_grid_thumb = frame.width <= 165 and frame.height <= 120
         if above_blocks and is_grid_thumb:
             right_blocks = above_blocks
@@ -2950,7 +2840,6 @@ class MapExtractor:
             return " ".join(t.split())
 
         is_rental = pin.get("item_type") == "Rental"
-        # Match only photos from the same category (Rental to Rental, Comparable to Comparable)
         candidate_photos = [
             cp for cp in comp_photos
             if bool(cp.get("category") == "Rental" or cp.get("is_rental")) == is_rental
@@ -2962,7 +2851,6 @@ class MapExtractor:
         m_pin_num = re.search(r'^([0-9]{1,6}(?:-[0-9]{1,6})?)', pin_street)
         p_num_str = m_pin_num.group(1) if m_pin_num else ""
 
-        # 1. Match by Street Number & Name
         if p_num_str:
             for cp in candidate_photos:
                 cp_addr = norm(cp.get("address") or "")
@@ -2975,7 +2863,6 @@ class MapExtractor:
                         if not pin_words or any(w in cp_words or any(w in cw or cw in w for cw in cp_words) for w in pin_words):
                             return cp
 
-        # 2. Match by Comparable/Rental Number in label (#1, #2, #3, ...)
         m_label_num = re.search(r'#?(\d+)', pin.get("label", ""))
         if m_label_num:
             lbl_n = int(m_label_num.group(1))
@@ -2983,7 +2870,6 @@ class MapExtractor:
                 if cp.get("comp_num") == lbl_n:
                     return cp
 
-        # 3. Match by Distance / Proximity (e.g. 2.79 miles) when street is empty or callout was cropped
         pin_dist = pin.get("distance") or pin.get("proximity") or ""
         m_dist = re.search(r'([0-9]+\.[0-9]+)', pin_dist)
         if m_dist:
@@ -3004,7 +2890,6 @@ class MapExtractor:
         rental_comps: List[Dict[str, Any]] = []
         is_xml_file = file_path.lower().endswith(".xml")
 
-        # 1. Extract from XML clean_data / MISMO tags
         if is_xml_file:
             try:
                 try:
@@ -3076,9 +2961,7 @@ class MapExtractor:
             except Exception as e:
                 print(f"Notice: XML reference extraction: {e}")
 
-        # 2. Extract from PDF text if missing
         if doc and (not sales_comps or not rental_comps or not subject_record):
-            # 2a. Attempt structured extraction via appraisal_review engines
             sub_city = ""
             sub_state = ""
             sub_zip = ""
@@ -3107,8 +2990,6 @@ class MapExtractor:
                 import pdfplumber
                 p_indices = detect_form_pages(doc)
 
-                # Determine the best pdfplumber-compatible source for XML files
-                # Prefer companion PDF (same stem) over doc.tobytes() to avoid pdfplumber parse errors
                 _xml_companion_pdf = None
                 if is_xml_file:
                     _xml_dir = os.path.dirname(os.path.abspath(file_path))
@@ -3117,7 +2998,6 @@ class MapExtractor:
                     if os.path.exists(_cand):
                         _xml_companion_pdf = _cand
                     else:
-                        # Also search in Downloads/Full File
                         for _search_dir in [
                             os.path.join(_xml_dir, "..", "Downloads", "Full File"),
                             os.path.join(_xml_dir, "..", "Full File"),
@@ -3133,7 +3013,6 @@ class MapExtractor:
                     if is_xml_file:
                         if _xml_companion_pdf:
                             return _xml_companion_pdf, False
-                        # Fall back to serializing the fitz doc
                         return io.BytesIO(doc.tobytes()), True
                     return file_path, False
 
@@ -3430,7 +3309,6 @@ class MapExtractor:
         process_sketches = ex_type in ["", "all", "sketch", "sketches", "building_sketch", "floor_plan", "building_sketch_floor_plan"]
         process_rentals = ex_type in ["", "all", "rental", "rentals", "rental_map", "rentals_map", "other_maps", "rentals_other_maps", "plat", "flood"]
 
-        # Load reference records (Sales Grid & Rental Schedule) for location/aerial/rental pin matching
         refs = {"sales_comps": [], "rental_comps": [], "subject": None}
         if process_location or process_aerial or process_rentals or ex_type in ["", "all"]:
             if prep_entry and "refs" in prep_entry:
@@ -3472,7 +3350,6 @@ class MapExtractor:
             is_loc = bool(re.search(r'location|comparable|sales\s*map', m_type, re.IGNORECASE)) and not is_rent and not is_aer
 
             if is_loc:
-                # Include location map if processing location, OR if processing rentals and no dedicated rental map exists
                 if process_location or (process_rentals and not dedicated_rental_maps):
                     map_pages.append(mp)
             elif is_aer and process_aerial:
@@ -3480,7 +3357,6 @@ class MapExtractor:
             elif is_rent and process_rentals:
                 map_pages.append(mp)
             elif process_rentals and not is_aer and not is_loc and not is_rent:
-                # e.g. Plat or Flood maps when under rentals/other exhibits
                 map_pages.append(mp)
 
         sketch_pages = self.detect_sketch_pages(doc) if process_sketches else []
@@ -3527,7 +3403,6 @@ class MapExtractor:
                     pins = self.process_map_page(mp["page_obj"], p_num, m_type, file_path)
                 all_pins.extend(pins)
 
-                # High-res preview of the map page
                 pix = mp["page_obj"].get_pixmap(dpi=120)
                 try:
                     _jpg_bytes = pix.tobytes("jpeg", jpg_quality=80)
@@ -3580,7 +3455,6 @@ class MapExtractor:
                         sub["address"] = ref_sub.get("address") or sub.get("street") or ""
             comps = [p for p in pins if p.get("item_type") in ("Comparable", "Rental", "Listing")]
 
-            # Pair each comparable / rental pin with its matching Photo Addendum and Grid records
             for c in comps:
                 is_rental_pin = (c.get("item_type") == "Rental")
                 matched_photo = self.match_pin_to_comp_photo(c, comp_photos)
@@ -3677,8 +3551,6 @@ class MapExtractor:
                     c_num = m_d.group(0) if m_d else ""
                     c["label"] = f"Rental #{c_num}" if c_num else "Rental"
 
-            # Multi-source backfill: Ensure every verified comparable from document references and photo addenda
-            # is represented on the Location Map table so the user never sees "0 Comps"
             if is_loc:
                 known_comp_nums = set()
                 for c in comps:
@@ -3686,7 +3558,6 @@ class MapExtractor:
                     if m:
                         known_comp_nums.add(int(m.group(1)))
 
-                # 1. Backfill from sales_comps references
                 for gc in refs.get("sales_comps", []):
                     cnum = gc.get("comp_num")
                     if cnum and cnum not in known_comp_nums:
@@ -3730,7 +3601,6 @@ class MapExtractor:
                         pins.append(synth_pin)
                         known_comp_nums.add(cnum)
 
-            # Multi-source backfill for Rental Comparables on dedicated Rental Maps and Location Maps
             if (is_rent or is_loc) and refs.get("rental_comps"):
                 known_rental_nums = set()
                 for c in pins:
@@ -3773,7 +3643,6 @@ class MapExtractor:
             rentals_only = [p for p in pins if p.get("item_type") == "Rental"]
             listings_only = [p for p in pins if p.get("item_type") == "Listing"]
 
-            # Sort all lists strictly in ascending order: Subject (0), Comparables 1..N (1), Rentals 1..N (2), Listings 1..N (3)
             def pin_asc_key(p):
                 if p.get("item_type") == "Subject":
                     return (0, 0, 0.0)
@@ -3809,7 +3678,6 @@ class MapExtractor:
             sketch_info = self.process_sketch_page(sp["page_obj"], sp["page_number"], sp["sketch_type"], file_path)
             sketches_data.append(sketch_info)
 
-        # Fallback to XML pre-extracted sketches if detect_sketch_pages found none
         if process_sketches and not sketches_data and is_xml_embedded and refs.get("xml_sketches"):
             sketches_data = refs.get("xml_sketches")
 
@@ -3837,7 +3705,6 @@ class MapExtractor:
             print("\nNo map callout pins to export.")
             return
 
-        # 1. Export CSV (comparables_summary.csv)
         csv_path = os.path.join(self.output_dir, "comparables_summary.csv")
         fieldnames = [
             "Source File", "Map Type", "Page", "Item Type", "Label", 
@@ -3919,7 +3786,6 @@ def main():
                     targets.append(os.path.join(root_dir, file))
 
     if not targets:
-        # Check standard sample locations if run from empty folder
         sample_downloads = os.path.expanduser(r"~\Downloads")
         if os.path.exists(sample_downloads):
             for file in os.listdir(sample_downloads):

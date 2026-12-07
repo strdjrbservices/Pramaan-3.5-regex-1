@@ -2403,7 +2403,7 @@ const Version1 = ({
         showBlankValidation={extractionAttempted}
       />
 
-      <MapAndSketchExhibitsSection id="map-sketch-exhibits-section" data={data} allData={allData} selectedFile={selectedFile} />
+      <MapAndSketchExhibitsSection id="map-sketch-exhibits-section" data={data} allData={allData} selectedFile={selectedFile} isAppraisalVersion1={true} />
     </>
   );
 };
