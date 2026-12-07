@@ -380,6 +380,20 @@ Lender/Client List and their requirements:
     - Safety or structural issues are considered major repairs.
   - 4. Escalation:
     - If the report is marked Subject To or contains major repairs but is presented as As-Is, STOP and ESCALATE before rejecting or completing the report.
+
+- Form 1025 (Small Residential Income Property) – General Requirements (Apply to all 1025 reports):
+  - 1. Built-in 1007: 1007 Rent Schedule is inbuilt in the 1025 form as Page 2 (standalone 1007 is not required).
+  - 2. Multi-Unit Rental Comps: All rental comps must be multi-unit properties. If SFR comps are provided, check & verify supporting commentary and confirm for rental comps.
+  - 3. Rent Control Consistency: If the subject is in rent control, all rental comps must also be in rent control.
+  - 4. Subject Rent Schedule – Market Rent: Opinion of market rent for all units must be completed in the rent schedule section. (Comment on lease data and Actual Rents may be blank or completed; both are OK.)
+  - 5. Photo & Sketch Unit Labels: All unit photos and sketches must have unit# labels (e.g., unit#1, unit#2, unit#3, or unit#4).
+  - 6. Final Market Value vs. Sales Comparison Approach: On 1025 reports, sometimes the Final Market Value will NOT match the Sales Comparison Approach. If the appraiser includes a comment, then it is OK. Escalate if unsure.
+  - 7. ANSI Comment: No need for ANSI comment on 1025 reports.
+  - 8. Non-UAD Form: 1025 is a Non-UAD form, so UAD pages are not required.
+  - 9. Form 216 Consistency: If Form 216 is included in the report, it must match the data in the Subject Rent Schedule section (Expiration date, actual rent, and market rent).
+  - 10. Same Rental & Sale Comps – Details Match: If the same comparable is used for both rental and sale comps, details (Location, Actual Age, Condition, GBA, etc.) must also match. If not, include a revision.
+  - 11. Same Rental & Sale Comps – Separate Photos & Map: If the rental & sale comps use the same comps, separate photos must be provided and they must be shown separately on the location map as well.
+  - 12. Total GBA vs. Unit GLA: Total GBA is the GLA area of the entire building, whereas GLA is the Gross Living Area of a specific unit—verify these two concepts are not confused.
 `;
 
 const CLIENT_OPTIONS = [

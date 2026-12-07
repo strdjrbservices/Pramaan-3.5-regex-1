@@ -2115,17 +2115,20 @@ export const GridInfoCard = ({ id, title, fields, data, cardClass = 'bg-secondar
 
 
     // Handle Units special case: "One" should NOT match "One with Accessory Unit"
-
     if (opt === 'One') {
-
       return v === 'one' || (/\bone\b/i.test(v) && !v.includes('accessory'));
-
     }
-
+    if (opt === 'Two') {
+      return v === '2' || v === 'two' || /\btwo\b/i.test(v);
+    }
+    if (opt === 'Three') {
+      return v === '3' || v === 'three' || /\bthree\b/i.test(v);
+    }
+    if (opt === 'Four') {
+      return v === '4' || v === 'four' || /\bfour\b/i.test(v);
+    }
     if (opt === 'One with Accessory Unit') {
-
       return v.includes('accessory');
-
     }
 
 
@@ -5218,8 +5221,13 @@ export const GridInfoCard = ({ id, title, fields, data, cardClass = 'bg-secondar
               </div>
 
               <div style={{ padding: '4px' }}>
-
-                {renderImpField("Units", ["Units", "One with Accessory Unit"], ["One", "One with Accessory Unit"])}
+                {(() => {
+                  const ftStr = String(allData?.formType || allData?.selectedFormType || allData?.['Form Type'] || allData?.['From Type'] || allData?.Subject?.['Form Type'] || '').toLowerCase();
+                  const is1025Units = ftStr.includes('1025') || ftStr.includes('small residential');
+                  return is1025Units
+                    ? renderImpField("Units", ["Units"], ["Two", "Three", "Four"])
+                    : renderImpField("Units", ["Units", "One with Accessory Unit"], ["One", "One with Accessory Unit"]);
+                })()}
 
                 {renderImpField("# of Stories", ["# of Stories"])}
 
@@ -5871,9 +5879,129 @@ const isNoneChecked = (
 
 
           {/* FINISHED AREA ABOVE GRADE & ADDITIONAL FEATURES */}
-
           <div style={{ marginTop: '10px', border: '1px solid #ced4da', borderRadius: '4px', padding: '10px 12px', backgroundColor: '#fcfcfc' }}>
+            {(() => {
+              const formTypeStr = String(
+                allData?.formType ||
+                allData?.selectedFormType ||
+                allData?.['Form Type'] ||
+                allData?.['From Type'] ||
+                allData?.Subject?.['Form Type'] ||
+                ''
+              ).toLowerCase();
+              const is1025Form = formTypeStr.includes('1025') || formTypeStr.includes('small residential');
 
+              if (is1025Form) {
+                return (
+                  <div style={{ borderBottom: '1px solid #e9ecef', paddingBottom: '8px', marginBottom: '10px' }}>
+                    {[1, 2, 3, 4].map((uNum) => {
+                      const roomsObj = getImpValue([`Unit # ${uNum} Rooms`, `Unit #${uNum} Rooms`]);
+                      const bedsObj = getImpValue([`Unit # ${uNum} Bedroom(s)`, `Unit #${uNum} Bedroom(s)`, `Unit # ${uNum} Bedrooms`]);
+                      const bathsObj = getImpValue([`Unit # ${uNum} Bath(s)`, `Unit #${uNum} Bath(s)`, `Unit # ${uNum} Baths`]);
+                      const glaObj = getImpValue([`Unit # ${uNum} GLA`, `Unit #${uNum} GLA`, `Unit # ${uNum} Square feet of Gross Living Area`]);
+                      return (
+                        <div
+                          key={uNum}
+                          style={{
+                            display: 'flex',
+                            flexWrap: 'wrap',
+                            alignItems: 'center',
+                            gap: '16px',
+                            fontSize: '0.78rem',
+                            padding: '4px 0',
+                            borderBottom: uNum < 4 ? '1px solid #f1f3f5' : 'none',
+                          }}
+                        >
+                          <span style={{ fontWeight: 'bold', color: '#343a40', whiteSpace: 'nowrap', minWidth: '115px' }}>
+                            Unit # {uNum} contains:
+                          </span>
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                            <div style={{ minWidth: '65px', width: '65px', borderBottom: '1.5px solid #495057' }}>
+                              <EditableField
+                                fieldPath={getFieldPath(roomsObj.actualKey)}
+                                value={renderValue(roomsObj.value)}
+                                onDataChange={onDataChange}
+                                editingField={editingField}
+                                setEditingField={setEditingField}
+                                isEditable={true}
+                                allData={allData}
+                                manualValidations={manualValidations}
+                                handleManualValidation={handleManualValidation}
+                                revisionHandlers={revisionHandlers}
+                                inputClassName="form-control form-control-sm text-center"
+                                inputStyle={{ width: '100%', border: 'none', background: 'transparent', padding: '0 4px', fontSize: '0.82rem', height: 'auto', textAlign: 'center', fontWeight: 'bold' }}
+                              />
+                            </div>
+                            <span style={{ color: '#495057', fontWeight: '500' }}>Rooms</span>
+                          </div>
+
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                            <div style={{ minWidth: '65px', width: '65px', borderBottom: '1.5px solid #495057' }}>
+                              <EditableField
+                                fieldPath={getFieldPath(bedsObj.actualKey)}
+                                value={renderValue(bedsObj.value)}
+                                onDataChange={onDataChange}
+                                editingField={editingField}
+                                setEditingField={setEditingField}
+                                isEditable={true}
+                                allData={allData}
+                                manualValidations={manualValidations}
+                                handleManualValidation={handleManualValidation}
+                                revisionHandlers={revisionHandlers}
+                                inputClassName="form-control form-control-sm text-center"
+                                inputStyle={{ width: '100%', border: 'none', background: 'transparent', padding: '0 4px', fontSize: '0.82rem', height: 'auto', textAlign: 'center', fontWeight: 'bold' }}
+                              />
+                            </div>
+                            <span style={{ color: '#495057', fontWeight: '500' }}>Bedroom(s)</span>
+                          </div>
+
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                            <div style={{ minWidth: '65px', width: '65px', borderBottom: '1.5px solid #495057' }}>
+                              <EditableField
+                                fieldPath={getFieldPath(bathsObj.actualKey)}
+                                value={renderValue(bathsObj.value)}
+                                onDataChange={onDataChange}
+                                editingField={editingField}
+                                setEditingField={setEditingField}
+                                isEditable={true}
+                                allData={allData}
+                                manualValidations={manualValidations}
+                                handleManualValidation={handleManualValidation}
+                                revisionHandlers={revisionHandlers}
+                                inputClassName="form-control form-control-sm text-center"
+                                inputStyle={{ width: '100%', border: 'none', background: 'transparent', padding: '0 4px', fontSize: '0.82rem', height: 'auto', textAlign: 'center', fontWeight: 'bold' }}
+                              />
+                            </div>
+                            <span style={{ color: '#495057', fontWeight: '500' }}>Bath(s)</span>
+                          </div>
+
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                            <div style={{ minWidth: '95px', width: '95px', borderBottom: '1.5px solid #495057' }}>
+                              <EditableField
+                                fieldPath={getFieldPath(glaObj.actualKey)}
+                                value={renderValue(glaObj.value)}
+                                onDataChange={onDataChange}
+                                editingField={editingField}
+                                setEditingField={setEditingField}
+                                isEditable={true}
+                                allData={allData}
+                                manualValidations={manualValidations}
+                                handleManualValidation={handleManualValidation}
+                                revisionHandlers={revisionHandlers}
+                                inputClassName="form-control form-control-sm text-center"
+                                inputStyle={{ width: '100%', border: 'none', background: 'transparent', padding: '0 4px', fontSize: '0.82rem', height: 'auto', textAlign: 'center', fontWeight: 'bold' }}
+                              />
+                            </div>
+                            <span style={{ color: '#495057', fontWeight: '500' }}>Square feet of Gross Living Area</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              }
+
+              return (
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '20px', fontSize: '0.78rem', borderBottom: '1px solid #e9ecef', paddingBottom: '10px', marginBottom: '10px' }}>
 
               <span style={{ fontWeight: 'bold', color: '#343a40', whiteSpace: 'nowrap', marginRight: '4px' }}>
@@ -6091,6 +6219,8 @@ const isNoneChecked = (
               </div>
 
             </div>
+              );
+            })()}
 
 
 

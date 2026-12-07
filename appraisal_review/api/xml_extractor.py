@@ -4203,11 +4203,23 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
             baths = struct_elem.attrib.get("TotalBathroomCount", "")
             
             # If multi-unit, calculate bathroom count from units if not present on structure
+            unit_groups = struct_elem.findall("_UNIT_GROUP")
             if not baths:
-                unit_baths = [float(u.attrib.get("TotalBathroomCount", 0)) for u in struct_elem.findall("_UNIT_GROUP") if u.attrib.get("TotalBathroomCount")]
+                unit_baths = [float(u.attrib.get("TotalBathroomCount", 0)) for u in unit_groups if u.attrib.get("TotalBathroomCount")]
                 if unit_baths:
                     total_b = sum(unit_baths)
                     baths = str(int(total_b) if total_b.is_integer() else total_b)
+
+            # Extract per-unit breakdown for Form 1025 Improvements section (Unit # 1 .. Unit # 4)
+            unit_type_map = {"UnitOne": 1, "UnitTwo": 2, "UnitThree": 3, "UnitFour": 4}
+            improvements_unit_details = {}
+            for idx_ug, u_grp in enumerate(unit_groups, start=1):
+                u_num = unit_type_map.get(u_grp.attrib.get("UnitType", ""), idx_ug)
+                if 1 <= u_num <= 4:
+                    improvements_unit_details[f"Unit # {u_num} Rooms"] = u_grp.attrib.get("TotalRoomCount", "")
+                    improvements_unit_details[f"Unit # {u_num} Bedroom(s)"] = u_grp.attrib.get("TotalBedroomCount", "")
+                    improvements_unit_details[f"Unit # {u_num} Bath(s)"] = u_grp.attrib.get("TotalBathroomCount", "")
+                    improvements_unit_details[f"Unit # {u_num} GLA"] = u_grp.attrib.get("GrossLivingAreaSquareFeetCount", "")
 
             unit_elem = struct_elem.find("_UNIT") or root.find(".//_UNIT")
             unit_id = unit_elem.attrib.get("UnitIdentifier", "") if unit_elem is not None else ""
@@ -6918,7 +6930,7 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
     else:
         unit_val = ""
 
-    struct_type_val = "Detached" if "det" in struct_type.lower() else ("Attached" if "att" in struct_type.lower() else (struct_type or "Detached"))
+    struct_type_val = "Detached" if "det" in struct_type.lower() else ("Attached" if "att" in struct_type.lower() else struct_type)
 
     # Attic
     attic_elem = struct_elem.find("ATTIC") if struct_elem is not None else None
@@ -7564,6 +7576,7 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         "Gross Living Area": gba,
         "Gross Living Area: square feet": gba,
         "Square Feet of Gross Living Area": gba,
+        **improvements_unit_details,
         "Additional features": add_features if add_features else "None",
         "Additional features (special energy efficient items, etc.)": add_features if add_features else "None",
         "Additional features (special energy efficient items, etc.).": add_features if add_features else "None",

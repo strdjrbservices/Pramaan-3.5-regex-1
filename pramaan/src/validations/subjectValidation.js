@@ -359,6 +359,17 @@ export const checkPropertyRightsInconsistency = (field, text, data) => {
 
 export const checkAnsi = (field, text, data) => {
     if (field !== 'ANSI') return null;
+    const formTypeRaw = String(
+        data?.selectedFormType ||
+        data?.formType ||
+        data?.['Form Type'] ||
+        data?.['From Type'] ||
+        data?.Subject?.['Form Type'] ||
+        ''
+    ).toLowerCase();
+    if (formTypeRaw.includes('1025') || formTypeRaw.includes('small residential')) {
+        return { isMatch: true, message: 'ANSI comment is not required for Form 1025.' };
+    }
     const isFha = data && (
         (data['FHA Case No.'] && String(data['FHA Case No.']).trim() !== '') ||
         (data['FHA Case #'] && String(data['FHA Case #']).trim() !== '') ||

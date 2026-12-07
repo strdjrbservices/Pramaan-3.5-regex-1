@@ -1555,7 +1555,43 @@ export const checkBasementFinishedAreaBracketing = (field, arg2, arg3, arg4, arg
 export const checkSubjectBasementGrid = (field, textVal, allData) => {
     if (!allData || typeof allData !== 'object') return null;
 
-    const gridStr = String(textVal ?? '').trim();
+    const fieldLower = String(field || '').trim().toLowerCase();
+    const subjGrid = (typeof getSubjectGridData === 'function') ? getSubjectGridData(allData) : (allData.Subject || {});
+    const pickFirstNonEmpty = (vals) => {
+        for (const v of vals) {
+            if (v !== undefined && v !== null && String(v).trim() !== '') {
+                return String(v).trim();
+            }
+        }
+        return '';
+    };
+    const descVal = (fieldLower === 'basement description' && textVal !== null && textVal !== undefined && String(textVal).trim() !== '')
+        ? String(textVal).trim()
+        : pickFirstNonEmpty([
+            subjGrid['Basement Description'],
+            allData.Subject?.['Basement Description'],
+            allData.SUBJECT?.['Basement Description'],
+            allData.SALES_GRID?.Subject?.['Basement Description'],
+            allData['Sales Grid']?.Subject?.['Basement Description'],
+            allData['Basement Description'],
+        ]);
+    const roomsVal = (fieldLower === 'basement finished rooms' && textVal !== null && textVal !== undefined && String(textVal).trim() !== '')
+        ? String(textVal).trim()
+        : pickFirstNonEmpty([
+            subjGrid['Basement Finished Rooms'],
+            allData.Subject?.['Basement Finished Rooms'],
+            allData.SUBJECT?.['Basement Finished Rooms'],
+            allData.SALES_GRID?.Subject?.['Basement Finished Rooms'],
+            allData['Sales Grid']?.Subject?.['Basement Finished Rooms'],
+            allData['Basement Finished Rooms'],
+        ]);
+
+    let gridStr = String(textVal ?? '').trim();
+    if (descVal && roomsVal && (fieldLower.includes('basement') || !parseBasementGridString(gridStr).hasRoomCount)) {
+        gridStr = `${descVal} ${roomsVal}`.trim();
+    } else if (!gridStr && (descVal || roomsVal)) {
+        gridStr = `${descVal} ${roomsVal}`.trim();
+    }
     if (!gridStr) {
         return {
             isError: true,
@@ -1675,59 +1711,83 @@ export const checkBasementAdjustment = (field, arg2, arg3, arg4, arg5) => {
         return checkSubjectBasementGrid(field, textVal, allData);
     }
 
+    const fieldLower = String(field || '').trim().toLowerCase();
+    const isFinishedRoomsField = fieldLower.includes('finished rooms');
+    const isDescField = fieldLower.includes('basement description');
+
     const subjGrid = (typeof getSubjectGridData === 'function') ? getSubjectGridData(allData) : (allData.Subject || {});
-    const subjectBasement = String(
-        subjGrid['Basement & Finished Rooms Below Grade'] ||
-        subjGrid['Basement Description'] ||
-        subjGrid['Basement & Finished Rooms'] ||
-        subjGrid['Basement Finished Rooms'] ||
-        allData.Subject?.['Basement & Finished Rooms Below Grade'] ||
-        allData.Subject?.['Basement Description'] ||
-        allData.SUBJECT?.['Basement & Finished Rooms Below Grade'] ||
-        allData['Basement & Finished Rooms Below Grade'] ||
-        ''
-    ).trim();
+    const subjectBasement = isFinishedRoomsField
+        ? String(subjGrid['Basement Finished Rooms'] || allData.Subject?.['Basement Finished Rooms'] || '').trim()
+        : isDescField
+            ? String(subjGrid['Basement Description'] || allData.Subject?.['Basement Description'] || '').trim()
+            : String(
+                subjGrid['Basement & Finished Rooms Below Grade'] ||
+                subjGrid['Basement Description'] ||
+                subjGrid['Basement & Finished Rooms'] ||
+                subjGrid['Basement Finished Rooms'] ||
+                allData.Subject?.['Basement & Finished Rooms Below Grade'] ||
+                allData.Subject?.['Basement Description'] ||
+                allData.SUBJECT?.['Basement & Finished Rooms Below Grade'] ||
+                allData['Basement & Finished Rooms Below Grade'] ||
+                ''
+            ).trim();
 
     const compObj = (typeof getComparableGridData === 'function')
         ? getComparableGridData(allData, saleName)
         : (allData[saleName] || allData.SALES_GRID?.[saleName] || allData['Sales Grid']?.[saleName] || {});
 
-    const isAdjustmentField = String(field || '').toLowerCase().includes('adjustment');
+    const isAdjustmentField = fieldLower.includes('adjustment');
 
     let compBasement = '';
     let adjustmentText = '';
 
     if (isAdjustmentField) {
         adjustmentText = String(textVal !== null && textVal !== undefined ? textVal : (
-            compObj['Basement & Finished Rooms Below Grade Adjustment'] ??
-            compObj['Basement & Finished Rooms Adjustment'] ??
-            compObj['Basement Adjustment'] ??
-            compObj['Basement Description Adjustment'] ??
-            compObj['Basement Finished Rooms Adjustment'] ??
-            ''
+            isFinishedRoomsField
+                ? (compObj['Basement Finished Rooms Adjustment'] ?? '')
+                : isDescField
+                    ? (compObj['Basement Description Adjustment'] ?? '')
+                    : (compObj['Basement & Finished Rooms Below Grade Adjustment'] ??
+                        compObj['Basement & Finished Rooms Adjustment'] ??
+                        compObj['Basement Adjustment'] ??
+                        compObj['Basement Description Adjustment'] ??
+                        compObj['Basement Finished Rooms Adjustment'] ??
+                        '')
         )).trim();
-        compBasement = String(
-            compObj['Basement & Finished Rooms Below Grade'] ??
-            compObj['Basement & Finished Rooms'] ??
-            compObj['Basement Description'] ??
-            compObj['Basement Finished Rooms'] ??
-            ''
-        ).trim();
+        compBasement = isFinishedRoomsField
+            ? String(compObj['Basement Finished Rooms'] ?? '').trim()
+            : isDescField
+                ? String(compObj['Basement Description'] ?? '').trim()
+                : String(
+                    compObj['Basement & Finished Rooms Below Grade'] ??
+                    compObj['Basement & Finished Rooms'] ??
+                    compObj['Basement Description'] ??
+                    compObj['Basement Finished Rooms'] ??
+                    ''
+                ).trim();
     } else {
         compBasement = String(textVal !== null && textVal !== undefined ? textVal : (
-            compObj['Basement & Finished Rooms Below Grade'] ??
-            compObj['Basement & Finished Rooms'] ??
-            compObj['Basement Description'] ??
-            compObj['Basement Finished Rooms'] ??
-            ''
+            isFinishedRoomsField
+                ? (compObj['Basement Finished Rooms'] ?? '')
+                : isDescField
+                    ? (compObj['Basement Description'] ?? '')
+                    : (compObj['Basement & Finished Rooms Below Grade'] ??
+                        compObj['Basement & Finished Rooms'] ??
+                        compObj['Basement Description'] ??
+                        compObj['Basement Finished Rooms'] ??
+                        '')
         )).trim();
         adjustmentText = String(
-            compObj['Basement & Finished Rooms Below Grade Adjustment'] ??
-            compObj['Basement & Finished Rooms Adjustment'] ??
-            compObj['Basement Adjustment'] ??
-            compObj['Basement Description Adjustment'] ??
-            compObj['Basement Finished Rooms Adjustment'] ??
-            ''
+            isFinishedRoomsField
+                ? (compObj['Basement Finished Rooms Adjustment'] ?? '')
+                : isDescField
+                    ? (compObj['Basement Description Adjustment'] ?? '')
+                    : (compObj['Basement & Finished Rooms Below Grade Adjustment'] ??
+                        compObj['Basement & Finished Rooms Adjustment'] ??
+                        compObj['Basement Adjustment'] ??
+                        compObj['Basement Description Adjustment'] ??
+                        compObj['Basement Finished Rooms Adjustment'] ??
+                        '')
         ).trim();
     }
 

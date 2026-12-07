@@ -3663,6 +3663,24 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     imp["Finished area above grade Bath(s)"] = m_baths.group(1) if m_baths else baths_val
     imp["Square Feet of Gross Living Area Above Grade"] = re.sub(r'[^\d\.]', '', gla_val) or gla_val
 
+    # Form 1025 per-unit Improvements breakdown: "Unit # 1 contains:" .. "Unit # 4 contains:"
+    for u_idx in range(1, 5):
+        y_u = None
+        for idx_w, w in enumerate(words):
+            if w[4] == "contains:" and idx_w >= 3 and words[idx_w - 3][4] == "Unit" and words[idx_w - 2][4] == "#" and words[idx_w - 1][4] == str(u_idx):
+                y_u = w[1]
+                break
+        if y_u is not None:
+            u_rooms = get_val(90, y_u - 4, 126, y_u + 5, strip_labels=True)
+            u_beds = get_val(155, y_u - 4, 206, y_u + 5, strip_labels=True)
+            u_baths = get_val(235, y_u - 4, 287, y_u + 5, strip_labels=True)
+            u_gla = get_val(310, y_u - 4, 368, y_u + 5, strip_labels=True)
+            imp[f"Unit # {u_idx} Rooms"] = re.sub(r'[^\d\.]', '', u_rooms) or ""
+            imp[f"Unit # {u_idx} Bedroom(s)"] = re.sub(r'[^\d\.]', '', u_beds) or ""
+            m_ub = re.search(r'(\d+(?:\.\d+)?)', u_baths or "")
+            imp[f"Unit # {u_idx} Bath(s)"] = m_ub.group(1) if m_ub else ""
+            imp[f"Unit # {u_idx} GLA"] = re.sub(r'[^\d\.,]', '', u_gla) or ""
+
     # Additional features
     raw_feat = get_val(28, y_feat - 2, 588, y_cond - 2, strip_labels=False)
     raw_feat = re.sub(r'^(?:Additional\s+features[^\)]*\)\.?\s*)', '', raw_feat, flags=re.IGNORECASE).strip()

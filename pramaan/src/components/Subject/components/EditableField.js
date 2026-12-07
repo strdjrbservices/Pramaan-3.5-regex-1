@@ -11,6 +11,7 @@ import { checkLenderAddressInconsistency, checkLenderNameInconsistency, checkUnp
 import { checkCostNew, checkSourceOfCostData, checkIndicatedValueByCostApproach, checkCostApproachFieldsNotBlank, checkOpinionOfSiteValue, checkRemainingEconomicLife, checkBplCostApproachReplication, checkCostApproachGlaConsistency } from '../../../validations/costApproachValidation';
 import { checkResearchHistory, checkSubjectPriorSales, checkComparablePriorSales, checkDataSourceNotBlank, checkEffectiveDateIsCurrentYear, checkSubjectPriorSaleDate, checkCompPriorSaleDate, checkPriorSalePrice } from '../../../validations/salesHistoryValidation';
 import { checkStateRequirements } from '../../../validations/stateValidation';
+import { check1025SubjectUnitBreakdownConsistency, check1025UnitBreakdownBaAdjustment } from '../../../validations/form1025Validation';
 import { checkLenderAddressInconsistency as checkLenderAddressHtmlInconsistency, checkSubjectLenderNameVsHtml, checkBorrowerNameVsHtml, checkTransactionTypeHtmlConsistency, checkAppraisalTypeHtmlConsistency, checkCountyHtmlConsistency, checkPropertyAddressHtmlConsistency, checkFhaCaseNumberHtmlConsistency } from '../../../validations/htmldatavaliadtion';
 import {
   checkLeaseDates,
@@ -1366,6 +1367,20 @@ export const EditableField = ({ fieldPath, value, onDataChange, editingField, se
           lowerLookup.includes('market acceptability')
         ) {
           checksToRun = [checkManufacturedHomeConditionalField];
+        } else if (
+          (!saleName || saleName === 'Subject') &&
+          (!Array.isArray(fieldPath) || !String(fieldPath[0] || '').toUpperCase().startsWith('COMPARABLE')) &&
+          (
+            /^unit\s*#\s*[1-4]\s+(rooms|bedroom\(s\)|bath\(s\)|gla)$/i.test(lowerLookup) ||
+            /^unit\s+breakdown\s+(tot|br|ba|rm count tot|rm count br|rm count ba|size)\s+unit\s*#\s*[1-4]$/i.test(lowerLookup)
+          )
+        ) {
+          checksToRun = [check1025SubjectUnitBreakdownConsistency];
+        } else if (
+          ((saleName && saleName !== 'Subject') || (Array.isArray(fieldPath) && String(fieldPath[0] || '').toUpperCase().startsWith('COMPARABLE'))) &&
+          /^unit\s+breakdown\s+(ba|adjustment)\s+unit\s*#\s*[1-4]$/i.test(lowerLookup)
+        ) {
+          checksToRun = [check1025UnitBreakdownBaAdjustment];
         }
       }
       if (isSupervisory && !checksToRun.includes(checkSupervisoryAppraiserFields)) {

@@ -6627,6 +6627,301 @@ def evaluate_client_requirements(pdf_path: str, extracted_data: Optional[Dict[st
     }
 
 
+def evaluate_1025_requirements(pdf_path: str, extracted_data: Optional[Dict[str, Any]] = None) -> dict:
+    """Evaluates Form 1025 (Small Residential Income Property) requirements offline."""
+    data = _normalize_extracted_data(pdf_path, extracted_data)
+    pages_text = _extract_full_text_with_pages(pdf_path) if (pdf_path and os.path.exists(pdf_path)) else []
+    full_text = "\n".join(str(p.get("text", "") or "") for p in pages_text)
+    details = []
+
+    def _parse_num_1025(v):
+        if v is None:
+            return None
+        s = re.sub(r"[^0-9.-]+", "", str(v))
+        if not s or s in ("-", "."):
+            return None
+        try:
+            return float(s)
+        except ValueError:
+            return None
+
+    if True:
+        # 1. 1007 inbuilt as page 2
+        details.append({
+            "requirement": "Form 1025 – 1. Inbuilt 1007 (Page 2)",
+            "status": "Fulfilled",
+            "value_or_comment": "1007 Rent Schedule is inbuilt in Form 1025 as Page 2 (standalone 1007 is not required)."
+        })
+
+        # Gather rental comps and sales comps
+        rental_comps_1025 = []
+        for idx_r in range(1, 10):
+            rk = f"COMPARABLE Rental No #{idx_r}"
+            rc_obj = data.get(rk) or (data.get("Comparable Rental Data", {}) if isinstance(data.get("Comparable Rental Data"), dict) else {}).get(rk)
+            if isinstance(rc_obj, dict) and (rc_obj.get("Address") or rc_obj.get("Current Monthly Rent") or rc_obj.get("Gross Building Area")):
+                rental_comps_1025.append((rk, rc_obj))
+
+        sales_comps_1025 = []
+        sales_grid_1025 = data.get("SALES_GRID") or data.get("Sales Grid") or {}
+        for idx_s in range(1, 10):
+            sk = f"COMPARABLE SALE #{idx_s}"
+            sc_obj = data.get(sk) or (sales_grid_1025.get(sk) if isinstance(sales_grid_1025, dict) else None)
+            if isinstance(sc_obj, dict) and (sc_obj.get("Address") or sc_obj.get("Sale Price")):
+                sales_comps_1025.append((sk, sc_obj))
+
+        # 2. All rental comps must be multi-unit properties (or verify supporting comment if SFR)
+        sfr_comps = []
+        for rk, rc_obj in rental_comps_1025:
+            ptype = str(rc_obj.get("Property Type") or rc_obj.get("Design (Style)") or rc_obj.get("Type") or "").lower()
+            u_count_raw = str(rc_obj.get("Number of Units") or rc_obj.get("Units") or "").strip()
+            has_unit2 = any(rc_obj.get(k) for k in ["Unit Breakdown Rm Count Tot Unit # 2", "Unit Breakdown Size Unit # 2", "Unit Breakdown Monthly Rent Unit # 2"])
+            if ("sfr" in ptype or "single family" in ptype or u_count_raw == "1") and not has_unit2:
+                sfr_comps.append(rk)
+        if sfr_comps:
+            has_sfr_comment = bool(re.search(r"\b(?:sfr|single[-\s]?family|1[-\s]?unit|one[-\s]?unit)\b", full_text, re.I))
+            details.append({
+                "requirement": "Form 1025 – 2. Multi-Unit Rental Comps",
+                "status": "Needs Review",
+                "value_or_comment": f"SFR/1-unit rental comp(s) detected ({', '.join(sfr_comps)}). {'Supporting comment found in report; please verify & confirm.' if has_sfr_comment else 'Please verify supporting commentary for using SFR rental comps.'}"
+            })
+        else:
+            details.append({
+                "requirement": "Form 1025 – 2. Multi-Unit Rental Comps",
+                "status": "Fulfilled",
+                "value_or_comment": "All active rental comparables are multi-unit properties."
+            })
+
+        # 3. If subject is in rent control, all rental comps must be rent control
+        subj_rc = str(
+            _get_field_val(data, "Subject", "Rent Control")
+            or _get_field_val(data, "Subject Rental", "Rent Control")
+            or ""
+        ).strip().lower()
+        if subj_rc in ["yes", "true"] or "rent control" in subj_rc:
+            non_rc = [rk for rk, rc_obj in rental_comps_1025 if str(rc_obj.get("Rent Control") or "").strip().lower() in ["", "no", "none", "n/a"]]
+            if non_rc:
+                details.append({
+                    "requirement": "Form 1025 – 3. Rent Control Consistency",
+                    "status": "Not Fulfilled",
+                    "value_or_comment": f"Subject is under Rent Control, so all rental comps must also be Rent Control. Missing/No on: {', '.join(non_rc)}."
+                })
+            else:
+                details.append({
+                    "requirement": "Form 1025 – 3. Rent Control Consistency",
+                    "status": "Fulfilled",
+                    "value_or_comment": "Subject and all rental comparables are marked Rent Control."
+                })
+        else:
+            details.append({
+                "requirement": "Form 1025 – 3. Rent Control Consistency",
+                "status": "Fulfilled",
+                "value_or_comment": "Subject is not marked under Rent Control (or Rent Control N/A)."
+            })
+
+        # 4. Opinion of market rent of all units must be completed in Subject Rent Schedule
+        subj_sched = data.get("SUBJECT_RENT_SCHEDULE") or data.get("Subject Rent Schedule") or {}
+        subj_u_raw = str(_get_field_val(data, "Subject", "Number of Units") or _get_field_val(data, "Improvements", "Units") or "")
+        m_su = re.search(r"(\d+)", subj_u_raw)
+        subj_u_cnt = int(m_su.group(1)) if m_su and 2 <= int(m_su.group(1)) <= 4 else 2
+        missing_mkt_units = []
+        for u_idx in range(1, subj_u_cnt + 1):
+            u_vals = [
+                subj_sched.get(f"Opinion Of Market Rent Unit # {u_idx} Per Unit Unfurnished"),
+                subj_sched.get(f"Opinion Of Market Rent Unit # {u_idx} Per Unit Furnished"),
+                subj_sched.get(f"Opinion Of Market Rent Unit # {u_idx} Total Rents"),
+            ]
+            if not any(str(v or "").strip() for v in u_vals):
+                missing_mkt_units.append(f"Unit #{u_idx}")
+        if missing_mkt_units:
+            details.append({
+                "requirement": "Form 1025 – 4. Subject Rent Schedule Market Rent",
+                "status": "Not Fulfilled",
+                "value_or_comment": f"Opinion of market rent must be completed for all units in Subject Rent Schedule (missing: {', '.join(missing_mkt_units)}). Actual Rents and Comment on lease data may be blank or completed."
+            })
+        else:
+            details.append({
+                "requirement": "Form 1025 – 4. Subject Rent Schedule Market Rent",
+                "status": "Fulfilled",
+                "value_or_comment": "Opinion of market rent completed for all subject units (Actual Rents and lease comments optional)."
+            })
+
+        # 5. All photos and sketches must have unit# labels
+        has_unit_labels = bool(re.search(r"\bunit\s*#?\s*[1-4]\b", full_text, re.I))
+        details.append({
+            "requirement": "Form 1025 – 5. Photo & Sketch Unit# Labels",
+            "status": "Fulfilled" if has_unit_labels else "Needs Review",
+            "value_or_comment": "Unit# labels (e.g., unit#1..unit#4) detected in report text/exhibits; please confirm all unit photos & sketches are labeled." if has_unit_labels else "Unit# labels (unit#1, unit#2, unit#3, unit#4) not clearly detected; verify all photos and sketches have unit# labels."
+        })
+
+        # 6. Final Market Value vs Sales Comparison Approach
+        sales_ind_val = _parse_num_1025(_get_field_val(data, "Reconciliation", "Indicated Value by: Sales Comparison Approach $") or _get_field_val(data, "Sales Comparison", "Indicated Value by Sales Comparison Approach $"))
+        final_mkt_val = _parse_num_1025(_get_field_val(data, "Reconciliation", "opinion of the market value, as defined, of the real property that is the subject of this report is $"))
+        if sales_ind_val is not None and final_mkt_val is not None and sales_ind_val != final_mkt_val:
+            recon_cmt = str(_get_field_val(data, "Reconciliation", "Reconciliation Comments") or _get_field_val(data, "Income Approach", "Summary of Income Approach (including support for market rent and GRM) ") or "").strip()
+            details.append({
+                "requirement": "Form 1025 – 6. Final Market Value vs. Sales Comparison Approach",
+                "status": "Fulfilled" if recon_cmt else "Needs Review",
+                "value_or_comment": f"Final Market Value (${final_mkt_val:,.0f}) differs from Sales Comparison Approach (${sales_ind_val:,.0f}); {'reconciliation comment present (OK).' if recon_cmt else 'no reconciliation comment detected—verify comment or escalate if unsure.'}"
+            })
+        else:
+            details.append({
+                "requirement": "Form 1025 – 6. Final Market Value vs. Sales Comparison Approach",
+                "status": "Fulfilled",
+                "value_or_comment": "Final Market Value aligns with Sales Comparison Approach (or reconciliation comment acceptable if different)."
+            })
+
+        # 7. No need for ANSI comment
+        details.append({
+            "requirement": "Form 1025 – 7. ANSI Comment Not Required",
+            "status": "Fulfilled",
+            "value_or_comment": "No ANSI comment is required for Form 1025."
+        })
+
+        # 8. 1025 is Non-UAD form; UAD pages not required
+        details.append({
+            "requirement": "Form 1025 – 8. Non-UAD Form (UAD Pages Not Required)",
+            "status": "Fulfilled",
+            "value_or_comment": "Form 1025 is a Non-UAD form; UAD pages are not required."
+        })
+
+        # 9. If Form 216 is included, match Expiration date, actual rent, and market rent to Subject Rent Schedule
+        has_216 = bool(data.get("216") or data.get("FORM_216") or re.search(r"\b(?:Form\s*216|Operating\s+Income\s+Statement)\b", full_text, re.I))
+        if has_216:
+            details.append({
+                "requirement": "Form 1025 – 9. Form 216 vs. Subject Rent Schedule",
+                "status": "Needs Review",
+                "value_or_comment": "Form 216 / Operating Income Statement detected. Verify Expiration Date, Actual Rent, and Market Rent match the Subject Rent Schedule section."
+            })
+        else:
+            details.append({
+                "requirement": "Form 1025 – 9. Form 216 vs. Subject Rent Schedule",
+                "status": "Not Applicable",
+                "value_or_comment": "Form 216 is not included in the report."
+            })
+
+        # 10 & 11. Same rental & sale comps: details must match + separate photos & location map pins
+        def _norm_addr(a):
+            return re.sub(r"[^a-z0-9]", "", str(a or "").lower())
+
+        same_comp_mismatches = []
+        same_comp_pairs = []
+        for rk, rc_obj in rental_comps_1025:
+            ra = _norm_addr(rc_obj.get("Address"))
+            if not ra:
+                continue
+            for sk, sc_obj in sales_comps_1025:
+                sa = _norm_addr(sc_obj.get("Address"))
+                if sa and ra == sa:
+                    same_comp_pairs.append(f"{rk} & {sk}")
+                    for fld in ["Location", "Actual Age", "Condition", "Gross Building Area"]:
+                        rv = str(rc_obj.get(fld) or "").strip().lower()
+                        sv = str(sc_obj.get(fld) or "").strip().lower()
+                        if rv and sv and rv != sv:
+                            same_comp_mismatches.append(f"{rk} vs {sk} {fld} ('{rc_obj.get(fld)}' vs '{sc_obj.get(fld)}')")
+
+        if same_comp_pairs:
+            details.append({
+                "requirement": "Form 1025 – 10. Same Rental & Sale Comps Details Match",
+                "status": "Not Fulfilled" if same_comp_mismatches else "Fulfilled",
+                "value_or_comment": (f"Mismatched details on same comp(s) (include revision): {'; '.join(same_comp_mismatches)}." if same_comp_mismatches else f"Same comp(s) used ({', '.join(same_comp_pairs)}); Location, Actual Age, Condition, and GBA match.")
+            })
+            details.append({
+                "requirement": "Form 1025 – 11. Same Rental & Sale Comps Separate Photos & Map",
+                "status": "Needs Review",
+                "value_or_comment": f"Same comp(s) used in Rental & Sales grids ({', '.join(same_comp_pairs)}). Confirm separate photos and separate location map pins are provided."
+            })
+        else:
+            details.append({
+                "requirement": "Form 1025 – 10. Same Rental & Sale Comps Details Match",
+                "status": "Fulfilled",
+                "value_or_comment": "No duplicate comparable addresses shared between Rental and Sales grids."
+            })
+            details.append({
+                "requirement": "Form 1025 – 11. Same Rental & Sale Comps Separate Photos & Map",
+                "status": "Fulfilled",
+                "value_or_comment": "No shared Rental/Sale comparables requiring duplicate photo/map separation."
+            })
+
+        # 12. Total GBA vs Unit GLA distinction
+        gba_issues = []
+        for rk, rc_obj in rental_comps_1025:
+            gba_val = _parse_num_1025(rc_obj.get("Gross Building Area"))
+            u_sizes = [_parse_num_1025(rc_obj.get(f"Unit Breakdown Size Unit # {u_i}")) for u_i in range(1, 5)]
+            u_sizes = [v for v in u_sizes if v is not None and v > 0]
+            if gba_val is not None and len(u_sizes) > 1 and gba_val < sum(u_sizes):
+                gba_issues.append(f"{rk} (Total GBA {gba_val:,.0f} < sum of unit GLA {sum(u_sizes):,.0f})")
+        details.append({
+            "requirement": "Form 1025 – 12. Total GBA vs. Unit GLA",
+            "status": "Not Fulfilled" if gba_issues else "Fulfilled",
+            "value_or_comment": (f"Total GBA (entire building) appears smaller than sum of unit GLA: {', '.join(gba_issues)}." if gba_issues else "Total GBA (entire building) and unit-level GLA sizes are consistent.")
+        })
+
+        # 13. Subject Unit Breakdown Consistency across Improvements, Sales Grid, and Comparable Rental Data
+        imp_1025 = data.get("IMPROVEMENTS") or data.get("Improvements") or {}
+        subj_1025 = data.get("Subject") or data.get("SUBJECT") or {}
+        sales_subj_1025 = (sales_grid_1025.get("Subject") if isinstance(sales_grid_1025, dict) else None) or subj_1025
+        unit_bd_mismatches = []
+        for u_i in range(1, 5):
+            for metric_lbl, vals_map in [
+                ("Total Rooms", [
+                    ("Improvements", imp_1025.get(f"Unit # {u_i} Rooms")),
+                    ("Sales Grid", sales_subj_1025.get(f"Unit Breakdown Tot Unit # {u_i}") or subj_1025.get(f"Unit Breakdown Tot Unit # {u_i}")),
+                    ("Rental Data", subj_1025.get(f"Unit Breakdown Rm Count Tot Unit # {u_i}")),
+                ]),
+                ("Bedrooms", [
+                    ("Improvements", imp_1025.get(f"Unit # {u_i} Bedroom(s)")),
+                    ("Sales Grid", sales_subj_1025.get(f"Unit Breakdown Br Unit # {u_i}") or subj_1025.get(f"Unit Breakdown Br Unit # {u_i}")),
+                    ("Rental Data", subj_1025.get(f"Unit Breakdown Rm Count Br Unit # {u_i}")),
+                ]),
+                ("Baths", [
+                    ("Improvements", imp_1025.get(f"Unit # {u_i} Bath(s)")),
+                    ("Sales Grid", sales_subj_1025.get(f"Unit Breakdown Ba Unit # {u_i}") or subj_1025.get(f"Unit Breakdown Ba Unit # {u_i}")),
+                    ("Rental Data", subj_1025.get(f"Unit Breakdown Rm Count Ba Unit # {u_i}")),
+                ]),
+                ("GLA / Size", [
+                    ("Improvements", imp_1025.get(f"Unit # {u_i} GLA")),
+                    ("Rental Data", subj_1025.get(f"Unit Breakdown Size Unit # {u_i}")),
+                ]),
+            ]:
+                pop = [(sec, _parse_num_1025(v)) for sec, v in vals_map if _parse_num_1025(v) is not None]
+                if len(pop) >= 2 and len({v for _, v in pop}) > 1:
+                    detail_s = " vs ".join(f"{sec}: {v:g}" for sec, v in pop)
+                    unit_bd_mismatches.append(f"Unit #{u_i} {metric_lbl} ({detail_s})")
+        details.append({
+            "requirement": "Form 1025 – 13. Subject Unit Breakdown Consistency",
+            "status": "Not Fulfilled" if unit_bd_mismatches else "Fulfilled",
+            "value_or_comment": (f"Subject unit breakdown mismatch across sections: {'; '.join(unit_bd_mismatches)}." if unit_bd_mismatches else "Subject unit breakdown (Total Rooms, Bedrooms, Baths, and GLA) matches across Improvements, Sales Grid, and Comparable Rental Data.")
+        })
+
+        # 14. Units count vs Unit #1-#4 populated rows in Improvements
+        raw_u_str = str(imp_1025.get("Units") or data.get("Units") or subj_1025.get("Number of Units") or "").strip().lower()
+        exp_u = 2 if (raw_u_str == "2" or "two" in raw_u_str) else (3 if (raw_u_str == "3" or "three" in raw_u_str) else (4 if (raw_u_str == "4" or "four" in raw_u_str) else None))
+        pop_u_rows = [
+            u_i for u_i in range(1, 5)
+            if any(str(imp_1025.get(f"Unit # {u_i} {sfx}") or "").strip() for sfx in ["Rooms", "Bedroom(s)", "Bath(s)", "GLA"])
+        ]
+        if exp_u is not None and pop_u_rows:
+            u_count_ok = (pop_u_rows == list(range(1, exp_u + 1)))
+            details.append({
+                "requirement": "Form 1025 – 14. Units Count vs. Unit #1–#4 Rows",
+                "status": "Fulfilled" if u_count_ok else "Not Fulfilled",
+                "value_or_comment": (
+                    f"Improvements Units ({exp_u}) matches populated rows (Unit #{', #'.join(str(x) for x in pop_u_rows)})."
+                    if u_count_ok
+                    else f"Improvements Units ({exp_u}) does not match populated Unit # rows (Unit #{', #'.join(str(x) for x in pop_u_rows)})."
+                )
+            })
+
+    fulfilled_count = sum(1 for d in details if d["status"] in ["Fulfilled", "Needs Review"])
+    total_count = len(details)
+    summary = f"Form 1025 Requirement Check completed. {fulfilled_count} of {total_count} Form 1025 requirements verified."
+
+    return {
+        "summary": summary,
+        "details": details
+    }
+
+
 def evaluate_unpaid_ok(pdf_path: str, extracted_data: Optional[Dict[str, Any]] = None) -> dict:
     """Evaluates Unpaid OK lender list offline."""
     data = _normalize_extracted_data(pdf_path, extracted_data)

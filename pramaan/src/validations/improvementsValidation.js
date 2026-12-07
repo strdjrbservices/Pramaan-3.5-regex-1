@@ -289,6 +289,52 @@ export const checkUnits = (field, text, data = {}) => {
         };
     }
 
+    const formTypeStr = String(
+        data?.formType ||
+        data?.selectedFormType ||
+        data?.['Form Type'] ||
+        data?.['From Type'] ||
+        data?.Subject?.['Form Type'] ||
+        ''
+    ).toLowerCase();
+    if (formTypeStr.includes('1025') || formTypeStr.includes('small residential')) {
+        const vLow = value.toLowerCase();
+        const unitNum = (vLow === '2' || /\btwo\b/i.test(vLow)) ? 2
+            : (vLow === '3' || /\bthree\b/i.test(vLow)) ? 3
+            : (vLow === '4' || /\bfour\b/i.test(vLow)) ? 4
+            : null;
+        if (unitNum !== null) {
+            const impSrc = data?.IMPROVEMENTS || data?.Improvements || data || {};
+            const populatedUnits = [];
+            for (let u = 1; u <= 4; u++) {
+                const hasAny = [
+                    impSrc[`Unit # ${u} Rooms`], data?.[`Unit # ${u} Rooms`],
+                    impSrc[`Unit # ${u} Bedroom(s)`], data?.[`Unit # ${u} Bedroom(s)`],
+                    impSrc[`Unit # ${u} Bath(s)`], data?.[`Unit # ${u} Bath(s)`],
+                    impSrc[`Unit # ${u} GLA`], data?.[`Unit # ${u} GLA`],
+                ].some(v => v !== undefined && v !== null && String(v).trim() !== '');
+                if (hasAny) populatedUnits.push(u);
+            }
+            if (populatedUnits.length > 0) {
+                const expected = Array.from({ length: unitNum }, (_, i) => i + 1);
+                const matchesExact = populatedUnits.length === unitNum && expected.every((u, idx) => populatedUnits[idx] === u);
+                if (!matchesExact) {
+                    return {
+                        isError: true,
+                        skipBlankFilter: true,
+                        message: `Units is '${value}' (${unitNum}), which does not match populated Unit # rows (${populatedUnits.map(u => `Unit #${u}`).join(', ') || 'None'}).`
+                    };
+                }
+            }
+            return { isMatch: true, message: `Verified Form 1025 Units (${value}) matches populated Unit #1-#${unitNum} rows.` };
+        }
+        return {
+            isError: true,
+            skipBlankFilter: true,
+            message: `Form 1025 '# of Units' must be Two (2), Three (3), or Four (4). Got '${value}'.`
+        };
+    }
+
     const aduVal = getAduFileCheckValue(data);
     const hasAdditions = value.toLowerCase().includes('addition');
     const isOne = value === '1' || value.toLowerCase().includes('one');

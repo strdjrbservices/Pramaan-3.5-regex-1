@@ -631,6 +631,24 @@ export const checkUadAndCertificationAddenda = (field, text, data) => {
         rawUadVal.toLowerCase() === 'true'
     );
 
+    // Form 1025 is a non-UAD form; UAD pages are not required
+    const formTypeRaw = String(
+        allData.selectedFormType ||
+        allData.formType ||
+        allData['Form Type'] ||
+        allData['From Type'] ||
+        allData.Subject?.['Form Type'] ||
+        ''
+    ).toLowerCase();
+    if (!isPresent && (formTypeRaw.includes('1025') || formTypeRaw.includes('small residential'))) {
+        return {
+            isMatch: true,
+            section: 'Certification & Addenda',
+            field: field || 'UAD & Certification Addenda',
+            message: 'Form 1025 is a non-UAD form; UAD pages are not required.'
+        };
+    }
+
     // If UAD & Certification Addenda is not present, then valid
     if (!isPresent) {
         return {

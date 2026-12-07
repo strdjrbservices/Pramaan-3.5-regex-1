@@ -973,10 +973,10 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
 
     # Inspection details
     insp_date = _fmt_date(_get_t(root, ".//{*}InspectionDate")) or _fmt_date(_get_t(root, ".//{*}AppraisalReportEffectiveDate"))
-    insp_ext = _get_t(root, ".//{*}PropertyExteriorInspectionMethodType") or "Physical"
-    insp_int = _get_t(root, ".//{*}PropertyInteriorInspectionMethodType") or "Physical"
+    insp_ext = _get_t(root, ".//{*}PropertyExteriorInspectionMethodType")
+    insp_int = _get_t(root, ".//{*}PropertyInteriorInspectionMethodType")
     insp_cert = _get_t(root, ".//{*}ValuationReportInspectionCertificationType")
-    subj_insp = "Physical" if (insp_ext == "Physical" or insp_int == "Physical") else (insp_cert or "Physical")
+    subj_insp = "Physical" if (insp_ext == "Physical" or insp_int == "Physical") else insp_cert
 
     # Borrower & Owner
     borrower_name = ", ".join([p["name"] for p in parties.get("Borrower", []) if p["name"]])
@@ -998,17 +998,17 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
     op_val = _fmt_curr(_get_t(root, ".//{*}OpinionOfValueAmount")) or _fmt_curr(_get_t(root, ".//{*}AppraisalValuationMarketValueAmount"))
     sales_ind_val = _fmt_curr(_get_t(root, ".//{*}ValueIndicatedBySalesComparisonAmount")) or _fmt_curr(_get_t(root, ".//{*}SalesComparisonApproachConclusionAmount"))
     eff_date = _fmt_date(_get_t(root, ".//{*}AppraisalReportEffectiveDate")) or _fmt_date(_get_t(root, ".//{*}InspectionDate"))
-    cond_raw = _get_t(root, ".//{*}PropertyValuationConditionalConclusionType") or _get_t(root, ".//{*}ValuationConditionType") or "AsIs"
+    cond_raw = _get_t(root, ".//{*}PropertyValuationConditionalConclusionType") or _get_t(root, ".//{*}ValuationConditionType")
     val_condition = "As Is" if "AsIs" in cond_raw else cond_raw
-    assignment_reason = _get_t(root, ".//{*}ValuationAssignmentType") or _get_t(root, ".//{*}PropertyValuationPurposeType") or "Refinance"
-    val_method = _get_t(subj, ".//{*}PropertyValuationMethodType") or _get_t(root, ".//{*}PropertyValuationMethodType") or "Traditional Appraisal"
+    assignment_reason = _get_t(root, ".//{*}ValuationAssignmentType") or _get_t(root, ".//{*}PropertyValuationPurposeType")
+    val_method = _get_t(subj, ".//{*}PropertyValuationMethodType") or _get_t(root, ".//{*}PropertyValuationMethodType")
     if val_method == "TraditionalAppraisal": val_method = "Traditional Appraisal"
 
     # Property Details
     prop_detail = subj.find(".//{*}PROPERTY_DETAIL") if subj is not None else None
-    attach_type = _get_t(prop_detail, ".//{*}AttachmentType") or _get_t(subj, ".//{*}AttachmentType") or "Detached"
-    living_units = _get_t(prop_detail, ".//{*}LivingUnitExcludingADUCount") or _get_t(subj, ".//{*}LivingUnitExcludingADUCount") or "1"
-    adu_count = _get_t(prop_detail, ".//{*}AccessoryDwellingUnitTotalCount") or _get_t(subj, ".//{*}AccessoryDwellingUnitTotalCount") or "0"
+    attach_type = _get_t(prop_detail, ".//{*}AttachmentType") or _get_t(subj, ".//{*}AttachmentType")
+    living_units = _get_t(prop_detail, ".//{*}LivingUnitExcludingADUCount") or _get_t(subj, ".//{*}LivingUnitExcludingADUCount")
+    adu_count = _get_t(prop_detail, ".//{*}AccessoryDwellingUnitTotalCount") or _get_t(subj, ".//{*}AccessoryDwellingUnitTotalCount")
     ext_maint = _fmt_bool(_get_t(prop_detail, ".//{*}HomeownerResponsibleForExteriorMaintenanceIndicator") or _get_t(subj, ".//{*}HomeownerResponsibleForExteriorMaintenanceIndicator"))
     native_lands = _fmt_bool(_get_t(prop_detail, ".//{*}NativeAmericanLandsIndicator") or _get_t(subj, ".//{*}NativeAmericanLandsIndicator"))
     new_const = _fmt_bool(_get_t(prop_detail, ".//{*}NewConstructionIndicator") or _get_t(subj, ".//{*}NewConstructionIndicator"))
@@ -1044,7 +1044,7 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
     site_reconcile = _get_t(subj, ".//{*}SiteEstimatedValueCommentDescription")
 
     # Zoning
-    zoning_compliance = _get_t(subj, ".//{*}SiteZoningComplianceType") or _get_t(subj, ".//{*}ZoningComplianceType") or "Legal"
+    zoning_compliance = _get_t(subj, ".//{*}SiteZoningComplianceType") or _get_t(subj, ".//{*}ZoningComplianceType")
     zoning_code = _get_t(subj, ".//{*}SiteZoningClassificationIdentifier") or _get_t(subj, ".//{*}ZoningClassificationCode")
     zoning_desc = (
         _get_t(subj, ".//{*}SiteZoningClassificationDescription") or
@@ -1053,8 +1053,8 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
     zoning_compliance_desc = _get_t(subj, ".//{*}ZoningComplianceDescription")
 
     # Quality & Condition
-    overall_qual = _get_t(subj, ".//{*}OverallQualityRatingCode") or _get_t(root, ".//{*}OverallQualityRating") or _get_t(root, ".//{*}PropertyQualityRatingType") or "Q4"
-    overall_cond = _get_t(subj, ".//{*}OverallConditionRatingCode") or _get_t(root, ".//{*}OverallConditionRating") or _get_t(root, ".//{*}PropertyConditionRatingType") or "C3"
+    overall_qual = _get_t(subj, ".//{*}OverallQualityRatingCode") or _get_t(root, ".//{*}OverallQualityRating") or _get_t(root, ".//{*}PropertyQualityRatingType")
+    overall_cond = _get_t(subj, ".//{*}OverallConditionRatingCode") or _get_t(root, ".//{*}OverallConditionRating") or _get_t(root, ".//{*}PropertyConditionRatingType")
     qual_cond_reconcile = _get_t(root, ".//{*}QualityAndConditionReconciliationCommentDescription") or _get_t(root, ".//{*}QualityAndConditionCommentDescription")
 
     # Appraiser Reference ID & FHA
@@ -1069,7 +1069,7 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
     apparent_defects = "None" if not has_defects else "Present"
 
     # Construction method
-    cm_raw = _get_t(subj, ".//{*}ConstructionMethodType") or "Site Built"
+    cm_raw = _get_t(subj, ".//{*}ConstructionMethodType")
     construction_method = "Site Built" if "SiteBuilt" in cm_raw else cm_raw
 
     # Contact Information Dictionary (16 fields)
@@ -1237,16 +1237,16 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         elif utype == "Gas": norm_type = "Gas"
 
         if norm_type:
-            own_str = "Public" if uown.lower() == "public" else ("Private" if uown.lower() in ["nonpublic", "private"] else (uown or "Public"))
+            own_str = "Public" if uown.lower() == "public" else ("Private" if uown.lower() in ["nonpublic", "private"] else uown)
             detail_str = sewer_type if sewer_type else desc
             utilities_map[norm_type]["val"] = own_str
             utilities_map[norm_type]["detail"] = detail_str
             utilities_map[norm_type]["impact"] = impact
             utilities_map[norm_type]["comment"] = comment
 
-    elec_val = utilities_map["Electricity"]["val"] or "Public"
-    sewer_val = utilities_map["Sanitary Sewer"]["val"] or "Public"
-    water_val = utilities_map["Water"]["val"] or "Public"
+    elec_val = utilities_map["Electricity"]["val"]
+    sewer_val = utilities_map["Sanitary Sewer"]["val"]
+    water_val = utilities_map["Water"]["val"]
 
     # Site Influence
     si_type = ""
@@ -1489,38 +1489,37 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
     for wm in wall_materials:
         if wm == "ConcreteBlock": w_clean.append("Concrete Block")
         else: w_clean.append(wm)
-    ext_walls = ", ".join(dict.fromkeys(w_clean)) if w_clean else "Vinyl, Concrete Block"
+    ext_walls = ", ".join(dict.fromkeys(w_clean)) if w_clean else ""
 
-    found_type = _get_t(struct, ".//{*}FoundationType") or "Basement"
+    found_type = _get_t(struct, ".//{*}FoundationType")
     found_mat = _get_t(struct, ".//{*}FoundationMaterialType")
     if found_mat == "ConcreteBlock": found_mat = "Concrete Block"
     elif found_mat == "PouredConcrete": found_mat = "Poured Concrete"
     foundation_val = f"{found_mat} / {found_type}".strip(" / ") if found_mat and found_mat != found_type else found_type
 
-    roof_mat = _get_t(struct, ".//{*}RoofMaterialType") or "Asphalt"
+    roof_mat = _get_t(struct, ".//{*}RoofMaterialType")
     roof_age_raw = _get_t(struct, ".//{*}RoofEstimatedAgeRangeType")
     if "OneToTen" in roof_age_raw: roof_age = "1-10 Years"
     elif "TenToTwenty" in roof_age_raw: roof_age = "10-20 Years"
     elif "TwentyToThirty" in roof_age_raw: roof_age = "20-30 Years"
-    elif roof_age_raw: roof_age = roof_age_raw
-    else: roof_age = "1-10 Years"
+    else: roof_age = roof_age_raw
 
     win_desc = _get_t(struct, ".//{*}ImprovementComponentTypeAdditionalDescription")
-    windows_val = "Double Hung" if "dblhng" in win_desc.lower() or "double" in win_desc.lower() else (win_desc or "Thermal / Double Hung")
+    windows_val = "Double Hung" if "dblhng" in win_desc.lower() or "double" in win_desc.lower() else win_desc
 
     # Mechanical Details
     sys_elem = subj.find(".//{*}SYSTEM") if subj is not None else None
-    heat_sys_raw = _get_t(sys_elem, ".//{*}HeatingSystemType") or _get_t(struct, ".//{*}HeatingSystemType") or "ForcedWarmAir"
+    heat_sys_raw = _get_t(sys_elem, ".//{*}HeatingSystemType") or _get_t(struct, ".//{*}HeatingSystemType")
     heat_sys = "Forced Warm Air" if heat_sys_raw == "ForcedWarmAir" else ("Baseboard" if heat_sys_raw == "Baseboard" else ("Heat Pump" if heat_sys_raw == "HeatPump" else heat_sys_raw))
-    heat_fuel_raw = _get_t(sys_elem, ".//{*}HeatingFuelType") or _get_t(struct, ".//{*}HeatingFuelType") or "NaturalGas"
+    heat_fuel_raw = _get_t(sys_elem, ".//{*}HeatingFuelType") or _get_t(struct, ".//{*}HeatingFuelType")
     heat_fuel = "Natural Gas" if heat_fuel_raw == "NaturalGas" else ("Electric" if heat_fuel_raw == "Electric" else heat_fuel_raw)
-    cool_sys_raw = _get_t(sys_elem, ".//{*}CoolingSystemType") or _get_t(struct, ".//{*}CoolingSystemType") or "Centralized"
+    cool_sys_raw = _get_t(sys_elem, ".//{*}CoolingSystemType") or _get_t(struct, ".//{*}CoolingSystemType")
     cool_sys = "Central" if cool_sys_raw in ["Centralized", "Central"] else ("None" if cool_sys_raw == "None" else cool_sys_raw)
-    core_heat = "Yes" if _get_t(sys_elem, ".//{*}CoreHeatingSystemBelowGradeIndicator") == "true" or _get_t(subj, ".//{*}CoreHeatingSystemBelowGradeIndicator") == "true" else "No"
-    other_mech = _get_t(struct, ".//{*}MechanicalSystemOtherType") or "Water Heater"
+    core_heat = "Yes" if _get_t(sys_elem, ".//{*}CoreHeatingSystemBelowGradeIndicator") == "true" or _get_t(subj, ".//{*}CoreHeatingSystemBelowGradeIndicator") == "true" else ("No" if _get_t(sys_elem, ".//{*}CoreHeatingSystemBelowGradeIndicator") == "false" or _get_t(subj, ".//{*}CoreHeatingSystemBelowGradeIndicator") == "false" else "")
+    other_mech = _get_t(struct, ".//{*}MechanicalSystemOtherType")
 
-    ext_defects = "None" if _get_t(subj, ".//{*}DwellingExteriorDefectsExistIndicator") != "true" else (_get_t(subj, ".//{*}DwellingExteriorDefectsDescription") or "Present")
-    ext_comm = valuation_comments.get("OverallQualityAndCondition", "") or _get_t(struct, ".//{*}StructureCommentDescription") or "Property appears maintained and in sound condition."
+    ext_defects = "None" if _get_t(subj, ".//{*}DwellingExteriorDefectsExistIndicator") == "false" else (_get_t(subj, ".//{*}DwellingExteriorDefectsDescription") or ("Present" if _get_t(subj, ".//{*}DwellingExteriorDefectsExistIndicator") == "true" else ""))
+    ext_comm = valuation_comments.get("OverallQualityAndCondition", "") or _get_t(struct, ".//{*}StructureCommentDescription")
 
     # Unit Interior Breakdown
     fin_ag_raw = _get_t(subj, ".//{*}UnitStandardAboveGradeFinishedAreaMeasure") or _get_t(struct, ".//{*}GrossLivingAreaSquareFeetNumber") or _get_t(struct, ".//{*}AboveGradeFinishedAreaSquareFeetNumber")
@@ -1610,28 +1609,30 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         r_full_name = f"{rn} {rl_str}".strip() if rl_str else rn
 
         up_raw = _get_t(r, ".//{*}RoomUpdateStatusType")
-        up_status = "Partially Updated" if up_raw == "PartiallyUpdated" else ("Not Updated" if up_raw == "NotUpdated" else ("Fully Updated" if up_raw == "FullyUpdated" else (up_raw or "Partially Updated")))
+        up_status = "Partially Updated" if up_raw == "PartiallyUpdated" else ("Not Updated" if up_raw == "NotUpdated" else ("Fully Updated" if up_raw == "FullyUpdated" else up_raw))
 
         tf_raw = _get_t(r, ".//{*}RoomUpdatedTimeframeType")
-        tf_status = "1-5 Years" if tf_raw == "OneToFiveYears" else ("5-10 Years" if tf_raw == "FiveToTenYears" else ("Unknown" if tf_raw == "Unknown" else (tf_raw or "1-5 Years")))
+        tf_status = "1-5 Years" if tf_raw == "OneToFiveYears" else ("5-10 Years" if tf_raw == "FiveToTenYears" else tf_raw)
+
+        cond_raw = _get_t(r, ".//{*}RoomConditionStatusType") or _get_t(r, ".//{*}ConditionStatusType") or _get_t(r, ".//{*}ComponentConditionStatusType")
 
         kb_rows[f"Kitchen/Bath Row {k_idx} Room"] = r_full_name
         kb_rows[f"Kitchen/Bath Row {k_idx} Update Status"] = up_status
         kb_rows[f"Kitchen/Bath Row {k_idx} Time Frame"] = tf_status
-        kb_rows[f"Kitchen/Bath Row {k_idx} Quality Comment"] = ""
-        kb_rows[f"Kitchen/Bath Row {k_idx} Condition Status"] = "Typical Wear & Tear"
-        kb_rows[f"Kitchen/Bath Row {k_idx} Condition Comment"] = ""
+        kb_rows[f"Kitchen/Bath Row {k_idx} Quality Comment"] = _get_t(r, ".//{*}QualityCommentDescription") or ""
+        kb_rows[f"Kitchen/Bath Row {k_idx} Condition Status"] = cond_raw
+        kb_rows[f"Kitchen/Bath Row {k_idx} Condition Comment"] = _get_t(r, ".//{*}ConditionCommentDescription") or ""
 
     baths_overall = _get_t(subj, ".//{*}OverallBathroomsUpdateStatusType")
-    baths_overall_str = "Moderately Updated" if baths_overall == "ModeratelyUpdated" else (baths_overall or "Moderately Updated")
+    baths_overall_str = "Moderately Updated" if baths_overall == "ModeratelyUpdated" else baths_overall
 
     # Interior Features
-    fl_type = _get_t(subj, ".//{*}FlooringType") or "Hardwood"
-    fl_up = _get_t(subj, ".//{*}OverallFlooringUpdateStatusType") or "ModeratelyUpdated"
-    fl_up_str = "Moderately Updated" if fl_up == "ModeratelyUpdated" else (fl_up or "Moderately Updated")
-    walls_ceiling_type = _get_t(subj, ".//{*}WallSurfaceType") or _get_t(subj, ".//{*}CeilingSurfaceType") or "Drywall"
+    fl_type = _get_t(subj, ".//{*}FlooringType")
+    fl_up = _get_t(subj, ".//{*}OverallFlooringUpdateStatusType")
+    fl_up_str = "Moderately Updated" if fl_up == "ModeratelyUpdated" else fl_up
+    walls_ceiling_type = _get_t(subj, ".//{*}WallSurfaceType") or _get_t(subj, ".//{*}CeilingSurfaceType")
 
-    int_defects = "None" if _get_t(subj, ".//{*}UnitInteriorDefectsExistIndicator") != "true" else "Present"
+    int_defects = "None" if _get_t(subj, ".//{*}UnitInteriorDefectsExistIndicator") == "false" else ("Present" if _get_t(subj, ".//{*}UnitInteriorDefectsExistIndicator") == "true" else "")
 
     improvements_data = {
         "Subject Property Units in Structure": units_in_struct,
@@ -1647,20 +1648,20 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         "Exterior Condition Rating": overall_cond,
         "Exterior Walls and Trim": ext_walls,
         "Exterior Walls and Trim Quality Comment": "",
-        "Exterior Walls and Trim Condition Status": "Typical Wear & Tear",
+        "Exterior Walls and Trim Condition Status": _get_t(subj, ".//{*}ExteriorWallConditionStatusType"),
         "Exterior Walls and Trim Condition Comment": "",
         "Foundation": foundation_val,
         "Foundation Quality Comment": "",
-        "Foundation Condition Status": "Typical Wear & Tear",
+        "Foundation Condition Status": _get_t(subj, ".//{*}FoundationConditionStatusType"),
         "Foundation Condition Comment": "",
         "Roof": roof_mat,
         "Roof Estimated Age": roof_age,
         "Roof Quality Comment": "",
-        "Roof Condition Status": "Typical Wear & Tear",
+        "Roof Condition Status": _get_t(subj, ".//{*}RoofConditionStatusType"),
         "Roof Condition Comment": "",
         "Windows": windows_val,
         "Windows Quality Comment": "",
-        "Windows Condition Status": "Typical Wear & Tear",
+        "Windows Condition Status": _get_t(subj, ".//{*}WindowConditionStatusType"),
         "Windows Condition Comment": "",
         "Heating System": heat_sys,
         "Heating Detail": heat_fuel,
@@ -1674,7 +1675,7 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         "Unfinished Above Grade": unfin_ag,
         "Finished Below Grade": fin_bg,
         "Unfinished Below Grade": unfin_bg,
-        "Area Data Source": "Appraiser Measurement",
+        "Area Data Source": _get_t(subj, ".//{*}AreaDataSourceType") or _get_t(subj, ".//{*}LivingAreaDataSourceType"),
         "Levels in Unit": levels_in_unit,
         "Occupancy": occupancy_val,
         "Total Bedrooms": bedrooms_cnt,
@@ -1683,12 +1684,12 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         "Overall Update Status for Bathrooms": baths_overall_str,
         "Flooring Detail": fl_type,
         "Flooring Quality Comment": "",
-        "Flooring Condition Status": "Typical Wear & Tear",
+        "Flooring Condition Status": _get_t(subj, ".//{*}FlooringConditionStatusType"),
         "Flooring Condition Comment": "",
         "Overall Update Status for Flooring": fl_up_str,
-        "Walls and Ceiling Detail": "Drywall",
+        "Walls and Ceiling Detail": walls_ceiling_type,
         "Walls and Ceiling Quality Comment": "",
-        "Walls and Ceiling Condition Status": "Typical Wear & Tear",
+        "Walls and Ceiling Condition Status": _get_t(subj, ".//{*}WallAndCeilingConditionStatusType") or _get_t(subj, ".//{*}WallConditionStatusType"),
         "Walls and Ceiling Condition Comment": "",
         "Apparent Defects, Damages, Deficiencies (Unit Interior)": int_defects,
         "Interior Quality Rating": overall_qual,
@@ -1700,9 +1701,9 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
 
     # Vehicle Storage
     car_storage = subj.find(".//{*}CAR_STORAGE") if subj is not None else None
-    storage_type = _get_t(car_storage, ".//{*}CarStorageType") or "Garage"
-    storage_spaces = _get_t(car_storage, ".//{*}ParkingSpaceCount") or "2"
-    storage_detail = _get_t(car_storage, ".//{*}CarStorageDetailDescription") or "Detached | 400 Sq. Ft."
+    storage_type = _get_t(car_storage, ".//{*}CarStorageType")
+    storage_spaces = _get_t(car_storage, ".//{*}ParkingSpaceCount")
+    storage_detail = _get_t(car_storage, ".//{*}CarStorageDetailDescription")
 
     # Market
     mkt = root.find(".//{*}MARKET") or (subj.find(".//{*}MARKET") if subj is not None else None)
@@ -2895,17 +2896,17 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         "# of Levels": levels_in_unit or "1",
         "Heating Type/Fuel": f"{heat_sys} / {heat_fuel}" if heat_sys and heat_fuel else (heat_sys or heat_fuel or "Central / Gas"),
         "Central AC/Individual AC/Other (describe)": cool_sys or "Central AC",
-        "Fireplace(s) #/Woodstove(s) #/Deck/Patio/Porch/Balcony/Other": "None",
-        "Refrigerator/Range/Oven/Disp Microwave/Dishwasher/Washer/Dryer": "Refrigerator, Range/Oven, Dishwasher, Microwave, Washer/Dryer",
-        "Floors": fl_type or "Typical",
-        "Walls": walls_ceiling_type or "Drywall",
-        "Trim/Finish": "Wood",
-        "Bath Wainscot": "Ceramic Tile",
-        "Doors": "Wood",
-        "None/Garage/Covered/Open": storage_type or "Garage",
-        "Assigned/Owned": "Assigned",
-        "# of Cars": storage_spaces or "1",
-        "Parking Space #": s_unit_id or "1",
+        "Fireplace(s) #/Woodstove(s) #/Deck/Patio/Porch/Balcony/Other": _get_t(subj, ".//{*}AmenityType"),
+        "Refrigerator/Range/Oven/Disp Microwave/Dishwasher/Washer/Dryer": _get_t(subj, ".//{*}ApplianceType"),
+        "Floors": fl_type,
+        "Walls": walls_ceiling_type,
+        "Trim/Finish": _get_t(subj, ".//{*}TrimFinishMaterialType"),
+        "Bath Wainscot": _get_t(subj, ".//{*}BathWainscotMaterialType"),
+        "Doors": _get_t(subj, ".//{*}DoorMaterialType"),
+        "None/Garage/Covered/Open": storage_type,
+        "Assigned/Owned": _get_t(car_storage, ".//{*}CarStorageOwnershipType") if car_storage is not None else "",
+        "# of Cars": storage_spaces,
+        "Parking Space #": s_unit_id,
         "Finished area above grade contains:": unit_desc_finished_summary,
         "Rooms": unit_rooms_str,
         "Bedrooms": bedrooms_cnt or "3",
@@ -3728,7 +3729,7 @@ def build_map_exhibits_analysis_from_uad36(
             if not lvl:
                 break
             grd = imp.get(f"Grade Level Detail Row {r_idx}") or ""
-            fin = imp.get(f"Finish Row {r_idx}") or "Finished"
+            fin = imp.get(f"Finish Row {r_idx}") or ""
             area_str = imp.get(f"Area Row {r_idx}") or ""
             m_sf = re.search(r'([\d,]+)', area_str)
             sf_num = int(m_sf.group(1).replace(",", "")) if m_sf else 0

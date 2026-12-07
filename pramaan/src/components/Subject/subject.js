@@ -90,6 +90,7 @@ import EscalationCheck, { ESCALATION_CHECK_PROMPT } from '../check/EscalationChe
 import FhaCheck, { FHA_REQUIREMENTS_PROMPT } from '../check/FhaCheck';
 import ADUCheck, { ADU_REQUIREMENTS_PROMPT } from '../check/ADUCheck';
 import SubjectToAsIsCheck, { SUBJECT_TO_AS_IS_PROMPT } from '../check/SubjectToAsIsCheck';
+import Form1025Check, { FORM_1025_REQUIREMENTS_PROMPT } from '../check/Form1025Check';
 
 import { generateValidationLogPDF } from '../../utils/validationLogger';
 
@@ -115,6 +116,7 @@ import * as infoOfSalesValidation from '../../validations/infoOfSalesValidation'
 import * as costApproachValidation from '../../validations/costApproachValidation';
 import * as version1Validation from './Version1/version1Validation';
 import * as form1004And1007Validation from '../../validations/form1004And1007Validation';
+import * as form1025Validation from '../../validations/form1025Validation';
 import * as arvAsIsValidation from '../../validations/arvAsIsValidation';
 import * as generalValidation from '../../validations/generalValidation';
 import { checkUnpaidLenderStatus } from '../../utils/unpaidLenders';
@@ -291,6 +293,9 @@ function Subject({ defaultFormType }) {
   const [subjectToAsIsLoading, setSubjectToAsIsLoading] = useState(false);
   const [subjectToAsIsResponse, setSubjectToAsIsResponse] = useState(null);
   const [subjectToAsIsError, setSubjectToAsIsError] = useState('');
+  const [form1025CheckLoading, setForm1025CheckLoading] = useState(false);
+  const [form1025CheckResponse, setForm1025CheckResponse] = useState(null);
+  const [form1025CheckError, setForm1025CheckError] = useState('');
   const [extractedSections, setExtractedSections] = useState(new Set());
   const [visibleSections, setVisibleSections] = useState(new Set());
   const [htmlFile, setHtmlFile] = useState(null);
@@ -810,7 +815,16 @@ function Subject({ defaultFormType }) {
       'Vehicle Storage Spaces': [version1Validation.checkVersion1VehicleStorageAdjustmentConsistency],
       'Vehicle Storage Adjustment': [version1Validation.checkVersion1VehicleStorageAdjustmentConsistency],
 
-      'Address': [salesComparisonValidation.checkSubjectAddressInconsistency, salesComparisonValidation.checkComparableAddressDuplicates, rentScheduleValidation.checkMinimumRentalComparables, rentScheduleValidation.checkRentalComparableAddressDuplicates],
+      'Address': [salesComparisonValidation.checkSubjectAddressInconsistency, salesComparisonValidation.checkComparableAddressDuplicates, rentScheduleValidation.checkMinimumRentalComparables, rentScheduleValidation.checkRentalComparableAddressDuplicates, form1025Validation.check1025RentalCompsMultiUnit, form1025Validation.check1025SameCompDetailsMatch],
+      'Rent Control': [form1025Validation.check1025RentControlConsistency],
+      'Gross Building Area': [form1025Validation.check1025GbaVsUnitGla, form1025Validation.check1025SameCompDetailsMatch],
+      'Total Actual Monthly Rent': [form1025Validation.check1025Form216Match],
+      'Total Gross Monthly Rent': [form1025Validation.check1025Form216Match],
+      'Total Estimated Monthly Income': [form1025Validation.check1025Form216Match],
+      'Opinion Of Market Rent Unit # 1 Per Unit Unfurnished': [form1025Validation.check1025SubjectRentScheduleMarketRent],
+      'Opinion Of Market Rent Unit # 2 Per Unit Unfurnished': [form1025Validation.check1025SubjectRentScheduleMarketRent],
+      'Opinion Of Market Rent Unit # 3 Per Unit Unfurnished': [form1025Validation.check1025SubjectRentScheduleMarketRent],
+      'Opinion Of Market Rent Unit # 4 Per Unit Unfurnished': [form1025Validation.check1025SubjectRentScheduleMarketRent],
       'Condition': [salesComparisonValidation.checkConditionAdjustment], 'Condition Adjustment': [salesComparisonValidation.checkConditionAdjustment],
       'Bedrooms': [salesComparisonValidation.checkBedroomsAdjustment], 'Bedrooms Adjustment': [salesComparisonValidation.checkBedroomsAdjustment],
       'Baths': [salesComparisonValidation.checkBathsAdjustment], 'Baths Adjustment': [salesComparisonValidation.checkBathsAdjustment],
@@ -1340,11 +1354,41 @@ function Subject({ defaultFormType }) {
       registry[f].push(improvementsValidation.checkNeighborhoodConformity);
     });
 
+    [1, 2, 3, 4].forEach(u => {
+      [
+        `Unit # ${u} Rooms`,
+        `Unit # ${u} Bedroom(s)`,
+        `Unit # ${u} Bath(s)`,
+        `Unit # ${u} GLA`,
+        `Unit Breakdown Tot Unit # ${u}`,
+        `Unit Breakdown Br Unit # ${u}`,
+        `Unit Breakdown Ba Unit # ${u}`,
+        `Unit Breakdown Rm Count Tot Unit # ${u}`,
+        `Unit Breakdown Rm Count Br Unit # ${u}`,
+        `Unit Breakdown Rm Count Ba Unit # ${u}`,
+        `Unit Breakdown Size Unit # ${u}`,
+      ].forEach(f => {
+        if (!registry[f]) registry[f] = [];
+        registry[f].push(form1025Validation.check1025SubjectUnitBreakdownConsistency);
+      });
+      [
+        `Unit Breakdown Ba Unit # ${u}`,
+        `Unit Breakdown Adjustment Unit # ${u}`,
+      ].forEach(f => {
+        if (!registry[f]) registry[f] = [];
+        registry[f].push(form1025Validation.check1025UnitBreakdownBaAdjustment);
+      });
+    });
+
     return registry;
   };
 
   const rentScheduleValidationRegistry = {
-    'Address': [rentScheduleValidation.checkMinimumRentalComparables, rentScheduleValidation.checkRentalComparableAddressDuplicates],
+    'Address': [rentScheduleValidation.checkMinimumRentalComparables, rentScheduleValidation.checkRentalComparableAddressDuplicates, form1025Validation.check1025RentalCompsMultiUnit, form1025Validation.check1025SameCompDetailsMatch],
+    'Rent Control': [form1025Validation.check1025RentControlConsistency],
+    'Gross Building Area': [form1025Validation.check1025GbaVsUnitGla, form1025Validation.check1025SameCompDetailsMatch],
+    'Location': [form1025Validation.check1025SameCompDetailsMatch],
+    'Actual Age': [form1025Validation.check1025SameCompDetailsMatch],
     'Proximity to Subject': [rentScheduleValidation.checkRentProximityToSubject],
     'Date Lease Begins': [rentScheduleValidation.checkLeaseDates],
     'Date Lease Expires': [rentScheduleValidation.checkLeaseDates],
@@ -4681,10 +4725,12 @@ function Subject({ defaultFormType }) {
     setADUResponse(null);
     setEscalationResponse(null);
     setSubjectToAsIsResponse(null);
+    setForm1025CheckResponse(null);
     setStateReqError('');
     setClientReqError('');
     setEscalationError('');
     setSubjectToAsIsError('');
+    setForm1025CheckError('');
     setActiveSection(null);
     setModalContent(null);
     setComparisonData({});
@@ -4749,10 +4795,12 @@ function Subject({ defaultFormType }) {
     setADUResponse(null);
     setEscalationResponse(null);
     setSubjectToAsIsResponse(null);
+    setForm1025CheckResponse(null);
     setStateReqError('');
     setClientReqError('');
     setEscalationError('');
     setSubjectToAsIsError('');
+    setForm1025CheckError('');
     setActiveSection(null);
     setModalContent(null);
 
@@ -6097,6 +6145,51 @@ function Subject({ defaultFormType }) {
     }
   };
 
+  const handleForm1025Check = async (promptOrForceReload = false, fileOverride = null, dataOverride = null, formTypeOverride = null) => {
+    const activeFile = fileOverride || selectedFile || xmlFile;
+    if (!activeFile) {
+      setForm1025CheckError('Please select a PDF or XML file first.');
+      return;
+    }
+
+    const activeData = dataOverride || data;
+    const activeFormType = formTypeOverride || activeData?.['From Type'] || activeData?.['Form Type'] || selectedFormType || '';
+
+    setForm1025CheckLoading(true);
+    setForm1025CheckError('');
+    setForm1025CheckResponse(null);
+
+    const commentPrompt = typeof promptOrForceReload === 'string' ? promptOrForceReload : FORM_1025_REQUIREMENTS_PROMPT;
+
+    const formData = new FormData();
+    formData.append('file', activeFile);
+    formData.append('form_type', activeFormType);
+    formData.append('comment', commentPrompt);
+    formData.append('category', 'FORM_1025_CHECK');
+    if (activeData && Object.keys(activeData).length > 0) {
+      formData.append('extracted_data', JSON.stringify(sanitizeExtractedDataForUpload(activeData)));
+    }
+
+    try {
+      const res = await fetchWithRetry(`${API_BASE_URL}/api/extract/`, {
+        method: 'POST',
+        body: formData,
+      }, 3, 1000);
+
+      const result = await res.json();
+      if (!res.ok) {
+        throw new Error(result.detail || `HTTP error! status: ${res.status}`);
+      }
+      const responseData = result.fields || result;
+      setForm1025CheckResponse(responseData);
+    } catch (e) {
+      const errorMsg = e.message || 'An unexpected error occurred.';
+      setForm1025CheckError(errorMsg);
+    } finally {
+      setForm1025CheckLoading(false);
+    }
+  };
+
   const triggerAutoRequirementChecks = async (activeFile, extractedData, formType) => {
     if (!activeFile) return;
 
@@ -6560,6 +6653,7 @@ function Subject({ defaultFormType }) {
         fhaCheck: fhaResponse,
         aduCheck: ADUResponse,
         subjectToAsIsCheck: subjectToAsIsResponse,
+        form1025RequirementCheck: form1025CheckResponse,
         validationErrors,
         validationSuccesses,
         consistencyErrors
@@ -8425,6 +8519,18 @@ function Subject({ defaultFormType }) {
                     loading={subjectToAsIsLoading}
                     response={subjectToAsIsResponse}
                     error={subjectToAsIsError}
+                    formType={data?.['From Type'] || data?.['Form Type'] || selectedFormType}
+                  />
+                </div>
+              )}
+
+              {form1025Validation.is1025Form(data, selectedFormType) && (
+                <div id="form-1025-requirement-check" className="mb-4">
+                  <Form1025Check
+                    onPromptSubmit={handleForm1025Check}
+                    loading={form1025CheckLoading}
+                    response={form1025CheckResponse}
+                    error={form1025CheckError}
                     formType={data?.['From Type'] || data?.['Form Type'] || selectedFormType}
                   />
                 </div>

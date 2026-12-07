@@ -1,4 +1,5 @@
 import { checkCostApproachMatchConsistency, getSectionFieldValue } from './form1004And1007Validation';
+import { check1025FinalMarketValueVsSalesComparison } from './form1025Validation';
 
 export const checkFinalValueConsistency = (field, text, allData) => {
     if (!allData) return null;
@@ -11,6 +12,10 @@ export const checkFinalValueConsistency = (field, text, allData) => {
         allData.selected_form_type ||
         ''
     ).trim();
+
+    if (formType.includes('1025')) {
+        return check1025FinalMarketValueVsSalesComparison(field, text, allData);
+    }
 
     // Restrict this validation strictly to 1004, 1004 + 1007, and 1004 Subject-To ARV w/ As-Is form types
     if (formType && formType !== '1004' && formType !== '1004 + 1007' && formType !== '1004 Subject-To ARV w/ As-Is' && !formType.includes('ARV')) {
