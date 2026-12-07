@@ -6193,35 +6193,61 @@ function Subject({ defaultFormType }) {
   const triggerAutoRequirementChecks = async (activeFile, extractedData, formType) => {
     if (!activeFile) return;
 
-    // Run State, Client, Escalation, and FHA checks sequentially with a short pause
-    // to prevent server-side socket contention / Broken pipe on single-threaded dev server
+    const needSubjectToAsIs = isFormTypeFoundForSubjectToAsIs(extractedData, formType);
+    const need1025 = form1025Validation.is1025Form(extractedData, formType);
+    const needFha = Boolean(
+      extractedData?.['FHA Case No.'] ||
+      extractedData?.['FHA Case #'] ||
+      extractedData?.['FHA Case Number'] ||
+      extractedData?.Subject?.['FHA Case No.'] ||
+      extractedData?.Subject?.['FHA Case #'] ||
+      extractedData?.Subject?.['FHA Case Number'] ||
+      String(extractedData?.Subject?.['Loan Type'] || '').toUpperCase().includes('FHA')
+    );
+
+    setStateReqLoading(true);
+    setClientReqLoading(true);
+    setEscalationLoading(true);
+    if (needSubjectToAsIs) setSubjectToAsIsLoading(true);
+    if (need1025) setForm1025CheckLoading(true);
+    if (needFha) setFhaLoading(true);
+
     try {
-      await handleStateRequirementCheck(true, activeFile, extractedData, formType);
-      await new Promise(res => setTimeout(res, 250));
-      await handleClientRequirementCheck(true, activeFile, extractedData, formType);
-      await new Promise(res => setTimeout(res, 250));
-      await handleEscalationCheck(true, activeFile, extractedData, formType);
-
-      if (isFormTypeFoundForSubjectToAsIs(extractedData, formType)) {
-        await new Promise(res => setTimeout(res, 250));
-        await handleSubjectToAsIsCheck(true, activeFile, extractedData, formType);
+      const formData = new FormData();
+      formData.append('file', activeFile);
+      formData.append('form_type', formType || selectedFormType || '');
+      formData.append('category', 'ALL_REQUIREMENT_CHECKS');
+      formData.append('include_subject_to_as_is', String(needSubjectToAsIs));
+      formData.append('include_1025', String(need1025));
+      formData.append('include_fha', String(needFha));
+      if (extractedData && Object.keys(extractedData).length > 0) {
+        formData.append('extracted_data', JSON.stringify(sanitizeExtractedDataForUpload(extractedData)));
       }
 
-      const hasFha = Boolean(
-        extractedData?.['FHA Case No.'] ||
-        extractedData?.['FHA Case #'] ||
-        extractedData?.['FHA Case Number'] ||
-        extractedData?.Subject?.['FHA Case No.'] ||
-        extractedData?.Subject?.['FHA Case #'] ||
-        extractedData?.Subject?.['FHA Case Number'] ||
-        String(extractedData?.Subject?.['Loan Type'] || '').toUpperCase().includes('FHA')
-      );
-      if (hasFha) {
-        await new Promise(res => setTimeout(res, 250));
-        await handleFhaCheck(true, activeFile, extractedData, formType);
+      const res = await fetchWithRetry(`${API_BASE_URL}/api/extract/`, {
+        method: 'POST',
+        body: formData,
+      }, 2, 1000);
+
+      const result = await res.json();
+      if (!res.ok) {
+        throw new Error(result.detail || `HTTP error! status: ${res.status}`);
       }
+      if (result.state_check) setStateReqResponse(result.state_check);
+      if (result.client_check) setClientReqResponse(result.client_check);
+      if (result.escalation_check) setEscalationResponse(result.escalation_check);
+      if (result.subject_to_as_is_check) setSubjectToAsIsResponse(result.subject_to_as_is_check);
+      if (result.form_1025_check) setForm1025CheckResponse(result.form_1025_check);
+      if (result.fha_check) setFhaResponse(result.fha_check);
     } catch (err) {
       console.error("Auto requirement checks error:", err);
+    } finally {
+      setStateReqLoading(false);
+      setClientReqLoading(false);
+      setEscalationLoading(false);
+      if (needSubjectToAsIs) setSubjectToAsIsLoading(false);
+      if (need1025) setForm1025CheckLoading(false);
+      if (needFha) setFhaLoading(false);
     }
   };
 

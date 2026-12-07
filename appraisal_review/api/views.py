@@ -1180,6 +1180,26 @@ def extract_pdf(request):
             if category_clean in ["ARV_AS_IS_CHECK", "ARV_CHECK", "ARV_AS_IS", "ARV_REQUIREMENTS"]:
                 return Response(extract_arv_as_is_report(tmp_path))
 
+            if category_clean == "ALL_REQUIREMENT_CHECKS":
+                from .offline_requirement_checks import _extract_full_text_with_pages
+                # Warm page-text cache once so all checks share it in memory
+                _extract_full_text_with_pages(tmp_path)
+                include_subject_to_as_is = str(request.data.get("include_subject_to_as_is", "false")).lower() == "true"
+                include_1025 = str(request.data.get("include_1025", "false")).lower() == "true"
+                include_fha = str(request.data.get("include_fha", "false")).lower() == "true"
+                batch_res = {
+                    "state_check": evaluate_state_requirements(tmp_path, extracted_data=extracted_data_obj),
+                    "client_check": evaluate_client_requirements(tmp_path, extracted_data=extracted_data_obj, custom_prompt=custom_prompt),
+                    "escalation_check": evaluate_escalation_check(tmp_path, extracted_data=extracted_data_obj),
+                }
+                if include_subject_to_as_is:
+                    batch_res["subject_to_as_is_check"] = evaluate_subject_to_as_is_requirements(tmp_path, extracted_data=extracted_data_obj)
+                if include_1025:
+                    batch_res["form_1025_check"] = evaluate_1025_requirements(tmp_path, extracted_data=extracted_data_obj)
+                if include_fha:
+                    batch_res["fha_check"] = evaluate_fha_requirements(tmp_path, extracted_data=extracted_data_obj)
+                return Response(batch_res)
+
             # Priority 2: Inferred routing from prompt when category is not explicitly specified
             if any(term in prompt_lower for term in [
                 "arv check", "as-is check", "as is check", "subject-to arv", "arv review", "arv validation"
