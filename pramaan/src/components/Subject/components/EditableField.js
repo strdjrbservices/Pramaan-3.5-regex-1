@@ -1386,6 +1386,10 @@ export const EditableField = ({ fieldPath, value, onDataChange, editingField, se
       if (isSupervisory && !checksToRun.includes(checkSupervisoryAppraiserFields)) {
         checksToRun = [checkSupervisoryAppraiserFields, ...checksToRun];
       }
+      const isCostApproachField = Array.isArray(fieldPath) && fieldPath.some(p => /cost[_\s]*approach/i.test(String(p)));
+      if (isCostApproachField) {
+        checksToRun = checksToRun.filter(fn => fn !== checkGarageCarportAdjustment && fn !== checkGarageCarportBracketing);
+      }
       for (const check of checksToRun) {
         if (typeof check === 'function') {
           let res = check(lookupField, text, data, fieldPath, saleName);

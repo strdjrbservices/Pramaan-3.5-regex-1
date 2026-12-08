@@ -1,7 +1,4 @@
-/**
- * Architectural Floor Plan & Building Sketch Extractor & Normalizer
- * Provides room label classification, floor/level breakdown, and Gross Living Area (GLA) calculations.
- */
+
 
 export const ROOM_THEMES = {
   bedrooms: { label: 'Bedrooms', color: '#4338ca', bg: '#eef2ff', border: '#c7d2fe', iconType: 'bed' },
@@ -281,9 +278,7 @@ export const getSketchGLA = (sketchItem, data = null, allData = null) => {
   return '';
 };
 
-/**
- * Extracts area sections from sketch raw text callouts
- */
+
 export const extractAreasFromSketchText = (text) => {
   if (!text || typeof text !== 'string') return [];
   const lines = text.split(/[\n|]+/).map(l => l.trim()).filter(Boolean);
@@ -292,7 +287,6 @@ export const extractAreasFromSketchText = (text) => {
   let inSummary = false;
   let isNonLiving = false;
 
-  // 1. Parse Area Calculations Summary table
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (/\barea\s*calculations\s*summary\b/i.test(line)) {
@@ -340,7 +334,6 @@ export const extractAreasFromSketchText = (text) => {
     }
   }
 
-  // 2. Parse Bracketed Area Callouts in floorplan drawings: e.g. "First Floor [805.57 Sq ft]" or "Second Floor [446.6 Sq ft]"
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const mComb = line.match(/^([A-Za-z0-9\s/,-]+?)\s*\[\s*(?:Area:\s*)?([0-9,]+(?:\.[0-9]+)?)\s*(?:sq\s*ft|ft[²2]|sf)?\s*\]/i);
@@ -399,10 +392,7 @@ export const extractAreasFromSketchText = (text) => {
   return areas;
 };
 
-/**
- * Returns structured Living / Non-Living Area calculations breakdown for the sketch.
- * Dynamically populated directly from sketch extraction data without hardcoded values.
- */
+
 export const getSketchAreasBreakdown = (sketchItem, data = null, allData = null) => {
   const root = { ...(allData || {}), ...(data || {}) };
   const imp = root.IMPROVEMENTS || root.Improvements || root.improvements || root.clean_data?.Improvements || {};
@@ -424,7 +414,6 @@ export const getSketchAreasBreakdown = (sketchItem, data = null, allData = null)
     });
   };
 
-  // 1. Process provided areas from sketchItem if available
   if (rawAreas.length > 0) {
     rawAreas.forEach(ar => {
       const name = ar?.name || ar?.label || 'Living Area';
@@ -441,7 +430,6 @@ export const getSketchAreasBreakdown = (sketchItem, data = null, allData = null)
     });
   }
 
-  // 2. Parse text callouts if resultAreas is empty
   if (resultAreas.length === 0) {
     const txtCandidates = [sketchItem?.raw_text, sketchItem?.raw_text_sample, sketchItem?.extracted_text, sketchItem?.text].filter(Boolean).join('\n');
     const textAreas = extractAreasFromSketchText(txtCandidates);
@@ -490,10 +478,7 @@ export const getSketchAreasBreakdown = (sketchItem, data = null, allData = null)
   };
 };
 
-/**
- * Parses all room labels, categories, floor levels, and features directly from sketchItem and report data.
- * 100% dynamic - no hardcoded numbers or synthetic fake rooms.
- */
+
 export const parseSketchRooms = (sketchItem, data = null, allData = null) => {
   const root = { ...(allData || {}), ...(data || {}) };
   const imp = root.IMPROVEMENTS || root.Improvements || root.improvements || root.clean_data?.Improvements || {};
@@ -698,15 +683,15 @@ export const parseSketchRooms = (sketchItem, data = null, allData = null) => {
   const basementRooms = rawSum.basement_rooms && !hasBasementLevel
     ? rawSum.basement_rooms
     : {
-        rr: bsmtRr,
-        br: bsmtBr,
-        ba: bsmtBa,
-        full_ba: bsmtFullBa,
-        half_ba: bsmtHalfBa,
-        o: bsmtO,
-        uad: `${bsmtRr}rr${bsmtBr}br${bsmtBaStr}ba${bsmtO}o`,
-        hasAny: (bsmtRr + bsmtBr + bsmtFullBa + bsmtHalfBa + bsmtO) > 0
-      };
+      rr: bsmtRr,
+      br: bsmtBr,
+      ba: bsmtBa,
+      full_ba: bsmtFullBa,
+      half_ba: bsmtHalfBa,
+      o: bsmtO,
+      uad: `${bsmtRr}rr${bsmtBr}br${bsmtBaStr}ba${bsmtO}o`,
+      hasAny: (bsmtRr + bsmtBr + bsmtFullBa + bsmtHalfBa + bsmtO) > 0
+    };
 
   const LEVEL_ORDER = {
     'Main Level': 0, '1st Floor': 1, '2nd Floor': 2, '3rd Floor': 3, '4th Floor': 4,
@@ -742,10 +727,7 @@ export const parseSketchRooms = (sketchItem, data = null, allData = null) => {
   };
 };
 
-/**
- * Dynamically calls backend API to extract sketch GLA, square footages, room labels,
- * and level breakdown directly from a base64 string (PDF or image).
- */
+
 export const extractSketchFromBase64 = async (base64Str) => {
   if (!base64Str || typeof base64Str !== 'string') return null;
   const API_BASE_URL = process.env.REACT_APP_API_URL || (

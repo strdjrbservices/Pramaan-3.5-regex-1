@@ -4224,6 +4224,7 @@ export const checkSubjectGarageGrid = (field, textVal, allData) => {
 };
 
 export const checkGarageCarportBracketing = (field, arg2, arg3, arg4, arg5) => {
+    if (Array.isArray(arg4) && arg4.some(p => /cost[_\s]*approach/i.test(String(p)))) return null;
     const { allData, saleName, textVal } = normalizeCheckArgs(field, arg2, arg3, arg4, arg5);
     if (!allData || typeof allData !== 'object') return null;
 
@@ -4271,6 +4272,7 @@ export const checkGarageCarportBracketing = (field, arg2, arg3, arg4, arg5) => {
 };
 
 export const checkGarageCarportAdjustment = (field, arg2, arg3, arg4, arg5) => {
+    if (Array.isArray(arg4) && arg4.some(p => /cost[_\s]*approach/i.test(String(p)))) return null;
     let allData = null;
     let saleName = null;
     let textVal = null;

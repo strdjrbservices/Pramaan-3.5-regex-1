@@ -2116,7 +2116,7 @@ export const GridInfoCard = ({ id, title, fields, data, cardClass = 'bg-secondar
 
     // Handle Units special case: "One" should NOT match "One with Accessory Unit"
     if (opt === 'One') {
-      return v === 'one' || (/\bone\b/i.test(v) && !v.includes('accessory'));
+      return (v === '1' || v === 'one' || /\bone\b/i.test(v)) && !v.includes('accessory');
     }
     if (opt === 'Two') {
       return v === '2' || v === 'two' || /\btwo\b/i.test(v);

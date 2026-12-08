@@ -94,12 +94,13 @@ export const MarketConditionsTable = ({ id, title, data, onDataChange, editingFi
                 );
               }
 
-              const isGrayRow = [
+              const isListingOnlyRow = [
                 "Total # of Comparable Active Listings",
                 "Months of Housing Supply (Total Listings/Ab.Rate)",
                 "Median Comparable List Price",
                 "Median Comparable Listings Days on Market"
               ].includes(row.label);
+              const isPriorOnlyGrayRow = row.label === "Median Sale Price as % of List Price";
 
               elements.push(
                 <TableRow key={row.label} hover>
@@ -109,7 +110,9 @@ export const MarketConditionsTable = ({ id, title, data, onDataChange, editingFi
                   {timeframes.map(tf => {
                     const fieldName = `${row.fullLabel} (${tf})`;
                     const value = getMarketConditionValue(row, tf);
-                    const isGrayCell = isGrayRow && (tf === "Prior 7-12 Months" || tf === "Prior 4-6 Months");
+                    const isGrayCell =
+                      (isListingOnlyRow && tf !== "Current-3 Months") ||
+                      (isPriorOnlyGrayRow && (tf === "Prior 7-12 Months" || tf === "Prior 4-6 Months"));
 
                     return (
                       <TableCell key={tf} align="center" sx={{ border: '1px solid rgba(224, 224, 224, 1)', backgroundColor: isGrayCell ? '#e0e0e0' : 'inherit' }}>

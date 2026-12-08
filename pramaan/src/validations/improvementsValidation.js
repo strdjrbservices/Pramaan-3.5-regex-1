@@ -193,11 +193,14 @@ export const checkAduSalesGridPresence = (field, arg2, arg3, arg4, arg5) => {
         textVal = arg2;
     }
 
-    const rawAduVal = (textVal && (isPositiveAdu(textVal) || isNegativeAdu(textVal)))
+    const fLower = String(field || '').trim().toLowerCase();
+    const isUnitsField = fLower === 'units' || fLower === '# of units' || fLower === 'number of units';
+
+    const rawAduVal = (!isUnitsField && textVal && (isPositiveAdu(textVal) || isNegativeAdu(textVal)))
         ? textVal
         : getAduFileCheckValue(allData);
 
-    const isAduYes = isPositiveAdu(rawAduVal) || isUnitsAccessoryChecked(allData, textVal);
+    const isAduYes = isPositiveAdu(rawAduVal) || isUnitsAccessoryChecked(allData, isUnitsField ? textVal : null);
 
     if (isAduYes) {
         const status = getAduSalesGridStatus(allData);

@@ -1,17 +1,19 @@
 export const isGrayMarketCell = (field) => {
     const fieldStr = String(field || '');
 
-    const grayRowKeywords = [
+    const listingOnlyRowKeywords = [
         "Total # of Comparable Active Listings",
         "Months of Housing Supply",
         "Median Comparable List Price",
         "Median Comparable Listings Days on Market"
     ];
 
-    const isGrayRow = grayRowKeywords.some(kw => fieldStr.includes(kw));
+    const isListingOnlyRow = listingOnlyRowKeywords.some(kw => fieldStr.includes(kw));
     const isPriorPeriod = fieldStr.includes("Prior 7-12") || fieldStr.includes("Prior 7–12") || fieldStr.includes("Prior 4-6") || fieldStr.includes("Prior 4–6");
+    const isOverallTrend = fieldStr.includes("Overall Trend");
+    const isSaleToListRow = fieldStr.includes("Median Sale Price as % of List Price");
 
-    return isGrayRow && isPriorPeriod;
+    return (isListingOnlyRow && (isPriorPeriod || isOverallTrend)) || (isSaleToListRow && isPriorPeriod);
 };
 
 export const isMarketConditionsPerformed = (allData) => {
