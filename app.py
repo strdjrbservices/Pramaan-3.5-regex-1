@@ -179,11 +179,11 @@ async def status():
 async def serve_frontend(full_path: str):
     target = BUILD_DIR / full_path
     if full_path and target.is_file():
-        headers = {"Cache-Control": "public, max-age=31536000, immutable"} if full_path.startswith("static/") else None
+        headers = {"Cache-Control": "public, max-age=31536000, immutable"} if full_path.startswith("static/") else {}
         return FileResponse(str(target), headers=headers)
     index_file = BUILD_DIR / "index.html"
     if index_file.exists():
-        return FileResponse(str(index_file), headers={"Cache-Control": "no-cache"})
+        return FileResponse(str(index_file))
     return {"message": "Pramaan frontend build not found."}
 
 # Master ASGI Dispatcher: routes /api, /admin, and /token directly to Django ASGI
@@ -203,8 +203,6 @@ async def _raw_app(scope, receive, send):
             return
     await fastapi_app(scope, receive, send)
 
-
-# Compress both API JSON payloads and frontend assets
 app = GZipMiddleware(_raw_app, minimum_size=1000, compresslevel=5)
 
 if __name__ == "__main__":
