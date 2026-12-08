@@ -656,13 +656,19 @@ export const parseSketchRooms = (sketchItem, data = null, allData = null) => {
   const hasKitchen = hasBasementLevel
     ? aboveKd.some(k => /kitchen/i.test(k.label || k.standard_name))
     : (rawSum.has_kitchen ?? aboveKd.some(k => /kitchen/i.test(k.label || k.standard_name)));
+  const hasDiningRoom = hasBasementLevel
+    ? aboveKd.some(k => /dining|nook/i.test(k.label || k.standard_name))
+    : aboveKd.some(k => /dining|nook/i.test(k.label || k.standard_name));
+  const hasBreakfast = aboveKd.some(k => /breakfast|brk/i.test(k.label || k.standard_name));
   const hasDining = hasBasementLevel
-    ? aboveKd.some(k => /dining|nook|breakfast|brk/i.test(k.label || k.standard_name))
-    : (rawSum.has_dining ?? aboveKd.some(k => /dining|nook|breakfast|brk/i.test(k.label || k.standard_name)));
+    ? (hasDiningRoom || hasBreakfast)
+    : (rawSum.has_dining ?? (hasDiningRoom || hasBreakfast));
+  const diningAndBreakfastCount = (hasDiningRoom || (!aboveKd.length && hasDining) ? 1 : 0) + (hasBreakfast ? 1 : 0);
   const garageName = rawSum.garage || byCategory.garage_parking[0]?.label || null;
+  const computedTotalRooms = (bedCount || 0) + livingCount + (hasKitchen ? 1 : 0) + diningAndBreakfastCount;
   const totalRooms = hasBasementLevel
-    ? ((bedCount || 0) + livingCount + (hasKitchen ? 1 : 0) + (hasDining ? 1 : 0) || null)
-    : (rawSum.total_rooms ?? ((bedCount || 0) + livingCount + (hasKitchen ? 1 : 0) + (hasDining ? 1 : 0) || (uniqueLabels.length > 0 ? uniqueLabels.length : null)));
+    ? (computedTotalRooms || null)
+    : (rawSum.total_rooms ?? (computedTotalRooms || (uniqueLabels.length > 0 ? uniqueLabels.length : null)));
 
   // Below-grade (Basement) room counts matching Sales Grid UAD format: rr, br, ba, o
   const bsmtBeds = byCategory.bedrooms.filter(isBsmtItem);

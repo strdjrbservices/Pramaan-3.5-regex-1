@@ -896,6 +896,13 @@ const getImprovementsRoomCounts = (data, allData, isV1 = false) => {
   const rawPartialBasement = getVal(['Partial Basement']);
   const rawFoundation = getVal(['Foundation Type', 'Foundation']);
 
+  const rawCarStorage = getVal(['Car Storage']);
+  const rawDrivewayCars = getVal(['Driveway # of Cars', 'Driveway Cars']);
+  const rawDrivewaySurface = getVal(['Driveway Surface']);
+  const rawGarageCars = getVal(['Garage # of Cars', 'Garage Cars']);
+  const rawCarportCars = getVal(['Carport # of Cars', 'Carport Cars']);
+  const rawGarageAttDet = getVal(['Att./Det./Built-in', 'Garage Att./Det./Built-in', 'Car Storage Att/Det', 'Garage Type']);
+
   return {
     totalRooms: rawRooms,
     bedrooms: rawBeds,
@@ -907,7 +914,13 @@ const getImprovementsRoomCounts = (data, allData, isV1 = false) => {
     basementDetails: rawBasementDetails,
     fullBasement: rawFullBasement,
     partialBasement: rawPartialBasement,
-    foundationType: rawFoundation
+    foundationType: rawFoundation,
+    carStorage: rawCarStorage,
+    drivewayCars: rawDrivewayCars,
+    drivewaySurface: rawDrivewaySurface,
+    garageCars: rawGarageCars,
+    carportCars: rawCarportCars,
+    garageAttDet: rawGarageAttDet
   };
 };
 
@@ -1045,6 +1058,15 @@ const getSalesGridSubjectRoomCounts = (data, allData, isV1 = false) => {
     'Subject Basement Finished Rooms'
   ]);
 
+  const rawGarageCarport = getVal([
+    'Garage/Carport',
+    'Garage/Carport ',
+    'Subject Garage/Carport',
+    'Garage',
+    'Car Storage',
+    'Parking'
+  ]);
+
   return {
     totalRooms: rawRooms,
     bedrooms: rawBeds,
@@ -1053,7 +1075,8 @@ const getSalesGridSubjectRoomCounts = (data, allData, isV1 = false) => {
     aboveGradeRoomCount: rawAboveGrade,
     gla: rawGLA,
     basement: rawBasement,
-    basementFinished: rawBasementFinished
+    basementFinished: rawBasementFinished,
+    garageCarport: rawGarageCarport
   };
 };
 
@@ -1133,6 +1156,7 @@ const getPhotoRoomCounts = (data, allData, scanResult = null) => {
   const distinctDiningPhotos = new Map();
   const basementPhotos = [];
   const belowGradePhotos = [];
+  const carStoragePhotos = [];
 
   if (photos.length > 0) {
     let bedPhotoCount = 0;
@@ -1208,9 +1232,12 @@ const getPhotoRoomCounts = (data, allData, scanResult = null) => {
         distinctKitchen.add(norm);
         if (!distinctKitchenPhotos.has(norm)) distinctKitchenPhotos.set(norm, p);
       }
-      else if (/\b(?:dining|dinette)\b/.test(norm)) {
+      else if (/\b(?:dining|dinette|breakfast(?:\s*(?:room|rm|nook|area))?|brkfst|brkfast)\b/.test(norm)) {
         distinctDining.add(norm);
         if (!distinctDiningPhotos.has(norm)) distinctDiningPhotos.set(norm, p);
+      }
+      if (/\b(?:garage|carport|car\s*storage)\b/.test(norm)) {
+        carStoragePhotos.push(p);
       }
     });
 
@@ -1261,13 +1288,16 @@ const getPhotoRoomCounts = (data, allData, scanResult = null) => {
     bathroom_detail: bathDet || '',
     total_room_display: roomDisp || (rooms !== null ? `${rooms} Rooms` : '—'),
     basement_display: basementDisp || (basementCount !== null && basementCount > 0 ? `${basementCount} Photo${basementCount !== 1 ? 's' : ''}` : '—'),
+    car_storage_count: carStoragePhotos.length,
+    car_storage_display: carStoragePhotos.length > 0 ? `${carStoragePhotos.length} Photo${carStoragePhotos.length !== 1 ? 's' : ''}` : '—',
     gla_display: '—',
     photos_by_category: {
       bedrooms: bedroomPhotos,
       bathrooms: bathroomPhotos,
       total_rooms: totalRoomPhotos,
       basement: basementPhotos,
-      below_grade: belowGradePhotos.length > 0 ? belowGradePhotos : basementPhotos
+      below_grade: belowGradePhotos.length > 0 ? belowGradePhotos : basementPhotos,
+      car_storage: carStoragePhotos
     }
   };
 };
@@ -4772,10 +4802,99 @@ export const MapAndSketchExhibitsSection = ({
                                 photoDetail: photoBgDisp ? `${photoBgDisp.detail}${photoCounts.basement_display && photoCounts.basement_display !== '—' ? ` (${photoCounts.basement_display})` : ''}` : 'Photo Addendum Labels',
                                 photos: photoCounts.photos_by_category?.below_grade || [],
                                 eval: belowGradeEval
-                              }] : [])
+                              }] : []),
+                              ...(() => {
+                                // Car Storage (Driveway, Garage, Carport) reconciliation
+                                const sketchGarAreas = effectiveAreaList.filter(ar => /garage|carport|car\s*storage/i.test(ar.name || ''));
+                                const sketchGarSqft = sketchGarAreas.reduce((sum, ar) => sum + (Number(ar.sqft) || 0), 0);
+                                const sketchGarLabels = roomCats?.garage || [];
+                                const sketchGarText = roomSum.garage || (sketchGarLabels.length > 0 ? sketchGarLabels.join(', ') : '');
+                                const sketchGarMatch = String(sketchGarText).match(/(\d+)/);
+                                const sketchGarVal = sketchGarMatch
+                                  ? parseInt(sketchGarMatch[1], 10)
+                                  : (sketchGarText || sketchGarSqft > 0 ? 1 : null);
+                                const sketchCarDisplay = sketchGarText || (sketchGarSqft > 0 ? `${Math.round(sketchGarSqft).toLocaleString()} Sq Ft` : '—');
+                                const sketchCarDetail = sketchGarSqft > 0
+                                  ? `${Math.round(sketchGarSqft).toLocaleString()} Sq Ft (Floor Plan)`
+                                  : (sketchCarDisplay !== '—' ? 'Identified on Floor Plan' : 'Not labeled on sketch');
+
+                                const parseCarInt = (v) => {
+                                  if (v === null || v === undefined || String(v).trim() === '') return null;
+                                  if (/^none$/i.test(String(v).trim())) return 0;
+                                  const m = String(v).match(/(\d+)/);
+                                  return m ? parseInt(m[1], 10) : null;
+                                };
+
+                                const impGarNum = parseCarInt(impCounts.garageCars);
+                                const impCpNum = parseCarInt(impCounts.carportCars);
+                                const impHasCar = Boolean(
+                                  impCounts.carStorage || impGarNum !== null || impCpNum !== null
+                                );
+                                const impParts = [];
+                                if (impGarNum > 0) impParts.push(`${impGarNum} Garage`);
+                                if (impCpNum > 0) impParts.push(`${impCpNum} Carport`);
+                                const isImpNone = /^none$/i.test(String(impCounts.carStorage || '').trim()) && !impParts.length;
+                                const impCoveredVal = impHasCar
+                                  ? ((impGarNum || 0) + (impCpNum || 0))
+                                  : null;
+                                const impCarDisplay = impParts.length > 0
+                                  ? impParts.join(' · ')
+                                  : (isImpNone ? 'None' : (impCounts.carStorage || '—'));
+                                const impCarDetail = impCounts.garageAttDet || 'Form Garage / Carport';
+
+                                const rawGridCar = String(gridCounts.garageCarport || '').trim();
+                                let gridCoveredVal = null;
+                                let gridCarDisplay = '—';
+                                if (rawGridCar) {
+                                  if (/^(?:none|0|n\/a)$/i.test(rawGridCar)) {
+                                    gridCoveredVal = 0;
+                                    gridCarDisplay = rawGridCar;
+                                  } else {
+                                    const gMatches = [...rawGridCar.matchAll(/(\d+)\s*(?:ga|gd|gb|g(?!a|d|b)|\s*car\s*garage|garage)/gi)];
+                                    const cMatches = [...rawGridCar.matchAll(/(\d+)\s*(?:cp|ca|cd|carport)/gi)];
+                                    const gTot = gMatches.reduce((s, m) => s + parseInt(m[1], 10), 0);
+                                    const cTot = cMatches.reduce((s, m) => s + parseInt(m[1], 10), 0);
+                                    if (gTot > 0 || cTot > 0) {
+                                      gridCoveredVal = gTot + cTot;
+                                      const gParts = [];
+                                      if (gTot > 0) gParts.push(`${gTot} Garage`);
+                                      if (cTot > 0) gParts.push(`${cTot} Carport`);
+                                      gridCarDisplay = gParts.join(' · ');
+                                    } else {
+                                      const numM = rawGridCar.match(/(\d+)/);
+                                      if (numM) gridCoveredVal = parseInt(numM[1], 10);
+                                      gridCarDisplay = rawGridCar;
+                                    }
+                                  }
+                                }
+
+                                const carEval = evaluateRoomMatch(
+                                  sketchGarVal,
+                                  impCoveredVal,
+                                  gridCoveredVal,
+                                  false,
+                                  false,
+                                  photoCounts.car_storage_count > 0 ? photoCounts.car_storage_count : null
+                                );
+
+                                return [{
+                                  metric: 'Car Storage (Garage + Carport)',
+                                  icon: <GarageIcon fontSize="small" sx={{ color: '#6d28d9' }} />,
+                                  sketchDisplay: sketchCarDisplay,
+                                  sketchDetail: sketchCarDetail,
+                                  impDisplay: impCarDisplay,
+                                  impDetail: impCarDetail,
+                                  gridDisplay: gridCarDisplay,
+                                  gridDetail: rawGridCar || 'Grid Car Storage',
+                                  photoDisplay: photoCounts.car_storage_display || '—',
+                                  photoDetail: 'Photo Addendum Labels',
+                                  photos: photoCounts.photos_by_category?.car_storage || [],
+                                  eval: carEval
+                                }];
+                              })()
                             ];
 
-                            const allMatched = glaEval.isMatch && bedEval.isMatch && bathEval.isMatch && totEval.isMatch && (bsmtEval.status === 'unknown' || bsmtEval.isMatch) && (!hasBasementInReport || belowGradeEval.isMatch);
+                            const allMatched = glaEval.isMatch && bedEval.isMatch && bathEval.isMatch && totEval.isMatch && (bsmtEval.status === 'unknown' || bsmtEval.isMatch) && (!hasBasementInReport || belowGradeEval.isMatch) && rows.every(r => r.eval?.status === 'unknown' || r.eval?.isMatch);
 
                             return (
                               <Paper

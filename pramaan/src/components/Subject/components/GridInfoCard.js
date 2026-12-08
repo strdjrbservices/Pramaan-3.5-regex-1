@@ -6930,17 +6930,14 @@ const isNoneChecked = (
     const uspapComments = data?.["Comments on Appraisal and Report Identification"] || data?.["Restricted Appraisal Report Comment"] || allData?.["Comments on Appraisal and Report Identification"] || allData?.clean_data?.USPAP_IDENTIFICATION?.["Comments on Appraisal and Report Identification"] || '';
 
     const hasAppraiserInspection = Boolean(
+      data?.has_appraiser_inspection ??
+      allData?.clean_data?.USPAP_IDENTIFICATION?.has_appraiser_inspection ??
+      allData?.USPAP_IDENTIFICATION?.has_appraiser_inspection ??
       (
-        data?.has_appraiser_inspection ??
-        allData?.clean_data?.USPAP_IDENTIFICATION?.has_appraiser_inspection ??
-        allData?.USPAP_IDENTIFICATION?.has_appraiser_inspection ??
-        (
-          (data?.["Appraiser Did not inspect subject property"] && data?.["Appraiser Did not inspect subject property"] === 'Yes') ||
-          (data?.["Appraiser Did inspect exterior of subject property from street"] && data?.["Appraiser Did inspect exterior of subject property from street"] === 'Yes') ||
-          (data?.["Appraiser Did inspect interior and exterior of subject property"] && data?.["Appraiser Did inspect interior and exterior of subject property"] === 'Yes')
-        )
-      ) ||
-      isPresent
+        (data?.["Appraiser Did not inspect subject property"] && data?.["Appraiser Did not inspect subject property"] === 'Yes') ||
+        (data?.["Appraiser Did inspect exterior of subject property from street"] && data?.["Appraiser Did inspect exterior of subject property from street"] === 'Yes') ||
+        (data?.["Appraiser Did inspect interior and exterior of subject property"] && data?.["Appraiser Did inspect interior and exterior of subject property"] === 'Yes')
+      )
     );
 
     const isBlankOrNone = (v) => {

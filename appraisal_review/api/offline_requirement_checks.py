@@ -370,22 +370,27 @@ def evaluate_state_requirements(pdf_path: str, extracted_data: Optional[Dict[str
             amc_lic_val = None
 
     amc_lic_page, amc_lic_snip = _find_keyword_in_pages(
-
         pages_text,
-
         [
-
-            r"\bAMC\s*(?:Registration|License|Reg|Lic)?\b\.?\s*(?:Number|Num|No|#)?\b\.?\s*[:=\-#]\s*([A-Za-z0-9\.\-]+)",
-
-            r"\b(?:AMC\s+)?(?:Registration|License)\s*(?:Number|Num|No|#)\b\.?\s*[:=\-#]\s*([A-Za-z0-9\.\-]+)",
-
-            r"\bAMC\s*(?:Registration|License|Reg|Lic)?\b\.?\s*(?:Number|Num|No|#)?\b\.?\s*(?:is\b)?\s*([A-Za-z0-9\.\-]*\d[A-Za-z0-9\.\-]*)",
-
+            r"\bAMC\s*(?:(?:Registration|License|Reg|Lic)(?:\s*/\s*(?:Registration|License|Reg|Lic))?)?\b\.?\s*(?:Number|Num|No|#)?\b\.?\s*[:=\-#]\s*([A-Za-z0-9\.\-]+)",
+            r"\b(?:AMC\s+)?(?:(?:Registration|License)(?:\s*/\s*(?:Registration|License))?)\s*(?:Number|Num|No|#)\b\.?\s*[:=\-#]?\s*([A-Za-z0-9\.\-]*\d[A-Za-z0-9\.\-]*)",
+            r"\bAMC\s*(?:(?:Registration|License|Reg|Lic)(?:\s*/\s*(?:Registration|License|Reg|Lic))?)?\b\.?\s*(?:Number|Num|No|#)?\b\.?\s*(?:is\b)?\s*([A-Za-z0-9\.\-]*\d[A-Za-z0-9\.\-]*)",
             r"(558\.?000312)",
-
         ]
-
     )
+
+    if not amc_lic_snip:
+        try:
+            from .pdf_extractor_offline import extract_amc_license_from_text
+            for p_idx, p_txt in enumerate(pages_text, start=1):
+                found_lic = extract_amc_license_from_text(p_txt)
+                if found_lic:
+                    amc_lic_snip = found_lic
+                    if not amc_lic_page:
+                        amc_lic_page = p_idx
+                    break
+        except Exception:
+            pass
 
     if amc_lic_snip:
 
@@ -7386,7 +7391,18 @@ def evaluate_escalation_check(pdf_path: str, extracted_data: Optional[Dict[str, 
         has_repair_flags = True
         repair_evidence.append(f"Physical deficiencies marked 'YES' ({phys_def[:60]})")
 
-    rep_kw_match = re.search(r"\b(structural\s+crack|severe\s+deterioration|deferred\s+maintenance|roof\s+leak|major\s+repair|uninhabitable|broken\s+windows|mold\s+infestation)\b", full_text, re.I)
+    non_uad_text = "\n".join(
+        p.get("text", "")
+        for p in pages_text
+        if not re.search(r"Uniform Appraisal Dataset|UAD\s+Definitions\s+Addendum|Condition\s+Ratings\s+and\s+Definitions", p.get("text", ""), re.I)
+    )
+    rep_kw_match = None
+    for m_rep in re.finditer(r"\b(structural\s+crack|severe\s+deterioration|deferred\s+maintenance|roof\s+leak|major\s+repair|uninhabitable|broken\s+windows|mold\s+infestation)\b", non_uad_text, re.I):
+        ctx_before = non_uad_text[max(0, m_rep.start() - 35):m_rep.start()].lower()
+        if re.search(r"\b(?:no|without|not|zero|none|free\s+of)\s+$", ctx_before):
+            continue
+        rep_kw_match = m_rep
+        break
     if rep_kw_match and is_as_is:
         has_repair_flags = True
         repair_evidence.append(f"Noted deficiency '{rep_kw_match.group(1)}'")
@@ -7709,7 +7725,7 @@ def evaluate_escalation_check(pdf_path: str, extracted_data: Optional[Dict[str, 
         })
 
     # 14. Multiple Kitchens
-    k_match = re.search(r"\b([2-9]|\d{2,})\s+kitchens?\b", full_text, re.I)
+    k_match = re.search(r"\b([2-9])[ \t]+kitchens?\b", full_text, re.I)
     has_multi_k = bool(k_match)
     if has_multi_k:
         k_num = k_match.group(1)

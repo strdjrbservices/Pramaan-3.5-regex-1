@@ -1077,10 +1077,12 @@ class MapExtractor:
         garage_labels = [g['label'] for g in by_category.get('garage_parking', [])]
 
         has_kitchen = len(above_kd) > 0 and any('kitchen' in k['standard_name'].lower() for k in above_kd)
-        has_dining = any('dining' in k['standard_name'].lower() or 'nook' in k['standard_name'].lower() or 'breakfast' in k['standard_name'].lower() for k in above_kd)
+        has_dining_room = any('dining' in k['standard_name'].lower() or 'nook' in k['standard_name'].lower() for k in above_kd)
+        has_breakfast = any('breakfast' in k['standard_name'].lower() for k in above_kd)
+        has_dining = has_dining_room or has_breakfast
         living_count = len(above_living)
         kitchen_count = 1 if has_kitchen else 0
-        dining_count = 1 if has_dining else 0
+        dining_count = (1 if has_dining_room else 0) + (1 if has_breakfast else 0)
         total_rooms = bed_count + living_count + kitchen_count + dining_count
 
         bsmt_beds = [b for b in by_category.get('bedrooms', []) if _is_bsmt_item(b)]

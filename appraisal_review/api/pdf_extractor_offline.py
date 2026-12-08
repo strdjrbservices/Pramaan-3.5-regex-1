@@ -2131,6 +2131,27 @@ def extract_amc_fee_from_doc(doc=None, full_doc_text=""):
 
     return ""
 
+def extract_amc_license_from_text(txt: str) -> str:
+    """Extract an AMC License / Registration number from a block of text."""
+    if not txt:
+        return ""
+    stop_words = {
+        "number", "num", "no", "registration", "license", "reg", "lic",
+        "tration", "istration", "none", "n/a", "na", "amc"
+    }
+    amc_patterns = [
+        re.compile(r'\bAMC(?:\s+(?:Registration|License|Reg|Lic)(?:\s*/\s*(?:Registration|License|Reg|Lic))?)?\.?\s*(?:Number\b|Num\b|No\.?|#)?\s*[:=\-#]\s*([A-Za-z0-9\.\-]+)', re.IGNORECASE),
+        re.compile(r'\b(?:AMC\s+)?(?:(?:Registration|License)(?:\s*/\s*(?:Registration|License))?)\s*(?:Number\b|Num\b|No\.?|#)\s*[:=\-#]?\s*([A-Za-z0-9\.\-]*\d[A-Za-z0-9\.\-]*)', re.IGNORECASE),
+        re.compile(r'\bAMC(?:\s+(?:Registration|License|Reg|Lic)(?:\s*/\s*(?:Registration|License|Reg|Lic))?)?\.?\s*(?:Number\b|Num\b|No\.?|#)?\s*(?:is\b)?\s*([A-Za-z0-9\.\-]*\d[A-Za-z0-9\.\-]*)', re.IGNORECASE),
+    ]
+    for p in amc_patterns:
+        for m in p.finditer(txt):
+            val = m.group(1).strip().strip(".,;:)")
+            if re.search(r'\d', val) and val.lower() not in stop_words:
+                return val
+    return ""
+
+
 def extract_amc_info_from_doc(doc=None, full_doc_text=""):
     """
     Extracts AMC Name, AMC License # / Registration #, and AMC Expiration Date across all pages.
@@ -2157,19 +2178,7 @@ def extract_amc_info_from_doc(doc=None, full_doc_text=""):
                 amc_name = "COAST TO COAST APPRAISAL SERVICES, INC"
 
         if not amc_lic:
-            amc_patterns = [
-                re.compile(r'\bAMC\s*(?:Registration|License|Reg|Lic)?\b\.?\s*(?:Number|Num|No|#)?\b\.?\s*[:=\-#]\s*([A-Za-z0-9\.\-]+)', re.IGNORECASE),
-                re.compile(r'\b(?:AMC\s+)?(?:Registration|License)\s*(?:Number|Num|No|#)\b\.?\s*[:=\-#]\s*([A-Za-z0-9\.\-]+)', re.IGNORECASE),
-                re.compile(r'\bAMC\s*(?:Registration|License|Reg|Lic)?\b\.?\s*(?:Number|Num|No|#)?\b\.?\s*(?:is\b)?\s*([A-Za-z0-9\.\-]*\d[A-Za-z0-9\.\-]*)', re.IGNORECASE),
-            ]
-            for p in amc_patterns:
-                for m in p.finditer(txt):
-                    val = m.group(1).strip().strip(".,;:)")
-                    if re.search(r'\d', val) and val.lower() not in {"number", "registration", "license", "tration", "istration", "none", "n/a", "na", "amc"}:
-                        amc_lic = val
-                        break
-                if amc_lic:
-                    break
+            amc_lic = extract_amc_license_from_text(txt)
 
     return {
         "amc_name": amc_name,
@@ -7835,6 +7844,8 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
                 data["AMC License #"] = amc_info["amc_license"]
                 if "SUBJECT" in data and isinstance(data["SUBJECT"], dict):
                     data["SUBJECT"]["AMC License #"] = amc_info["amc_license"]
+                if "Subject" in data and isinstance(data["Subject"], dict):
+                    data["Subject"]["AMC License #"] = amc_info["amc_license"]
                 if "CERTIFICATION" in data and isinstance(data["CERTIFICATION"], dict):
                     data["CERTIFICATION"]["AMC License #"] = amc_info["amc_license"]
 

@@ -2738,7 +2738,7 @@ _PHOTO_LABEL_KEYWORD_MAP = [
     (re.compile(r'\b(?:half\s*bath|powder\s*room|lavatory|full\s*bath|master\s*bath|primary\s*bath|bath(?:room)?)\b', re.I), 'Bathroom'),
     (re.compile(r'\b(?:kitchen|kitchenette|kitch)\b', re.I), 'Kitchen'),
     (re.compile(r'\b(?:living\s*room|family\s*room|great\s*room|sitting\s*room|den|rec\s*room)\b', re.I), 'Living Area'),
-    (re.compile(r'\b(?:dining\s*room|dining\s*area|breakfast\s*nook|dinette)\b', re.I), 'Dining Area'),
+    (re.compile(r'\b(?:dining\s*room|dining\s*area|breakfast(?:\s*(?:room|rm|nook|area))?|brkfst|dinette)\b', re.I), 'Dining Area'),
     (re.compile(r'\b(?:basement|bsmt|below\s*grade|cellar)\b', re.I), 'Basement'),
     (re.compile(r'\b(?:rear\s*view|back\s*yard|rear\s*exterior|subject\s*rear)\b', re.I), 'Exterior Rear'),
     (re.compile(r'\b(?:front\s*view|front\s*exterior|subject\s*front)\b', re.I), 'Exterior Front'),
@@ -6622,13 +6622,9 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         amc_name = mc_elem.attrib.get("GSEManagementCompanyName", "")
 
     # Appraiser Fee & AMC License #
+    from .pdf_extractor_offline import extract_amc_license_from_text, extract_amc_info_from_doc
     appraiser_fee = _extract_appraiser_fee(full_narrative=full_narrative, embedded_doc=embedded_doc)
-    amc_license = ""
-
-    # Check AMC license in narrative & attributes
-    m_lic = re.search(r'AMC\s+(?:License|Lic\.?|Reg\.?|Registration)\b(?:\s*(?:Number|No\.?|#|:|-|is))*\s*[:\-#]?\s*([A-Za-z0-9][A-Za-z0-9\-]*\d[A-Za-z0-9\-]*)', full_narrative, re.IGNORECASE)
-    if m_lic:
-        amc_license = m_lic.group(1).strip()
+    amc_license = extract_amc_license_from_text(full_narrative)
 
     if not amc_license and embedded_doc is not None and embedded_doc.text:
         try:
@@ -6637,9 +6633,9 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
                 pdf_doc = fitz.open(stream=pdf_bytes, filetype="pdf")
                 for page in pdf_doc:
                     ptxt = page.get_text() or ""
-                    ml = re.search(r'AMC\s+(?:License|Lic\.?|Reg\.?|Registration)\b(?:\s*(?:Number|No\.?|#|:|-|is))*\s*[:\-#]?\s*([A-Za-z0-9][A-Za-z0-9\-]*\d[A-Za-z0-9\-]*)', ptxt, re.IGNORECASE)
-                    if ml:
-                        amc_license = ml.group(1).strip()
+                    found_lic = extract_amc_license_from_text(ptxt)
+                    if found_lic:
+                        amc_license = found_lic
                         break
                 pdf_doc.close()
         except Exception:
@@ -6772,6 +6768,10 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         "File #": file_id,
         "Loan #": loan_num,
         "From Type": form_type,
+        "Appraiser's Fee": appraiser_fee,
+        "AMC License #": amc_license,
+        "AMC License": amc_license,
+        "AMC Name": amc_name,
     }
 
     contract_section = {
@@ -8269,6 +8269,19 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
                 if len(cand_pdf) > largest_pdf_len:
                     largest_pdf_len = len(cand_pdf)
                     emb_pdf = cand_pdf
+
+                if not amc_license or not amc_name:
+                    amc_pdf_info = extract_amc_info_from_doc(doc=cand_pdf)
+                    if not amc_license and amc_pdf_info.get("amc_license"):
+                        amc_license = amc_pdf_info["amc_license"]
+                        subject_section["AMC License #"] = amc_license
+                        subject_section["AMC License"] = amc_license
+                        certification_section["AMC License #"] = amc_license
+                        certification_section["AMC License"] = amc_license
+                    if not amc_name and amc_pdf_info.get("amc_name"):
+                        amc_name = amc_pdf_info["amc_name"]
+                        subject_section["AMC Name"] = amc_name
+                        certification_section["AMC Name"] = amc_name
 
                 if not eo_found:
                     eo_info = extract_eo_insurance_from_doc(cand_pdf, use_ocr=True, appraiser_hint=appraiser_name)
@@ -10094,7 +10107,7 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
                 distinct_living.add(norm_cap)
             elif re.search(r'\b(?:kitchen|kitchenette|kit\b)\b', norm_cap):
                 distinct_kitchen.add(norm_cap)
-            elif re.search(r'\b(?:dining|dinette|breakfast\s*nook)\b', norm_cap):
+            elif re.search(r'\b(?:dining|dinette|breakfast(?:\s*(?:room|rm|nook|area))?|brkfst|brkfast)\b', norm_cap):
                 distinct_dining.add(norm_cap)
             elif re.search(r'\b(?:den\b|office\b|study\b|library\b|sunroom\b|bonus\s*room)\b', norm_cap):
                 distinct_other.add(norm_cap)
