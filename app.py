@@ -149,6 +149,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.gzip import GZipMiddleware
 import uvicorn
 
 fastapi_app = FastAPI(title="Pramaan Appraisal App", docs_url=None, redoc_url=None)
@@ -178,14 +179,15 @@ async def status():
 async def serve_frontend(full_path: str):
     target = BUILD_DIR / full_path
     if full_path and target.is_file():
-        return FileResponse(str(target))
+        headers = {"Cache-Control": "public, max-age=31536000, immutable"} if full_path.startswith("static/") else None
+        return FileResponse(str(target), headers=headers)
     index_file = BUILD_DIR / "index.html"
     if index_file.exists():
-        return FileResponse(str(index_file))
+        return FileResponse(str(index_file), headers={"Cache-Control": "no-cache"})
     return {"message": "Pramaan frontend build not found."}
 
 # Master ASGI Dispatcher: routes /api, /admin, and /token directly to Django ASGI
-async def app(scope, receive, send):
+async def _raw_app(scope, receive, send):
     if scope["type"] == "lifespan":
         while True:
             message = await receive()
@@ -200,6 +202,10 @@ async def app(scope, receive, send):
             await django_asgi_app(scope, receive, send)
             return
     await fastapi_app(scope, receive, send)
+
+
+# Compress both API JSON payloads and frontend assets
+app = GZipMiddleware(_raw_app, minimum_size=1000, compresslevel=5)
 
 if __name__ == "__main__":
     _bootstrap_once()
