@@ -2920,11 +2920,15 @@ export const MapAndSketchExhibitsSection = ({
     }
   }, [selectedFile, allData, data]);
 
-  // Automatically trigger scan once if not already scanned and file is present
+  // Automatically trigger scan once if not already scanned and a real file / server path / base64 is present
   useEffect(() => {
-    const fileIdentifier = (effectiveFile instanceof File ? effectiveFile.name : effectiveFilePath) || '';
+    const hasRealFile = effectiveFile instanceof File;
+    const hasServerPath = Boolean(effectiveFilePath && (effectiveFilePath.includes('/') || effectiveFilePath.includes('\\')));
     const docB64 = extractDocumentBase64(data, allData);
-    const identifier = fileIdentifier || (docB64 ? 'embedded_doc_b64' : '');
+
+    const identifier = hasRealFile
+      ? `file:${effectiveFile.name}:${effectiveFile.size || 0}`
+      : (hasServerPath ? `path:${effectiveFilePath}` : (docB64 ? 'embedded_doc_b64' : ''));
     const needsScan = !scanResult || scanResult.isSynthesizedPlaceholder || (scanResult.maps && scanResult.maps.length === 0);
 
     if (identifier && scannedFileRef.current !== identifier && needsScan && !loading) {
