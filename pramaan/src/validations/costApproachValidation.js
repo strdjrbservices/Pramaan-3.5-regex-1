@@ -72,20 +72,19 @@ export const isBplClient = (data) => {
 
 export const checkCostNew = (field, text, data) => {
     const validFields = [
-        'ESTIMATED/REPRODUCTION / REPLACEMENT COST NEW',
-        'Estimated',
-        'ESTIMATED COST NEW TYPE'
+        'estimated/reproduction / replacement cost new',
+        'estimated',
+        'estimated cost new type'
     ];
-    if (!validFields.includes(field)) return null;
+    if (!field || !validFields.includes(String(field).trim().toLowerCase())) return null;
 
     const value = String(text || '').trim().toLowerCase();
-    const isBpl = isBplClient(data);
 
     if (!value) {
         return {
             isError: true,
-            skipBlankFilter: isBpl,
-            message: "'ESTIMATED/REPRODUCTION / REPLACEMENT COST NEW' cannot be blank. One option must be selected."
+            skipBlankFilter: true,
+            message: "'ESTIMATED COST NEW TYPE' must be 'Reproduction' or 'Replacement' (cannot be blank)."
         };
     }
 
@@ -93,14 +92,14 @@ export const checkCostNew = (field, text, data) => {
     const hasReplacement = value.includes('replacement');
 
     if (hasReproduction && hasReplacement) {
-        return { isError: true, skipBlankFilter: isBpl, message: "Only one of 'Reproduction' or 'Replacement' can be selected." };
+        return { isError: true, skipBlankFilter: true, message: "Only one of 'Reproduction' or 'Replacement' can be selected." };
     }
 
     if (!hasReproduction && !hasReplacement) {
-        return { isError: true, skipBlankFilter: isBpl, message: "Either 'Reproduction' or 'Replacement' must be selected." };
+        return { isError: true, skipBlankFilter: true, message: "'ESTIMATED COST NEW TYPE' must be 'Reproduction' or 'Replacement'." };
     }
 
-    return { isMatch: true, skipBlankFilter: isBpl, message: "Estimated cost new type is valid." };
+    return { isMatch: true, skipBlankFilter: true, message: "Estimated cost new type is valid." };
 };
 
 export const checkSourceOfCostData = (field, text, data) => {

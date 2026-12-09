@@ -3,10 +3,17 @@ import { isPositiveAdu, isNegativeAdu, isUnitsAccessoryChecked, getAduFileCheckV
 
 export { checkAduSalesGridPresence };
 
+const ALWAYS_SHOW_BLANK_SUBJECT_FIELDS = new Set(['Map Reference', 'Property Rights Appraised']);
+
 const checkNotBlank = (field, text, fieldName) => {
-    if (field === fieldName) {
-        if (!text || String(text).trim() === '') {
-            return { isError: true, message: `'${fieldName}' should not be blank.` };
+    if (field && fieldName && field.trim().toLowerCase() === fieldName.trim().toLowerCase()) {
+        const trimmed = String(text ?? '').trim();
+        if (!trimmed) {
+            return {
+                isError: true,
+                ...(ALWAYS_SHOW_BLANK_SUBJECT_FIELDS.has(fieldName) ? { skipBlankFilter: true } : {}),
+                message: `'${fieldName}' should not be blank.`
+            };
         }
         return { isMatch: true };
     }
@@ -49,7 +56,8 @@ export const checkSubjectFieldsNotBlank = (field, text) => {
         'Address (Lender/Client)',
         'Report data source(s) used, offering price(s), and date(s)'
     ];
-    return checkNotBlank(field, text, fieldsToCheck.find(f => f === field));
+    const matchedField = fieldsToCheck.find(f => f.toLowerCase() === String(field || '').trim().toLowerCase());
+    return checkNotBlank(field, text, matchedField);
 };
 
 export const checkAssignmentTypeConsistency = (field, text, data) => {

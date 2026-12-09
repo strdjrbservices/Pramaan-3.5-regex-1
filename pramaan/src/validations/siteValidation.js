@@ -378,6 +378,24 @@ export const checkUtilities = (field, text, data) => {
     if (field === "Alley") {
         const lowerVal = value.toLowerCase();
         if (lowerVal === 'none' || lowerVal === 'public: none' || lowerVal === 'private: none' || lowerVal.includes('none')) {
+            const photos = data?.EXTRACTED_PHOTOS || data?.extracted_photos || [];
+            if (Array.isArray(photos) && photos.length > 0) {
+                const alleyPhoto = photos.find(p => {
+                    if (!p || typeof p !== 'object') return false;
+                    const photoText = [p.label, p.caption, p.title, p.description, p.category]
+                        .filter(Boolean)
+                        .join(' ');
+                    return /\balley\b/i.test(photoText);
+                });
+                if (alleyPhoto) {
+                    const photoLabel = (alleyPhoto.label || alleyPhoto.caption || alleyPhoto.title || 'Alley photo').trim();
+                    const pageInfo = alleyPhoto.page_number || alleyPhoto.page;
+                    return {
+                        isError: true,
+                        message: `Alley is marked '${value}', but an Alley photo ("${photoLabel}"${pageInfo ? `, Page ${pageInfo}` : ''}) is present.`
+                    };
+                }
+            }
             return { isMatch: true };
         }
         if (/\b(other|private)\b/i.test(value)) {

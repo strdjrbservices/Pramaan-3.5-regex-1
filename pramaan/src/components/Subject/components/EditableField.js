@@ -258,10 +258,12 @@ export const EditableField = ({ fieldPath, value, onDataChange, editingField, se
     "Assessor's Parcel #": [checkSubjectFieldsNotBlank],
     'Neighborhood Name': [checkSubjectFieldsNotBlank],
     'Map Reference': [checkSubjectFieldsNotBlank],
+    'MAP REFERENCE': [checkSubjectFieldsNotBlank],
     'Census Tract': [checkSubjectFieldsNotBlank],
     'Occupant': [checkSubjectFieldsNotBlank, checkOccupancy],
     'Occupancy': [checkOccupancy],
     'Property Rights Appraised': [checkSubjectFieldsNotBlank],
+    'PROPERTY RIGHTS APPRAISED': [checkSubjectFieldsNotBlank],
     'Lender/Client': [checkSubjectLenderNameVsHtml, checkLenderNameInconsistency, checkUnpaidLender, checkSubjectFieldsNotBlank],
     'LENDER/CLIENT': [checkSubjectLenderNameVsHtml, checkLenderNameInconsistency, checkUnpaidLender, checkSubjectFieldsNotBlank],
     'Lender/Client Company Name': [checkSubjectLenderNameVsHtml, checkLenderNameInconsistency, checkUnpaidLender, checkClientNameHtmlConsistency],
@@ -812,6 +814,7 @@ export const EditableField = ({ fieldPath, value, onDataChange, editingField, se
   validationRegistry["ESTIMATED/REPRODUCTION / REPLACEMENT COST NEW"] = [checkCostNew];
   validationRegistry["Estimated"] = [checkCostNew];
   validationRegistry["ESTIMATED COST NEW TYPE"] = [checkCostNew];
+  validationRegistry["Estimated Cost New Type"] = [checkCostNew];
   validationRegistry["Source of cost data"] = [checkSourceOfCostData];
   validationRegistry["Source of Cost Data"] = [checkSourceOfCostData];
   validationRegistry["Indicated Value By Cost Approach......................................................=$"] = [checkIndicatedValueByCostApproach];
