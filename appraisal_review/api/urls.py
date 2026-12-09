@@ -40,6 +40,8 @@ urlpatterns = [
 
     path('get-report/<uuid:pk>/', views.GetReportView.as_view(), name='get-report'),
 
+    path('get-report-file/<uuid:pk>/<str:file_kind>/', views.GetReportFileView.as_view(), name='get-report-file'),
+
     path('delete-report/<uuid:pk>/', views.DeleteReportView.as_view(), name='delete-report'),
 
     path('update-report/<uuid:pk>/', views.UpdateReportView.as_view(), name='update-report'),

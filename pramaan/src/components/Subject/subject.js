@@ -369,8 +369,13 @@ function Subject({ defaultFormType }) {
 
   useEffect(() => {
     if (location.state && location.state.reportData) {
-      const { reportData, validationLog, fileName, pdfFile } = location.state;
+      const { reportData, validationLog, fileName, pdfFile, xmlFileUrl, xmlFileName, pdfFileName, extractionSource: stateSource, rawText, formType: stateFormType } = location.state;
       setData(normalizeFullFileData(reportData));
+      setExtractionAttempted(true);
+
+      if (rawText) {
+        setRawExtractedData(rawText);
+      }
 
       let valLog = validationLog;
       if (typeof valLog === 'string') {
@@ -388,42 +393,88 @@ function Subject({ defaultFormType }) {
 
       if (valLog && typeof valLog === 'object') {
         if (valLog.stateRequirementCheck) setStateReqResponse(valLog.stateRequirementCheck);
+        if (valLog.unpaidOkCheck) setUnpaidOkResponse(valLog.unpaidOkCheck);
         if (valLog.clientRequirementCheck) setClientReqResponse(valLog.clientRequirementCheck);
         if (valLog.escalationCheck) setEscalationResponse(valLog.escalationCheck);
         if (valLog.promptAnalysis) setPromptAnalysisResponse(valLog.promptAnalysis);
         if (valLog.fhaCheck) setFhaResponse(valLog.fhaCheck);
         if (valLog.aduCheck) setADUResponse(valLog.aduCheck);
         if (valLog.subjectToAsIsCheck) setSubjectToAsIsResponse(valLog.subjectToAsIsCheck);
+        if (valLog.form1025RequirementCheck) setForm1025CheckResponse(valLog.form1025RequirementCheck);
+        if (valLog.manualValidations && typeof valLog.manualValidations === 'object') {
+          setManualValidations(valLog.manualValidations);
+        }
       }
 
       const isRealFileName = (fn) => Boolean(fn && !/^(?:n\/?a|none|null|undefined|false|\[object object\])$/i.test(String(fn).trim()));
+      const isXmlFile = stateSource === 'xml' || Boolean(xmlFileUrl) || /\.xml$/i.test(String(fileName || '').trim());
+
+      if (isXmlFile) {
+        setExtractionSource('xml');
+        if (xmlFileUrl) {
+          setNotification({ open: true, message: 'Restoring XML file...', severity: 'info' });
+          fetch(xmlFileUrl)
+            .then(res => {
+              if (!res.ok) throw new Error('XML file not found');
+              return res.blob();
+            })
+            .then(blob => {
+              const file = new File([blob], xmlFileName || fileName || 'restored.xml', { type: 'application/xml' });
+              setXmlFile(file);
+              setNotification({ open: true, message: 'Report data and XML file loaded from history.', severity: 'success' });
+            })
+            .catch(err => {
+              console.error("Error restoring XML:", err);
+              setXmlFile(isRealFileName(fileName) ? { name: fileName } : null);
+              setNotification({ open: true, message: 'Report data loaded from history.', severity: 'info' });
+            });
+        } else {
+          setXmlFile(isRealFileName(fileName) ? { name: fileName } : null);
+        }
+        if (!pdfFile) setSelectedFile(null);
+      } else {
+        setExtractionSource('pdf');
+        setXmlFile(null);
+      }
 
       if (pdfFile) {
-        setNotification({ open: true, message: 'Restoring PDF file...', severity: 'info' });
+        if (!isXmlFile) {
+          setNotification({ open: true, message: 'Restoring PDF file...', severity: 'info' });
+        }
         fetch(pdfFile)
-          .then(res => res.blob())
+          .then(res => {
+            if (!res.ok) throw new Error('PDF file not found');
+            return res.blob();
+          })
           .then(blob => {
-            const file = new File([blob], fileName || 'restored.pdf', { type: 'application/pdf' });
+            const file = new File([blob], pdfFileName || (isXmlFile ? 'restored.pdf' : fileName) || 'restored.pdf', { type: 'application/pdf' });
             setSelectedFile(file);
-            setNotification({ open: true, message: 'Report data and PDF loaded from history.', severity: 'success' });
+            if (!isXmlFile) {
+              setNotification({ open: true, message: 'Report data and PDF loaded from history.', severity: 'success' });
+            }
           })
           .catch(err => {
             console.error("Error restoring PDF:", err);
-            setNotification({ open: true, message: 'Report data loaded, but failed to restore PDF file.', severity: 'warning' });
-            if (isRealFileName(fileName)) setSelectedFile({ name: fileName });
-            else setSelectedFile(null);
+            if (!isXmlFile) {
+              setNotification({ open: true, message: 'Report data loaded, but failed to restore PDF file.', severity: 'warning' });
+              if (isRealFileName(fileName)) setSelectedFile({ name: fileName });
+              else setSelectedFile(null);
+            }
           });
-      } else {
+      } else if (!isXmlFile) {
         if (isRealFileName(fileName)) {
           setSelectedFile({ name: fileName });
         } else {
           setSelectedFile(null);
         }
         setNotification({ open: true, message: 'Report data loaded from history.', severity: 'success' });
+      } else if (!xmlFileUrl) {
+        setNotification({ open: true, message: 'Report data loaded from history.', severity: 'success' });
       }
 
-      if (reportData['From Type']) {
-        setSelectedFormType(reportData['From Type']);
+      const resolvedFormType = stateFormType || reportData['Form Type'] || reportData['form_type'] || reportData['From Type'];
+      if (resolvedFormType) {
+        setSelectedFormType(resolvedFormType);
       }
     }
   }, [location.state]);
@@ -3817,6 +3868,19 @@ function Subject({ defaultFormType }) {
     }
   }
 
+  const hbuCommentVal = data?.SITE?.['Highest and Best Use Comment']
+    ?? data?.SITE?.['Highest and Best Use Commentary']
+    ?? data?.SITE?.['Highest & Best Use Comment']
+    ?? data?.['Highest and Best Use Comment']
+    ?? data?.['Highest and Best Use Commentary'];
+  if (hbuCommentVal && String(hbuCommentVal).trim() !== '' && !siteFields.includes('Highest and Best Use Comment')) {
+    const hbuField = 'Is the highest and best use of subject property as improved (or as proposed per plans and specifications) the present use?';
+    const hbuIndex = siteFields.indexOf(hbuField);
+    if (hbuIndex !== -1) {
+      siteFields.splice(hbuIndex + 1, 0, 'Highest and Best Use Comment');
+    }
+  }
+
   const utilityComments = [
     { field: "Electricity", commentField: "Electricity comment" },
     { field: "Gas", commentField: "Gas comment" },
@@ -6674,6 +6738,7 @@ function Subject({ defaultFormType }) {
       const validationLog = {
         promptAnalysis: promptAnalysisResponse,
         stateRequirementCheck: stateReqResponse,
+        unpaidOkCheck: unpaidOkResponse,
         clientRequirementCheck: clientReqResponse,
         escalationCheck: escalationResponse,
         fhaCheck: fhaResponse,
@@ -6682,7 +6747,8 @@ function Subject({ defaultFormType }) {
         form1025RequirementCheck: form1025CheckResponse,
         validationErrors,
         validationSuccesses,
-        consistencyErrors
+        consistencyErrors,
+        manualValidations,
       };
 
       const activeFileName = (
@@ -6694,11 +6760,20 @@ function Subject({ defaultFormType }) {
       const formData = new FormData();
       formData.append('file_name', activeFileName);
       formData.append('user_name', username);
+      formData.append('form_type', selectedFormType || '');
+      formData.append('extraction_source', extractionSource || 'pdf');
       formData.append('validation_log', JSON.stringify(validationLog));
       formData.append('report_data', JSON.stringify(orderedReportData));
+      formData.append('clean_json', JSON.stringify(cleanDisplayJson || {}));
+      if (rawExtractedData) {
+        formData.append('raw_text', typeof rawExtractedData === 'string' ? rawExtractedData : JSON.stringify(rawExtractedData));
+      }
 
       if (selectedFile && selectedFile instanceof File) {
         formData.append('pdf_file', selectedFile);
+      }
+      if (xmlFile && xmlFile instanceof File) {
+        formData.append('xml_file', xmlFile);
       }
 
       const response = await fetch(`${API_BASE_URL}/api/save-report/`, {
@@ -8602,7 +8677,7 @@ function Subject({ defaultFormType }) {
                   <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', md: 'center' }} gap={2} mb={2}>
                     <Typography variant="h6" fontWeight={700} display="flex" alignItems="center" gap={1}>
                       <CodeIcon color="primary" />
-                      Extracted JSON Data (Raw Data)
+                      Extracted JSON Data (Clean JSON)
                     </Typography>
                     <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
                       <Button

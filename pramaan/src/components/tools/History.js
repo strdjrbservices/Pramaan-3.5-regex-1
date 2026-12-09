@@ -206,7 +206,13 @@ const History = () => {
             reportData: reportData,
             validationLog: data.validation_log,
             fileName: data.file_name,
-            pdfFile: data.pdf_file
+            pdfFile: data.has_pdf_file ? `${API_BASE_URL}/api/get-report-file/${data.id}/pdf/` : data.pdf_file,
+            xmlFileUrl: data.has_xml_file ? `${API_BASE_URL}/api/get-report-file/${data.id}/xml/` : null,
+            xmlFileName: data.xml_file_name,
+            pdfFileName: data.pdf_file_name,
+            extractionSource: data.extraction_source,
+            rawText: data.raw_text,
+            formType: data.form_type,
           }
         });
       } else {
@@ -230,7 +236,9 @@ const History = () => {
         navigate('/extractor', {
           state: {
             reportData: reportData,
-            fileName: report.file_name
+            fileName: report.file_name,
+            extractionSource: report.extraction_source,
+            formType: report.form_type,
           }
         });
       } else {

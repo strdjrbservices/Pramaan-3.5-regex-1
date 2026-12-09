@@ -481,6 +481,17 @@ class SaveReportView(APIView):
 
             user_name = data.get('user_name')
             file_name = data.get('file_name')
+            form_type = data.get('form_type')
+            extraction_source = data.get('extraction_source')
+            raw_text = data.get('raw_text')
+
+            clean_json = data.get('clean_json')
+            if isinstance(clean_json, str):
+                try:
+                    clean_json = json.loads(clean_json)
+                except (ValueError, TypeError):
+                    pass
+
             validation_log = data.get('validation_log')
             if isinstance(validation_log, str):
                 try:
@@ -497,7 +508,7 @@ class SaveReportView(APIView):
                 report_data = data['data']
             else:
                 report_data = data.copy()
-                for key in ['user_name', 'file_name', 'validation_log', 'status', 'form_type']:
+                for key in ['user_name', 'file_name', 'validation_log', 'status', 'form_type', 'clean_json', 'raw_text', 'extraction_source']:
                     report_data.pop(key, None)
 
             if isinstance(report_data, str):
@@ -511,8 +522,8 @@ class SaveReportView(APIView):
                 if fallback_name and fallback_name != 'Active Document':
                     file_name = fallback_name
 
-            if 'form_type' in data and isinstance(report_data, dict) and 'form_type' not in report_data:
-                report_data['form_type'] = data['form_type']
+            if form_type and isinstance(report_data, dict) and 'form_type' not in report_data:
+                report_data['form_type'] = form_type
 
             if not report_data:
                 return Response(
@@ -520,18 +531,47 @@ class SaveReportView(APIView):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
+            pdf_upload = request.FILES.get('pdf_file')
+            xml_upload = request.FILES.get('xml_file')
+
             # 1. Primary Save to MongoDB
             saved_id = None
             try:
-                from .mongo_db import mongo_save_report
+                from .mongo_db import mongo_save_report, mongo_save_report_file
                 saved_doc = mongo_save_report(
                     report_data=report_data,
                     user_name=user_name,
                     file_name=file_name,
                     validation_log=validation_log,
-                    status=status_val
+                    status=status_val,
+                    clean_json=clean_json,
+                    raw_text=raw_text,
+                    extraction_source=extraction_source,
+                    form_type=form_type,
+                    has_xml_file=bool(xml_upload),
+                    has_pdf_file=bool(pdf_upload),
+                    xml_file_name=getattr(xml_upload, 'name', None) if xml_upload else None,
+                    pdf_file_name=getattr(pdf_upload, 'name', None) if pdf_upload else None,
                 )
                 saved_id = saved_doc.get("id")
+                if saved_id and xml_upload:
+                    xml_upload.seek(0)
+                    mongo_save_report_file(
+                        saved_id,
+                        'xml',
+                        xml_upload.read(),
+                        file_name=getattr(xml_upload, 'name', 'report.xml'),
+                        content_type=getattr(xml_upload, 'content_type', 'application/xml') or 'application/xml',
+                    )
+                if saved_id and pdf_upload:
+                    pdf_upload.seek(0)
+                    mongo_save_report_file(
+                        saved_id,
+                        'pdf',
+                        pdf_upload.read(),
+                        file_name=getattr(pdf_upload, 'name', 'report.pdf'),
+                        content_type=getattr(pdf_upload, 'content_type', 'application/pdf') or 'application/pdf',
+                    )
             except Exception as m_err:
                 logger.error(f"MongoDB save_report note: {m_err}")
 
@@ -640,6 +680,27 @@ class GetReportView(APIView):
             return Response(serializer.data, status=status.HTTP_200_OK)
         except AppraisalReport.DoesNotExist:
             return Response({"detail": "Report not found."}, status=status.HTTP_404_NOT_FOUND)
+
+class GetReportFileView(APIView):
+    """
+    API endpoint to stream the saved XML or PDF file for a report from MongoDB.
+    """
+    permission_classes = (AllowAny,)
+    authentication_classes = ()
+
+    def get(self, request, pk, file_kind, *args, **kwargs):
+        try:
+            from .mongo_db import mongo_get_report_file
+            file_info = mongo_get_report_file(pk, file_kind)
+            if not file_info:
+                return Response({"detail": "File not found."}, status=status.HTTP_404_NOT_FOUND)
+            resp = HttpResponse(file_info["file_bytes"], content_type=file_info["content_type"])
+            resp["Content-Disposition"] = f'inline; filename="{file_info["file_name"]}"'
+            return resp
+        except Exception as e:
+            logger.error(f"Error serving report file {pk}/{file_kind}: {e}")
+            return Response({"detail": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
 
 class DeleteReportView(APIView):
     """

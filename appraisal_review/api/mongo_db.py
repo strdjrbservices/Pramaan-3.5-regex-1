@@ -52,6 +52,66 @@ def get_mongo_db():
 def get_reports_collection():
     return get_mongo_db()["appraisal_reports"]
 
+def get_report_photos_collection():
+    return get_mongo_db()["appraisal_photos"]
+
+def get_report_files_collection():
+    return get_mongo_db()["appraisal_report_files"]
+
+
+def mongo_save_report_file(report_id, file_kind, file_bytes, file_name=None, content_type=None):
+    """
+    Stores an uploaded XML or PDF file in MongoDB ('appraisal_report_files'),
+    chunking into <= 8MB pieces so the 16MB BSON limit is never exceeded.
+    """
+    if not file_bytes:
+        return False
+    rid = str(report_id)
+    kind = str(file_kind).lower().strip()
+    col = get_report_files_collection()
+    col.delete_many({"report_id": rid, "file_kind": kind})
+
+    chunk_size = 8 * 1024 * 1024  # 8 MB per chunk
+    total_size = len(file_bytes)
+    num_chunks = max(1, (total_size + chunk_size - 1) // chunk_size)
+    docs = []
+    for idx in range(num_chunks):
+        chunk = file_bytes[idx * chunk_size:(idx + 1) * chunk_size]
+        docs.append({
+            "_id": f"{rid}:{kind}:{idx}",
+            "report_id": rid,
+            "file_kind": kind,
+            "chunk_idx": idx,
+            "total_chunks": num_chunks,
+            "file_name": file_name,
+            "content_type": content_type,
+            "size": total_size,
+            "data": chunk,
+            "created_at": datetime.now(timezone.utc),
+        })
+    col.insert_many(docs)
+    return True
+
+
+def mongo_get_report_file(report_id, file_kind):
+    """
+    Retrieves and reassembles a stored XML or PDF file from MongoDB.
+    Returns dict {file_bytes, file_name, content_type} or None.
+    """
+    rid = str(report_id)
+    kind = str(file_kind).lower().strip()
+    col = get_report_files_collection()
+    chunks = list(col.find({"report_id": rid, "file_kind": kind}).sort("chunk_idx", pymongo.ASCENDING))
+    if not chunks:
+        return None
+    file_bytes = b"".join(bytes(c.get("data", b"")) for c in chunks)
+    first = chunks[0]
+    return {
+        "file_bytes": file_bytes,
+        "file_name": first.get("file_name") or (f"report.{kind}"),
+        "content_type": first.get("content_type") or ("application/xml" if kind == "xml" else "application/pdf"),
+    }
+
 _reports_indexes_ensured = False
 
 def ensure_reports_indexes(col=None):
@@ -78,26 +138,107 @@ def get_users_collection():
 # Appraisal Reports Operations
 # ---------------------------------------------------------
 
-def mongo_save_report(report_data, user_name=None, file_name=None, validation_log=None, status="Completed", report_id=None):
+def mongo_save_report(
+    report_data,
+    user_name=None,
+    file_name=None,
+    validation_log=None,
+    status="Completed",
+    report_id=None,
+    clean_json=None,
+    raw_text=None,
+    extraction_source=None,
+    form_type=None,
+    has_xml_file=False,
+    has_pdf_file=False,
+    xml_file_name=None,
+    pdf_file_name=None,
+):
     """
-    Saves an appraisal report document into MongoDB.
-    Generates a UUID string ID if not provided.
+    Saves an appraisal report document into MongoDB (including clean JSON, raw/OCR text,
+    validation logs, and extracted photos/exhibits). If the payload exceeds 12MB, heavy
+    photo/exhibit blobs are automatically offloaded to 'appraisal_photos' so MongoDB's
+    16MB BSON limit is never exceeded.
     """
     rid = str(report_id) if report_id else str(uuid.uuid4())
     now = datetime.now(timezone.utc)
-    
+
+    # Build lightweight photos/OCR summary for fast querying
+    photos_list = []
+    if isinstance(report_data, dict):
+        photos_list = report_data.get("EXTRACTED_PHOTOS") or report_data.get("extracted_photos") or []
+    photos_summary = {
+        "count": len(photos_list) if isinstance(photos_list, list) else 0,
+        "categories": sorted({
+            str(p.get("category") or p.get("label") or "Uncategorized")
+            for p in photos_list if isinstance(p, dict)
+        }) if isinstance(photos_list, list) else [],
+    }
+
     doc = {
         "_id": rid,
         "id": rid,
         "user_name": user_name,
         "file_name": file_name,
+        "form_type": form_type or (report_data.get("form_type") or report_data.get("Form Type") if isinstance(report_data, dict) else None),
+        "extraction_source": extraction_source,
         "report_data": report_data,
+        "clean_json": clean_json,
+        "raw_text": raw_text,
         "validation_log": validation_log,
+        "photos_summary": photos_summary,
+        "photos_offloaded": False,
+        "has_xml_file": bool(has_xml_file),
+        "has_pdf_file": bool(has_pdf_file),
+        "xml_file_name": xml_file_name,
+        "pdf_file_name": pdf_file_name,
         "status": status or "Completed",
         "created_at": now,
         "updated_at": now,
     }
-    
+
+    # Check serialized size; offload heavy photo/map blobs if > 12MB
+    try:
+        est_size = len(json.dumps(doc, default=str).encode("utf-8"))
+    except Exception:
+        est_size = 0
+
+    photos_col = get_report_photos_collection()
+    photos_col.delete_many({"report_id": rid})
+
+    if est_size > 12 * 1024 * 1024 and isinstance(report_data, dict):
+        import copy
+        slim_report = copy.deepcopy(report_data)
+        offloaded_items = []
+
+        for p_key in ("EXTRACTED_PHOTOS", "extracted_photos"):
+            val = slim_report.pop(p_key, None)
+            if isinstance(val, list) and val:
+                for idx, item in enumerate(val):
+                    offloaded_items.append({
+                        "_id": f"{rid}:{p_key}:{idx}",
+                        "report_id": rid,
+                        "key": p_key,
+                        "idx": idx,
+                        "data": item,
+                    })
+
+        for m_key in ("MAP_EXHIBITS_ANALYSIS", "map_exhibits_analysis"):
+            val = slim_report.pop(m_key, None)
+            if val is not None:
+                offloaded_items.append({
+                    "_id": f"{rid}:{m_key}:0",
+                    "report_id": rid,
+                    "key": m_key,
+                    "idx": 0,
+                    "data": val,
+                })
+
+        if offloaded_items:
+            photos_col.insert_many(offloaded_items)
+            doc["report_data"] = slim_report
+            doc["photos_offloaded"] = True
+
     col = get_reports_collection()
     col.replace_one({"_id": rid}, doc, upsert=True)
     return doc
@@ -173,12 +314,37 @@ def mongo_get_report_by_id(report_id):
     else:
         created_at_str = str(created_at_val) if created_at_val else None
 
+    report_data = doc.get("report_data", {})
+    if doc.get("photos_offloaded") and isinstance(report_data, dict):
+        try:
+            photos_col = get_report_photos_collection()
+            offloaded = list(photos_col.find({"report_id": rid}).sort("idx", pymongo.ASCENDING))
+            grouped = {}
+            for item in offloaded:
+                k = item.get("key")
+                if k in ("EXTRACTED_PHOTOS", "extracted_photos"):
+                    grouped.setdefault(k, []).append(item.get("data"))
+                elif k:
+                    grouped[k] = item.get("data")
+            report_data = {**report_data, **grouped}
+        except Exception as re_err:
+            logger.warning(f"Failed to rehydrate offloaded photos for {rid}: {re_err}")
+
     return {
         "id": str(doc.get("id") or doc.get("_id")),
         "user_name": doc.get("user_name"),
         "file_name": doc.get("file_name"),
-        "report_data": doc.get("report_data", {}),
+        "form_type": doc.get("form_type"),
+        "extraction_source": doc.get("extraction_source"),
+        "report_data": report_data,
+        "clean_json": doc.get("clean_json"),
+        "raw_text": doc.get("raw_text"),
+        "photos_summary": doc.get("photos_summary"),
         "validation_log": doc.get("validation_log"),
+        "has_xml_file": bool(doc.get("has_xml_file")),
+        "has_pdf_file": bool(doc.get("has_pdf_file")),
+        "xml_file_name": doc.get("xml_file_name"),
+        "pdf_file_name": doc.get("pdf_file_name"),
         "created_at": created_at_str,
         "status": doc.get("status", "Completed")
     }
@@ -186,11 +352,16 @@ def mongo_get_report_by_id(report_id):
 
 def mongo_delete_report(report_id):
     """
-    Deletes report by ID. Returns True if deleted, False otherwise.
+    Deletes report by ID (and any offloaded photos/files). Returns True if deleted, False otherwise.
     """
     col = get_reports_collection()
     rid = str(report_id)
     res = col.delete_one({"$or": [{"_id": rid}, {"id": rid}]})
+    try:
+        get_report_photos_collection().delete_many({"report_id": rid})
+        get_report_files_collection().delete_many({"report_id": rid})
+    except Exception:
+        pass
     return res.deleted_count > 0
 
 

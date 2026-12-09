@@ -1329,26 +1329,166 @@ def extract_exposure_comment_from_doc(doc=None, full_doc_text=""):
         texts_to_check.append(full_doc_text)
 
     exp_patterns = [
-        re.compile(r'([^.?!;\n]*\b(?:reasonable\s+exposure\s+time\s+for\s+the\s+subject|exposure\s+marketing\s+time\s+for\s+the\s+subject|exposure\s+time\s+for\s+the\s+subject\s+property|estimated\s+exposure\s+time\s+is|opinion\s+of\s+exposure\s+time)\b[^.?!;\n]*[.?!]?)', re.IGNORECASE),
+        re.compile(r'([^.?!;\n]*\b(?:reasonable\s+exposure\s+time\s+for\s+the\s+subject|exposure\s+marketing\s+time\s+for\s+the\s+subject|exposure\s+time\s+for\s+the\s+subject\s+property|estimated\s+exposure\s+time\s+is|estimated\s+exposure\s+time\s+(?:needed|required)\s+[^.?!;\n]*?\bis\s+[^.?!;\n]+|opinion\s+of\s+exposure\s+time)\b[^.?!;\n]*[.?!]?)', re.IGNORECASE),
         re.compile(r'([^.?!;\n]*\b(?:market\s+value\s+stated\s+within\s+this\s+report\s+reflects\s+an\s+exposure\s+time)\b[^.?!;\n]*[.?!]?)', re.IGNORECASE),
         re.compile(r'([^.?!;\n]*\b(?:reasonable\s+exposure\s+time\s+(?:is|was|developed))\b[^.?!;\n]*[.?!]?)', re.IGNORECASE),
-        re.compile(r'([^.?!;\n]*\b(?:exposure\s+time\s+is\s+estimated\s+at|exposure\s+time\s+of\s+\d+)\b[^.?!;\n]*[.?!]?)', re.IGNORECASE),
+        re.compile(r'([^.?!;\n]*\b(?:exposure\s+time\s+is\s+estimated\s+at|exposure\s+time\s+of\s+\d+|exposure\s+time\b[^.?!;\n]{0,80}?\b\d+\s*(?:days?|months?|weeks?|years?))\b[^.?!;\n]*[.?!]?)', re.IGNORECASE),
     ]
+
+    _exp_skip = (
+        "allowed for exposure in the open market",
+        "appraisal and report identification",
+        "uspap defines exposure time",
+        "estimated length of time the property interest being appraised",
+        "retrospective opinion based on an analysis of past events",
+    )
 
     for txt in texts_to_check:
         norm = re.sub(r'[\r\n]+', ' ', txt)
-        for s in re.split(r'(?<=[.?!;])\s+', norm):
+        for s in re.split(r'(?:(?<=[.?!;])|(?<=[.?!;]")|(?<=[.?!;]\'))\s+', norm):
             s_clean = s.strip()
-            if "allowed for exposure in the open market" in s_clean.lower() or "appraisal and report identification" in s_clean.lower():
+            s_low = s_clean.lower()
+            if any(sk in s_low for sk in _exp_skip):
                 continue
             for pat in exp_patterns:
                 m = pat.search(s_clean)
                 if m:
                     res = m.group(1).strip()
-                    if len(res) > 10:
+                    if len(res) > 10 and not any(sk in res.lower() for sk in _exp_skip):
                         return res
 
     return "Not Present"
+
+
+def _extract_urar_addendum_field_from_text(full_text: str, field_patterns: List[str]) -> str:
+    """
+    Extracts fields from Supplemental Addendum bullet headers like:
+      '• URAR: Borrower\nEdwards, Selman and Greenidge Construction LLC'
+      '• URAR : Neighborhood - Description\nTHERE ARE NO APPARENT ADVERSE FACTORS...'
+    """
+    if not full_text:
+        return ""
+    for pat in field_patterns:
+        regex = re.compile(
+            rf'(?:^|[\r\n])\s*(?:[•\*\-]\s*)?URAR\s*:\s*{pat}\b[^\r\n]*[\r\n]+([\s\S]+?)(?=(?:[\r\n]\s*(?:[•\*\-]\s*)?URAR\s*:|[\r\n]{{2,}}\s*[A-Z][A-Z\s]{{3,}}:|$))',
+            re.IGNORECASE
+        )
+        m = regex.search(full_text)
+        if m:
+            val = re.sub(r'\s+', ' ', m.group(1)).strip(" \t\r\n•*-")
+            if val and not re.match(r'^(?:see\s+(?:addendum|attached|addenda)|n/?a|none)$', val, re.IGNORECASE):
+                return val
+    return ""
+
+
+def _extract_other_land_use_comment_from_text(full_text: str, other_percent: str = "") -> str:
+    if not full_text:
+        return ""
+    KEYWORDS = [
+        "vacant", "park", "parks", "playground", "playgrounds", "open space", "public",
+        "education", "commercial", "recreation", "church", "churches", "school", "schools",
+        "agricultural", "wooded", "golf course", "industrial", "light industrial", "heavy industrial",
+        "warehouse", "flood zone", "common area", "conservation", "greenbelt", "undeveloped",
+        "forest", "preserve", "civic", "government", "institutional", "railroad", "right of way",
+        "cemetery", "utilities", "water"
+    ]
+    specific_patterns = [
+        re.compile(r'(?:["\']?other["\']?\s+land\s+uses?\s*[:\-]\s*[\r\n]+[^\r\n]*?\bincludes?\s+)([^\.\n;\r]+)', re.IGNORECASE),
+        re.compile(r'(?:\bthe\s+["\']?other["\']?\s+land\s+uses?\b[^\.\n;\r]*?\b(?:is|are|includes?|consists\s+of)\s+)([^\.\n;\r]+)', re.IGNORECASE),
+        re.compile(r'(?:\b(?:\d{1,2}%|\d{1,2}\s*percent)\s*other\b[^\.\n;\r]*?(?:is\s+|are\s+|includes?\s+|consists\s+of\s+|[:\-])\s*)([^\.\n;\r]+)', re.IGNORECASE),
+        re.compile(r'(?:(?:\b["\']?other["\']?\s*(?:present\s+)?land\s*uses?\b|present\s+land\s+use\s+(?:for\s+)?other\b)[^\.\n;\r]*?(?:is\s+|are\s+|includes?\s+|consists\s+of\s+|[:\-])\s*)([^\.\n;\r]+)', re.IGNORECASE),
+        re.compile(r'(?:\bother\s+(?:land\s+uses?\s*)?(?:is|are|includes?|consists\s+of|[:\-])\s*)([^\.\n;\r]+)', re.IGNORECASE),
+    ]
+    for pat in specific_patterns:
+        for m in pat.finditer(full_text):
+            clean_cand = re.sub(r'^(?:is\s+|are\s+|includes?\s+|consists\s+of\s+|[:\-\s]+)+', '', m.group(1).strip(), flags=re.IGNORECASE).strip(" \t\r\n.,;:\"'-")
+            if not clean_cand or len(clean_cand) < 2 or len(clean_cand) > 150:
+                continue
+            cand_lower = clean_cand.lower()
+            if cand_lower in ["other", "see addendum", "see attached", "see addenda", "n/a", "none", "see narrative", "see comments", "unknown"]:
+                continue
+            if any(kw in cand_lower for kw in KEYWORDS) or "land use" in m.group(0).lower():
+                return clean_cand
+    return ""
+
+
+def _extract_nonconforming_rebuild_comment_from_text(full_text: str) -> str:
+    if not full_text:
+        return ""
+    kw_pattern = re.compile(
+        r'\b(?:re-?built|re-?build(?:ing)?|destroy(?:ed)?|destruct(?:ion)?|re-?mould(?:ed)?|re-?model(?:ed|ing)?|re-?construct(?:ed|ion)?|replac(?:e|ed|ing))\b',
+        re.IGNORECASE
+    )
+    candidates = []
+    paragraphs = [p.strip(" \t\r\n-•*\"'") for p in re.split(r'(?:[\r\n]\s*){2,}|(?=[\r\n]\s*-\s*[A-Z])', full_text) if p.strip(" \t\r\n-•*\"'")]
+    for p_clean in paragraphs:
+        p_norm = re.sub(r'\s+', ' ', p_clean).strip(" \t\r\n-•*\"'")
+        if 10 <= len(p_norm) <= 1200 and kw_pattern.search(p_norm):
+            p_lower = p_norm.lower()
+            score = 0
+            if any(term in p_lower for term in ["zoning", "nonconforming", "non-conforming", "non conforming", "grandfathered", "compliance"]):
+                score += 35
+            if "rebuilt" in p_lower or "rebuild" in p_lower:
+                score += 10
+            if "destroy" in p_lower or "destroyed" in p_lower:
+                score += 10
+            if "replace" in p_lower or "replaced" in p_lower:
+                score += 8
+            if len(p_norm) <= 600:
+                score += 10
+            candidates.append((score, p_norm))
+    if candidates:
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        return candidates[0][1]
+    m_rebuild = re.search(
+        r'([^.?!;\n\r]{0,100}\b(?:rebuilt|rebuild|rebuilding|destroy(?:ed)?|destruct(?:ion)?|remould(?:ed)?|remodel(?:ed|ing)?|reconstruct(?:ed|ion)?|replac(?:e|ed|ing))\b[^.?!;\n\r]{0,250}(?:[.?!]|$))',
+        full_text,
+        re.IGNORECASE
+    )
+    return m_rebuild.group(0).strip(" \t\r\n-•*\"'") if m_rebuild else ""
+
+
+def _extract_no_zoning_comment_from_text(full_text: str) -> str:
+    if not full_text:
+        return ""
+    m_hdr = re.search(
+        r'(?:SUBJECT\s+ZONING|ZONING\s+COMMENTS?)\s*:\s*[\r\n]*([^\r\n]+(?:\r?\n(?![A-Z][A-Z\s"\'/]{2,}:)[^\r\n]+)*)',
+        full_text,
+        re.IGNORECASE
+    )
+    if m_hdr:
+        cand = re.sub(r'\s+', ' ', m_hdr.group(1)).strip(" \t\r\n-•*")
+        if len(cand) > 10 and any(kw in cand.lower() for kw in ["not zoned", "no zoning", "unzoned", "no restrictions", "zoned", "rebuilt", "rebuild"]):
+            return cand
+    paragraphs = [re.sub(r'\s+', ' ', p).strip(" \t\r\n-•*") for p in re.split(r'(?:[\r\n]\s*){2,}', full_text) if p.strip()]
+    for p in paragraphs:
+        if 15 <= len(p) <= 800 and any(kw in p.lower() for kw in ["not zoned", "no zoning", "unzoned", "no zoning restrictions"]):
+            return p
+    return ""
+
+
+def _extract_highest_and_best_use_comment_from_text(full_text: str) -> str:
+    if not full_text:
+        return ""
+    m_hdr = re.search(
+        r'(?:^|[\r\n])\s*(?:[-•*]?\s*Highest\s+(?:and|&)\s+Best\s+Use(?:\s+Comments?)?\s*:\s*[\r\n]*)([^\r\n]+(?:\r?\n(?!(?:[-•*]?\s*[A-Z][A-Za-z\s&/]{2,}:|[\r\n]))[^\r\n]+)*)',
+        full_text,
+        re.IGNORECASE
+    )
+    if m_hdr:
+        cand = re.sub(r'\s+', ' ', m_hdr.group(1)).strip(" \t\r\n-•*")
+        if len(cand) > 15 and "is the highest and best use of subject property" not in cand.lower():
+            return cand
+    paragraphs = [re.sub(r'\s+', ' ', p).strip(" \t\r\n-•*") for p in re.split(r'(?:[\r\n]\s*){2,}|(?=[\r\n]\s*-\s*[A-Z])', full_text) if p.strip()]
+    for p in paragraphs:
+        pl = p.lower()
+        if 20 <= len(p) <= 1000 and ("highest and best use" in pl or "highest & best use" in pl) and any(
+            kw in pl for kw in ["legally permissible", "financially feasible", "maximally productive", "present use", "single-family", "current use"]
+        ):
+            cleaned = re.sub(r'^Highest\s+(?:and|&)\s+Best\s+Use(?:\s+Comments?)?\s*:\s*', '', p, flags=re.IGNORECASE).strip()
+            if len(cleaned) > 15:
+                return cleaned
+    return ""
 
 
 def extract_prior_service_comment_from_doc(doc=None, full_doc_text=""):
@@ -1399,7 +1539,7 @@ def extract_prior_service_comment_from_doc(doc=None, full_doc_text=""):
 
     for txt in texts_to_check:
         norm = re.sub(r'[\r\n]+', ' ', txt)
-        for s in re.split(r'(?<=[.?!;])\s+', norm):
+        for s in re.split(r'(?:(?<=[.?!;])|(?<=[.?!;]")|(?<=[.?!;]\'))\s+', norm):
             s_clean = s.strip()
             s_clean = re.sub(r'^[-\*\s\u2022]+\s*', '', s_clean)
             for pat in prior_patterns:
@@ -2402,12 +2542,19 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     subject["FHA Case #"] = fha_val
     subject["FHA Case Number"] = fha_val
 
+    _placeholder_p1 = re.compile(r'^(?:see\s+(?:addendum|attached|addenda|additional\s+comments?|text|comments?)|please\s+see\s+additional\s+comments?|refer\s+to|n/?a|none|\*+)$', re.IGNORECASE)
+
     val_borrower = get_val(50, y_borrower - 4, 220, y_borrower + 10)
-    subject["Borrower"] = re.sub(r'^(?:Borrower\s*[:\-]*\s*)', '', val_borrower, flags=re.IGNORECASE).strip()
+    borr_clean = re.sub(r'^(?:Borrower\s*[:\-]*\s*)', '', val_borrower, flags=re.IGNORECASE).strip()
+    if (not borr_clean or _placeholder_p1.match(borr_clean)) and full_doc_text:
+        borr_clean = _extract_urar_addendum_field_from_text(full_doc_text, [r'Borrower']) or borr_clean
+    subject["Borrower"] = borr_clean
     
     val_owner = get_val(210, y_borrower - 4, 460, y_borrower + 10)
     val_owner = re.sub(r'^(?:Owner\s*of\s*Public\s*Record\s*[:\-]*\s*)', '', val_owner, flags=re.IGNORECASE)
     val_owner = re.sub(r'(?:\s+County.*)$', '', val_owner, flags=re.IGNORECASE).strip()
+    if (not val_owner or _placeholder_p1.match(val_owner)) and full_doc_text:
+        val_owner = _extract_urar_addendum_field_from_text(full_doc_text, [r'Current\s+Owner', r'Owner\s+of\s+Public\s+Record']) or val_owner
     subject["Owner of Public Record"] = val_owner
     
     val_county = get_val(450, y_borrower - 4, 580, y_borrower + 10)
@@ -2981,13 +3128,22 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     val_oth = get_val(540, y_bound + 11, 580, y_bound + 23, strip_labels=False).replace("%", "").strip()
     neighborhood["Other"] = f"{val_oth}%" if val_oth else ""
     val_oth_desc = get_val(510, y_bound + 23, 580, y_bound + 35, strip_labels=True)
+    if (not val_oth_desc or val_oth_desc.strip().lower() in ["other", "see addendum", "see attached", "see addenda", "n/a", "none", "see narrative", "see comments", "unknown"] or _placeholder_p1.match(val_oth_desc.strip())) and full_doc_text:
+        ext_oth = _extract_other_land_use_comment_from_text(full_doc_text, val_oth)
+        if ext_oth:
+            val_oth_desc = ext_oth
     neighborhood["Present Land Use for other"] = val_oth_desc
 
     raw_bound = get_val(28, y_bound - 4, 415, y_desc - 2, strip_labels=True)
     neighborhood["Neighborhood Boundaries"] = re.sub(r'^(?:Neighborhood\s+)?Boundaries\s*', '', raw_bound, flags=re.IGNORECASE).strip()
 
     raw_desc = get_val(28, y_desc - 4, 580, y_mc - 2, strip_labels=True)
-    neighborhood["Neighborhood Description"] = re.sub(r'^(?:Neighborhood\s+)?Description\s*', '', raw_desc, flags=re.IGNORECASE).strip()
+    nb_desc_clean = re.sub(r'^(?:Neighborhood\s+)?Description\s*', '', raw_desc, flags=re.IGNORECASE).strip()
+    if (not nb_desc_clean or _placeholder_p1.match(nb_desc_clean) or "see additional comments" in nb_desc_clean.lower() or "see addendum" in nb_desc_clean.lower()) and full_doc_text:
+        ext_nb_desc = _extract_urar_addendum_field_from_text(full_doc_text, [r'Neighborhood\s*[-–:]\s*Description', r'Neighborhood\s+Description'])
+        if ext_nb_desc:
+            nb_desc_clean = ext_nb_desc
+    neighborhood["Neighborhood Description"] = nb_desc_clean
 
     # 1. Improvements Section Top Discovery (General Description header row)
     gen_words = [w for w in words if ('general' in w['text'].lower() or 'foundation' in w['text'].lower() or w['text'].lower() == 'units') and 400 <= w['top'] <= 700 and w['x0'] < 160]
@@ -3110,16 +3266,17 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     site["Zoning Compliance"] = zcomp_choice or ""
     is_nc = "nonconforming" in (zcomp_choice or "").lower() or "grandfathered" in (zcomp_choice or "").lower()
     if is_nc:
-        m_rebuild = re.search(
-            r'([^.?!;\n\r]{0,100}\b(?:rebuilt|rebuild|rebuilding|destroy(?:ed)?|destruct(?:ion)?|remould(?:ed)?|remodel(?:ed|ing)?|reconstruct(?:ed|ion)?)\b[^.?!;\n\r]{0,250}(?:[.?!]|$))',
-            txt,
-            re.IGNORECASE
-        )
-        nc_comment = m_rebuild.group(0).strip(" \t\r\n-•*\"'") if m_rebuild else ""
+        nc_comment = _extract_nonconforming_rebuild_comment_from_text(full_doc_text or txt)
         site["Legal Nonconforming (Grandfathered Use) comment"] = nc_comment
         site["Legal Nonconforming comment"] = nc_comment
         site["Nonconforming comment"] = nc_comment
         site["Zoning Compliance comment"] = nc_comment
+
+    is_no_zoning = "no zoning" in (zcomp_choice or "").lower() or not zcomp_choice
+    if is_no_zoning:
+        nz_comment = _extract_no_zoning_comment_from_text(full_doc_text or txt)
+        if nz_comment:
+            site["No Zoning comment"] = nz_comment
 
     # Highest & Best Use
     hbu_opts = [("Yes", ["Yes"], (405, 445)), ("No", ["No"], (445, 485))]
@@ -3131,6 +3288,12 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
         site["Is the highest and best use of subject property as improved (or as proposed per plans and specifications) the present use?"] = hbu_choice
     else:
         site["Is the highest and best use of subject property as improved (or as proposed per plans and specifications) the present use?"] = hbu_desc if hbu_desc else ""
+
+    hbu_comment = _extract_highest_and_best_use_comment_from_text(full_doc_text or txt)
+    if hbu_comment:
+        site["Highest and Best Use Comment"] = hbu_comment
+        site["Highest and Best Use Commentary"] = hbu_comment
+        site["Highest & Best Use Comment"] = hbu_comment
 
     # Utilities Row 1 (Electricity, Water, Street)
     elec_choice = extract_choice_from_row(words, y_util_r1, [("Public", ["Public"], (60, 130)), ("Other", ["Other"], (130, 175))], 50, 220, default_val="", page=page, fitz_page=fitz_page)

@@ -108,6 +108,19 @@ export const GridInfoCard = ({ id, title, fields, data, cardClass = 'bg-secondar
 
       }
 
+      const hbuCommentVal = data?.['Highest and Best Use Comment']
+        ?? data?.['Highest and Best Use Commentary']
+        ?? data?.['Highest & Best Use Comment']
+        ?? data?.SITE?.['Highest and Best Use Comment']
+        ?? allData?.SITE?.['Highest and Best Use Comment'];
+      if (hbuCommentVal && String(hbuCommentVal).trim() !== '' && !dynamicFields.includes('Highest and Best Use Comment')) {
+        const hbuField = 'Is the highest and best use of subject property as improved (or as proposed per plans and specifications) the present use?';
+        const hbuIdx = dynamicFields.indexOf(hbuField);
+        if (hbuIdx !== -1) {
+          dynamicFields.splice(hbuIdx + 1, 0, 'Highest and Best Use Comment');
+        }
+      }
+
     }
 
 

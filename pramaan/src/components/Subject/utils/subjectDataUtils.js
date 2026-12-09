@@ -436,6 +436,7 @@ export const normalizeFullFileData = (raw) => {
 
 export const getCleanDisplayJson = (data) => {
   if (!data || typeof data !== 'object') return {};
+
   const excludedGridKeys = new Set([
     'Sale Price', 'Proximity to Subject', 'Proximity to Subject comment', 'Sale Price/Gross Liv. Area', 'Sale Price/Gross Bldg. Area',
     'Gross Monthly Rent', 'Gross Rent Multiplier', 'Price Per Unit', 'Price Per Room', 'Price Per Bedroom',
@@ -450,65 +451,146 @@ export const getCleanDisplayJson = (data) => {
     'Porch/Patio/Deck Adjustment', 'Net Adjustment (Total)', 'Net Adj. (total)', 'Adjusted Sale Price'
   ]);
 
-  if (data.clean_data && typeof data.clean_data === 'object' && Object.keys(data.clean_data).length > 0) {
-    const cd = { ...data.clean_data };
-    if (cd.Subject && typeof cd.Subject === 'object') {
-      const cleanSubj = {};
-      Object.keys(cd.Subject).forEach(k => {
-        if (!excludedGridKeys.has(k)) {
-          cleanSubj[k] = cd.Subject[k];
-        }
-      });
-      cd.Subject = cleanSubj;
-    }
-    return cd;
-  }
-  const clean = {};
-  const formType = data['Form Type'] || data.formType || data['From Type'] || data.selectedFormType;
-  if (formType) clean['Form Type'] = formType;
+  const ignoredInternalKeys = new Set([
+    'clean_data', 'raw', 'raw_data', 'extracted_photos', 'map_images', 'sketch_images',
+    'sales_grid_custom_rows', 'has_1004mc', 'has_uspap_identification', 'has_invoice',
+    'has_uad_pages', 'uad_pages', 'uad_details', 'limiting_conditions_pages',
+    'limiting_conditions_presence', 'certification_pages', 'certification_presence',
+    'From Type', 'image_b64', 'b64', 'base64', 'dataUrl', 'preview', 'thumbnail'
+  ]);
 
-  // 2. Subject Section (strictly Page 1 property identification & assignment info)
-  const rawSubj = data.Subject || data.SUBJECT || {};
-  if (rawSubj && typeof rawSubj === 'object' && Object.keys(rawSubj).length > 0) {
-    const cleanSubj = {};
-    Object.keys(rawSubj).forEach(k => {
-      if (!excludedGridKeys.has(k)) {
-        cleanSubj[k] = rawSubj[k];
+  const synonymGroups = [
+    ['Exposure comment', 'Exposure Comment', 'Reasonable Exposure Time', 'Reasonable Exposure Time Comment'],
+    ['Prior service comment', 'Prior Service Comment'],
+    ['Legal Nonconforming (Grandfathered Use) comment', 'Legal Nonconforming comment', 'Nonconforming comment', 'Zoning Compliance comment'],
+    ['Highest and Best Use Comment', 'Highest and Best Use Commentary', 'Highest & Best Use Comment'],
+    ['FHA Case No.', 'FHA Case #', 'FHA Case Number'],
+    ['Unit Number', 'Unit'],
+    ['Project Name and Phase', 'Project Name', 'Phase'],
+    ['HOA (per month)', 'HOA(per month)'],
+    ['HOA (per year)', 'HOA(per year)'],
+    ['Water heater double-strapped comment', 'Water Heater Double-Strapped Comment', 'Water Heater Double Strapped Comment'],
+    ['Is the highest and best use of subject property as improved (or as proposed per plans and specifications) the present use?', 'Highest & Best Use'],
+    ['Condominium Housing Price High', 'Housing Price High'],
+    ['Condominium Housing Price Low', 'Housing Price Low'],
+    ['Condominium Housing Price Pred', 'Housing Price Pred'],
+    ['Condominium Housing Age High', 'Housing Age High'],
+    ['Condominium Housing Age Low', 'Housing Age Low'],
+    ['Condominium Housing Age Pred', 'Housing Age Pred'],
+    ['USPAP Reporting Option', 'USPAP Reporting Options', 'This report was prepared under the following USPAP reporting option:'],
+    ['Comments on Appraisal and Report Identification', 'Restricted Appraisal Report Comment'],
+    ['Data Source(s)', 'Data Source(s) (Contract)'],
+    ['Retailer\'s Name (New Construction)', 'Retailer\'s Name', 'Retailer Name'],
+  ];
+
+  const isBase64OrBlob = (val) => {
+    if (typeof val !== 'string') return false;
+    if (val.startsWith('data:image/')) return true;
+    if (val.length > 1000 && /^[A-Za-z0-9+/=\s]+$/.test(val.slice(0, 200))) return true;
+    return false;
+  };
+
+  const cleanObject = (obj, extraExcluded = null) => {
+    if (obj === null || obj === undefined) return undefined;
+    if (typeof obj === 'string') {
+      const trimmed = obj.trim();
+      if (!trimmed || isBase64OrBlob(trimmed)) return undefined;
+      return trimmed;
+    }
+    if (typeof obj !== 'object') return obj;
+    if (Array.isArray(obj)) {
+      const cleanedArr = obj.map(item => cleanObject(item)).filter(item => item !== undefined);
+      return cleanedArr.length > 0 ? cleanedArr : undefined;
+    }
+
+    const rawEntries = [];
+    Object.entries(obj).forEach(([k, v]) => {
+      if (ignoredInternalKeys.has(k)) return;
+      if (extraExcluded && extraExcluded.has(k)) return;
+      const cleanedVal = cleanObject(v);
+      if (cleanedVal !== undefined) {
+        rawEntries.push([k, cleanedVal]);
       }
     });
-    clean['Subject'] = cleanSubj;
-  }
 
-  // 3. Contract Section
-  const contractObj = data.CONTRACT || data.Contract || {};
-  if (contractObj && typeof contractObj === 'object' && Object.keys(contractObj).length > 0) {
-    clean['Contract'] = contractObj;
-  }
+    if (rawEntries.length === 0) return undefined;
 
-  // 4. Neighborhood Section
-  const neighborhoodObj = data.NEIGHBORHOOD || data.Neighborhood || {};
-  if (neighborhoodObj && typeof neighborhoodObj === 'object' && Object.keys(neighborhoodObj).length > 0) {
-    clean['Neighborhood'] = neighborhoodObj;
-  }
+    // Deduplicate case/punctuation variants (prefer mixed-case over ALL CAPS)
+    const normMap = new Map();
+    rawEntries.forEach(([k, v]) => {
+      const normKey = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (!normMap.has(normKey)) {
+        normMap.set(normKey, [k, v]);
+      } else {
+        const [existingKey, existingVal] = normMap.get(normKey);
+        const existingIsAllCaps = existingKey === existingKey.toUpperCase();
+        const currentIsAllCaps = k === k.toUpperCase();
+        if (existingIsAllCaps && !currentIsAllCaps && JSON.stringify(existingVal) === JSON.stringify(v)) {
+          normMap.set(normKey, [k, v]);
+        }
+      }
+    });
 
-  // 5. Site Section
-  const siteObj = data.SITE || data.Site || {};
-  if (siteObj && typeof siteObj === 'object' && Object.keys(siteObj).length > 0) {
-    clean['Site'] = siteObj;
-  }
+    const deduped = {};
+    normMap.forEach(([k, v]) => {
+      deduped[k] = v;
+    });
 
-  // 6. Improvements Section
-  const improvementsObj = data.IMPROVEMENTS || data.Improvements || {};
-  if (improvementsObj && typeof improvementsObj === 'object' && Object.keys(improvementsObj).length > 0) {
-    clean['Improvements'] = improvementsObj;
-  }
+    // Deduplicate known synonym groups when values are identical
+    synonymGroups.forEach(group => {
+      const present = group.filter(k => deduped[k] !== undefined);
+      if (present.length > 1) {
+        const canonical = present[0];
+        const canonicalStr = JSON.stringify(deduped[canonical]);
+        for (let i = 1; i < present.length; i++) {
+          if (JSON.stringify(deduped[present[i]]) === canonicalStr) {
+            delete deduped[present[i]];
+          }
+        }
+      }
+    });
 
-  // 7. Sales Grid Section (Page 2 comparison grid: Subject column and Comps 1..N)
-  const salesGridSource = data.clean_data?.['Sales Grid'] || data.clean_data?.['Sales Comparison'] || data['Sales Grid'] || data.SALES_GRID || data.SALES_COMPARISON || data['Sales Comparison'] || {};
+    return Object.keys(deduped).length > 0 ? deduped : undefined;
+  };
+
+  const cd = (data.clean_data && typeof data.clean_data === 'object') ? data.clean_data : {};
+  const clean = {};
+
+  const formType = cd['Form Type'] || data['Form Type'] || data.formType || data['From Type'] || data.selectedFormType;
+  if (formType) clean['Form Type'] = formType;
+
+  // 1. Subject Section
+  const rawSubj = { ...(data.SUBJECT || {}), ...(data.Subject || {}), ...(cd.Subject || {}) };
+  const cleanSubj = cleanObject(rawSubj, excludedGridKeys);
+  if (cleanSubj) clean['Subject'] = cleanSubj;
+
+  // 2. Contract Section
+  const rawContract = { ...(data.CONTRACT || {}), ...(data.Contract || {}), ...(cd.Contract || {}) };
+  const cleanContract = cleanObject(rawContract);
+  if (cleanContract) clean['Contract'] = cleanContract;
+
+  // 3. Neighborhood Section
+  const rawNeighborhood = { ...(data.NEIGHBORHOOD || {}), ...(data.Neighborhood || {}), ...(cd.NEIGHBORHOOD || {}), ...(cd.Neighborhood || {}) };
+  const cleanNeighborhood = cleanObject(rawNeighborhood);
+  if (cleanNeighborhood) clean['Neighborhood'] = cleanNeighborhood;
+
+  // 4. Site Section
+  const rawSite = { ...(data.SITE || {}), ...(data.Site || {}), ...(cd.SITE || {}), ...(cd.Site || {}) };
+  const cleanSite = cleanObject(rawSite);
+  if (cleanSite) clean['Site'] = cleanSite;
+
+  // 5. Improvements Section
+  const rawImp = { ...(data.IMPROVEMENTS || {}), ...(data.Improvements || {}), ...(cd.Improvements || {}) };
+  const cleanImp = cleanObject(rawImp);
+  if (cleanImp) clean['Improvements'] = cleanImp;
+
+  // 6. Sales Grid Section
+  const salesGridSource = cd['Sales Grid'] || cd['Sales Comparison'] || data['Sales Grid'] || data.SALES_GRID || data.SALES_COMPARISON || data['Sales Comparison'] || {};
   if (salesGridSource && typeof salesGridSource === 'object') {
     const cleanSalesGrid = {};
     if (salesGridSource['Subject'] && typeof salesGridSource['Subject'] === 'object') {
-      cleanSalesGrid['Subject'] = salesGridSource['Subject'];
+      const sgSubj = cleanObject(salesGridSource['Subject']);
+      if (sgSubj) cleanSalesGrid['Subject'] = sgSubj;
     }
     const compMap = new Map();
     Object.keys(salesGridSource).forEach(k => {
@@ -530,42 +612,47 @@ export const getCleanDisplayJson = (data) => {
       }
     }
     Array.from(compMap.keys()).sort((a, b) => a - b).forEach(num => {
-      cleanSalesGrid['Comparable Sale ' + num] = compMap.get(num);
+      const cleanedComp = cleanObject(compMap.get(num));
+      if (cleanedComp) cleanSalesGrid['Comparable Sale ' + num] = cleanedComp;
     });
     if (Object.keys(cleanSalesGrid).length > 0) {
       clean['Sales Grid'] = cleanSalesGrid;
     }
   }
 
-  // 8. Reconciliation
-  const reconciliationObj = data.RECONCILIATION || data.Reconciliation || {};
-  if (reconciliationObj && typeof reconciliationObj === 'object' && Object.keys(reconciliationObj).length > 0) {
-    clean['Reconciliation'] = reconciliationObj;
-  }
+  // 7. Reconciliation & remaining canonical sections
   const sectionPairs = [
-    ['COST_APPROACH', 'Cost Approach'],
-    ['INCOME_APPROACH', 'Income Approach'],
-    ['PUD_INFO', 'PUD Information'],
-    ['PROJECT_INFO', 'Project Information'],
-    ['PROJECT_ANALYSIS', 'Project Analysis'],
-    ['PROJECT_SITE', 'Project Site'],
-    ['UNIT_DESCRIPTIONS', 'Unit Descriptions'],
-    ['PRIOR_SALE_HISTORY', 'Prior Sale History'],
-    ['MARKET_CONDITIONS', 'Market Conditions Addendum'],
-    ['CONDO_COOP_PROJECTS', 'Condo / Coop Projects'],
-    ['CONDO_FORECLOSURE', 'Condo Foreclosure'],
-    ['SUBJECT_RENT_SCHEDULE', 'Subject Rent Schedule'],
-    ['COMPARABLE_RENTAL_DATA', 'Comparable Rental Data'],
-    ['CERTIFICATION', 'Certification'],
-    ['USPAP_IDENTIFICATION', 'USPAP / Report Identification'],
+    [['RECONCILIATION', 'Reconciliation'], 'Reconciliation'],
+    [['COST_APPROACH', 'Cost Approach'], 'Cost Approach'],
+    [['INCOME_APPROACH', 'Income Approach'], 'Income Approach'],
+    [['PUD_INFO', 'PUD Information'], 'PUD Information'],
+    [['PROJECT_INFO', 'Project Information'], 'Project Information'],
+    [['PROJECT_ANALYSIS', 'Project Analysis'], 'Project Analysis'],
+    [['UNIT_DESCRIPTIONS', 'Unit Descriptions'], 'Unit Descriptions'],
+    [['PRIOR_SALE_HISTORY', 'Prior Sale History'], 'Prior Sale History'],
+    [['MARKET_CONDITIONS', 'Market Conditions Addendum', 'Market Conditions'], 'Market Conditions Addendum'],
+    [['CONDO_COOP_PROJECTS', 'Condo / Coop Projects'], 'Condo / Coop Projects'],
+    [['CONDO_FORECLOSURE', 'Condo Foreclosure'], 'Condo Foreclosure'],
+    [['SUBJECT_RENT_SCHEDULE', 'Subject Rent Schedule'], 'Subject Rent Schedule'],
+    [['COMPARABLE_RENTAL_DATA', 'Comparable Rental Data'], 'Comparable Rental Data'],
+    [['Comparable Rent Schedule Reconciliation'], 'Comparable Rent Schedule Reconciliation'],
+    [['CERTIFICATION', 'Certification'], 'Certification'],
+    [['USPAP_IDENTIFICATION', 'USPAP / Report Identification'], 'USPAP / Report Identification'],
   ];
-  sectionPairs.forEach(([secKey, label]) => {
-    const obj = data[secKey] || data[label] || {};
-    if (obj && typeof obj === 'object' && Object.keys(obj).length > 0 && Object.values(obj).some(v => v !== '' && v !== null && v !== undefined)) {
-      clean[label] = obj;
+
+  sectionPairs.forEach(([keys, label]) => {
+    const merged = {};
+    keys.forEach(k => {
+      if (data[k] && typeof data[k] === 'object' && !Array.isArray(data[k])) Object.assign(merged, data[k]);
+      if (cd[k] && typeof cd[k] === 'object' && !Array.isArray(cd[k])) Object.assign(merged, cd[k]);
+    });
+    const cleanedSec = cleanObject(merged);
+    if (cleanedSec) {
+      clean[label] = cleanedSec;
     }
   });
+
   if (Object.keys(clean).length > 1) return clean;
-  return data;
+  return cleanObject(data) || {};
 };
 
