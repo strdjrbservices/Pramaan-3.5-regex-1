@@ -3846,8 +3846,8 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     for u_idx in range(1, 5):
         y_u = None
         for idx_w, w in enumerate(words):
-            if w[4] == "contains:" and idx_w >= 3 and words[idx_w - 3][4] == "Unit" and words[idx_w - 2][4] == "#" and words[idx_w - 1][4] == str(u_idx):
-                y_u = w[1]
+            if w.get("text") == "contains:" and idx_w >= 3 and words[idx_w - 3].get("text") == "Unit" and words[idx_w - 2].get("text") == "#" and words[idx_w - 1].get("text") == str(u_idx):
+                y_u = w.get("top")
                 break
         if y_u is not None:
             u_rooms = get_val(90, y_u - 4, 126, y_u + 5, strip_labels=True)
@@ -6869,7 +6869,7 @@ def extract_photos_and_captions(doc, pdf_path=None, pages_text: Optional[List[st
                 elif "COMPARABLE" in header_text or "LISTING" in header_text:
                     category = "Comparable"
 
-                pix = page.get_pixmap(clip=bbox, dpi=120)
+                pix = page.get_pixmap(clip=bbox, dpi=90)
 
                 photo_item = {
                     "page": page_idx + 1,
@@ -6879,8 +6879,9 @@ def extract_photos_and_captions(doc, pdf_path=None, pages_text: Optional[List[st
                     "width": round(bbox.width, 1),
                     "height": round(bbox.height, 1),
                     "rect": [round(bbox.x0, 1), round(bbox.y0, 1), round(bbox.x1, 1), round(bbox.y1, 1)],
-                    "base64_preview": ""
+                    "base64_preview": _encode_pixmap_jpeg_b64(pix)
                 }
+                pix = None
                 mand_check = classify_subject_view_label(caption_clean, page_context=header_text)
                 if mand_check:
                     photo_item["view_type"] = mand_check[0]
@@ -6889,7 +6890,6 @@ def extract_photos_and_captions(doc, pdf_path=None, pages_text: Optional[List[st
                 if comp_details:
                     photo_item["comp_details"] = comp_details
                 photos.append(photo_item)
-                pending_previews.append((photo_item, pix))
 
             continue
 
@@ -6972,7 +6972,7 @@ def extract_photos_and_captions(doc, pdf_path=None, pages_text: Optional[List[st
                 else:
                     caption = cap_text.split("\n")[0].strip()
 
-                pix = page.get_pixmap(clip=slot["box"], dpi=120)
+                pix = page.get_pixmap(clip=slot["box"], dpi=90)
                 photo_item = {
                     "page": page_idx + 1,
                     "category": category,
@@ -6981,12 +6981,12 @@ def extract_photos_and_captions(doc, pdf_path=None, pages_text: Optional[List[st
                     "width": round(slot["box"].width, 1),
                     "height": round(slot["box"].height, 1),
                     "rect": [round(slot["box"].x0, 1), round(slot["box"].y0, 1), round(slot["box"].x1, 1), round(slot["box"].y1, 1)],
-                    "base64_preview": ""
+                    "base64_preview": _encode_pixmap_jpeg_b64(pix)
                 }
+                pix = None
                 if comp_details:
                     photo_item["comp_details"] = comp_details
                 photos.append(photo_item)
-                pending_previews.append((photo_item, pix))
 
         elif is_6_photo:
             slots = [
@@ -7702,20 +7702,180 @@ def detect_form_pages(doc) -> Dict[str, Any]:
             if indices["comps_4_6"] is None:
                 indices["comps_4_6"] = idx
 
-    # Fallback to standard 0, 1, 2 if not found
-    if indices["form_p1"] is None:
-        indices["form_p1"] = 0
-    if indices["form_p2"] is None:
-        indices["form_p2"] = 1 if len(doc) > 1 else 0
-    if indices["form_p3"] is None:
-        if indices["form_p2"] is not None and (indices["form_p2"] + 1) < len(doc):
-            indices["form_p3"] = indices["form_p2"] + 1
-        elif len(doc) > 2:
-            indices["form_p3"] = 2
-        else:
-            indices["form_p3"] = None
+    indices["has_explicit_form_p1"] = indices["form_p1"] is not None
+    indices["has_explicit_form_p2"] = indices["form_p2"] is not None
+
+    # Fallback to standard 0, 1, 2 only when not a standalone Form 1007 PDF
+    is_standalone_1007_pdf = bool(indices.get("rent_schedule_pages")) and not indices["has_explicit_form_p1"] and not indices["has_explicit_form_p2"]
+    if not is_standalone_1007_pdf:
+        if indices["form_p1"] is None:
+            indices["form_p1"] = 0
+        if indices["form_p2"] is None:
+            indices["form_p2"] = 1 if len(doc) > 1 else 0
+        if indices["form_p3"] is None:
+            if indices["form_p2"] is not None and (indices["form_p2"] + 1) < len(doc):
+                indices["form_p3"] = indices["form_p2"] + 1
+            elif len(doc) > 2:
+                indices["form_p3"] = 2
+            else:
+                indices["form_p3"] = None
 
     return indices
+
+
+def _extract_standalone_1007_metadata(doc, rent_pages: List[int], full_doc_text: str) -> Dict[str, Any]:
+    """
+    Extracts Subject, Cover/Addendum, and Appraiser Certification metadata
+    from standalone Form 1007 PDFs (e.g. Form 1007M + TADD + Rental Photo Page).
+    """
+    subj_meta: Dict[str, str] = {}
+    cert_meta: Dict[str, str] = {}
+    if not doc:
+        return {"Subject": subj_meta, "CERTIFICATION": cert_meta}
+
+    # 1. Cover Page ('LOCATED AT:', 'FOR:', 'BY:')
+    p0_txt = doc[0].get_text("text") or "" if len(doc) > 0 else ""
+    if "LOCATED AT" in p0_txt.upper() or "APPRAISAL OF REAL PROPERTY" in p0_txt.upper():
+        m_loc = re.search(r'LOCATED\s+AT\s*:\s*\n([\s\S]+?)(?=\n\s*(?:FOR|AS\s+OF|BY)\s*:|$)', p0_txt, re.I)
+        if m_loc:
+            loc_lines = [ln.strip() for ln in m_loc.group(1).splitlines() if ln.strip()]
+            if loc_lines:
+                subj_meta.setdefault("Property Address", loc_lines[0])
+                m_csz = re.search(r'^([^,\n]+),\s*([A-Z]{2})\s+(\d{5}(?:-\d{4})?)$', loc_lines[-1])
+                if m_csz:
+                    subj_meta.setdefault("City", m_csz.group(1).strip())
+                    subj_meta.setdefault("State", m_csz.group(2).strip())
+                    subj_meta.setdefault("Zip Code", m_csz.group(3).strip())
+                subj_meta.setdefault("Full Address", ", ".join(loc_lines))
+        m_for = re.search(r'FOR\s*:\s*\n([\s\S]+?)(?=\n\s*(?:AS\s+OF|BY)\s*:|$)', p0_txt, re.I)
+        if m_for:
+            for_lines = [ln.strip() for ln in m_for.group(1).splitlines() if ln.strip()]
+            if for_lines:
+                subj_meta.setdefault("Lender/Client", for_lines[0])
+                if len(for_lines) > 1:
+                    subj_meta.setdefault("Address (Lender/Client)", ", ".join(for_lines[1:]))
+        m_by = re.search(r'BY\s*:\s*\n([^\n]+)', p0_txt, re.I)
+        if m_by:
+            cert_meta.setdefault("Name", m_by.group(1).strip())
+
+    # 2. Header strip on Addendum / Photo / Map pages (Borrower, Property Address, City, County, State, Zip Code, Lender/Client, File No.)
+    for page in doc:
+        words = page.get_text("words") or []
+        if not words:
+            continue
+        has_borr = any(w[4].rstrip(":") == "Borrower" and w[0] < 100 and w[1] < 120 for w in words)
+        has_prop = any(w[4] == "Address" and w[0] < 130 and w[1] < 120 for w in words)
+        if not (has_borr and has_prop):
+            continue
+
+        def _row_text(y_target: float, x0: float, x1: float) -> str:
+            ws = [
+                w for w in words
+                if x0 <= ((w[0] + w[2]) / 2.0) <= x1 and abs(((w[1] + w[3]) / 2.0) - y_target) <= 5.0
+            ]
+            ws.sort(key=lambda w: w[0])
+            return " ".join(w[4] for w in ws).strip()
+
+        borr_w = next((w for w in words if w[4].rstrip(":") == "Borrower" and w[0] < 100 and w[1] < 120), None)
+        prop_w = next((w for w in words if w[4] == "Property" and w[0] < 100 and w[1] < 120), None)
+        city_w = next((w for w in words if w[4] == "City" and w[0] < 100 and w[1] < 120), None)
+        lender_w = next((w for w in words if w[4].startswith("Lender") and w[0] < 100 and w[1] < 120), None)
+
+        if borr_w:
+            y_b = (borr_w[1] + borr_w[3]) / 2.0
+            b_val = _row_text(y_b, 95, 420)
+            if b_val:
+                subj_meta["Borrower"] = b_val
+        if prop_w:
+            y_p = (prop_w[1] + prop_w[3]) / 2.0
+            p_val = _row_text(y_p, 95, 420)
+            if p_val:
+                subj_meta["Property Address"] = p_val
+        if city_w:
+            y_c = (city_w[1] + city_w[3]) / 2.0
+            county_lbl = next((w for w in words if w[4] == "County" and abs(((w[1] + w[3]) / 2.0) - y_c) <= 5.0), None)
+            state_lbl = next((w for w in words if w[4] == "State" and abs(((w[1] + w[3]) / 2.0) - y_c) <= 5.0), None)
+            zip_lbl = next((w for w in words if w[4] == "Zip" and abs(((w[1] + w[3]) / 2.0) - y_c) <= 5.0), None)
+            c_x1 = (county_lbl[0] - 2) if county_lbl else 245
+            c_val = _row_text(y_c, 95, c_x1)
+            if c_val:
+                subj_meta["City"] = c_val
+            if county_lbl:
+                co_x1 = (state_lbl[0] - 2) if state_lbl else 390
+                co_val = _row_text(y_c, county_lbl[2] + 2, co_x1)
+                if co_val:
+                    subj_meta["County"] = co_val
+            if state_lbl:
+                st_x1 = (zip_lbl[0] - 2) if zip_lbl else 455
+                st_val = _row_text(y_c, state_lbl[2] + 2, st_x1)
+                if st_val:
+                    subj_meta["State"] = st_val
+            if zip_lbl:
+                z_val = _row_text(y_c, zip_lbl[2] + 25, 580)
+                if z_val:
+                    subj_meta["Zip Code"] = z_val
+        if lender_w:
+            y_l = (lender_w[1] + lender_w[3]) / 2.0
+            l_val = _row_text(y_l, 95, 420)
+            if l_val:
+                subj_meta["Lender/Client"] = l_val
+        break
+
+    if subj_meta.get("Property Address") and (subj_meta.get("City") or subj_meta.get("State") or subj_meta.get("Zip Code")):
+        csz = ", ".join(p for p in [subj_meta.get("City", ""), f"{subj_meta.get('State', '')} {subj_meta.get('Zip Code', '')}".strip()] if p)
+        subj_meta["Full Address"] = f"{subj_meta['Property Address']}, {csz}".strip(", ")
+
+    # 3. File No. & Owner of Public Record from Supplemental Addendum
+    m_fno = re.search(r'File\s*(?:No\.?|#)\s*[:#]?\s*([A-Za-z0-9\-]+)', full_doc_text, re.I)
+    if m_fno:
+        subj_meta.setdefault("File #", m_fno.group(1).strip())
+    owner_add = _extract_urar_addendum_field(
+        full_doc_text,
+        [r'(?:Current\s+Owner(?:\s+of\s+Public\s+Record)?|Owner\s+of\s+(?:Public\s+)?Record)'],
+    )
+    if not owner_add:
+        m_own = re.search(
+            r'(?:^|[\r\n])\s*(?:[•\*\-]\s*)?(?:Order\s+Form\s*[:\-]\s*)?(?:Current\s+Owner(?:\s+of\s+Public\s+Record)?|Owner\s+of\s+(?:Public\s+)?Record)\b[^\r\n]*[\r\n]+([^\r\n•]+)',
+            full_doc_text,
+            re.I,
+        )
+        if m_own:
+            owner_add = m_own.group(1).strip()
+    if owner_add:
+        subj_meta["Owner of Public Record"] = owner_add
+
+    # 4. Appraiser Certification Footer on Form 1007 page(s)
+    for rp in rent_pages:
+        if rp >= len(doc):
+            continue
+        r_words = doc[rp].get_text("words") or []
+        name_w = next((w for w in r_words if w[4] == "NAME" and w[0] < 150 and w[1] > 600), None)
+        if name_w:
+            y_n = (name_w[1] + name_w[3]) / 2.0
+            appr_name_ws = [w for w in r_words if (name_w[2] + 2) <= w[0] <= 295 and abs(((w[1] + w[3]) / 2.0) - y_n) <= 5.0]
+            appr_name_ws.sort(key=lambda w: w[0])
+            if appr_name_ws:
+                cert_meta["Name"] = " ".join(w[4] for w in appr_name_ws).strip()
+        r_txt = doc[rp].get_text("text") or ""
+        m_sig = re.search(r'Report\s+Signed\s+(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})', r_txt, re.I)
+        if m_sig:
+            cert_meta["Date of Signature and Report"] = m_sig.group(1).strip()
+        m_lic = re.search(r'License\s+or\s+Certification\s*#\s*([A-Za-z0-9\-]+)\s+State\s+([A-Z]{2})', r_txt, re.I)
+        if m_lic:
+            cert_meta["Certification #"] = m_lic.group(1).strip()
+            cert_meta["License #"] = m_lic.group(1).strip()
+            cert_meta["State"] = m_lic.group(2).strip()
+        else:
+            m_lic_only = re.search(r'License\s+or\s+Certification\s*#\s*([A-Za-z0-9\-]+)', r_txt, re.I)
+            if m_lic_only:
+                cert_meta["Certification #"] = m_lic_only.group(1).strip()
+                cert_meta["License #"] = m_lic_only.group(1).strip()
+        m_exp = re.search(r'Expiration\s+Date\s+of\s+License\s+or\s+Certification\s+(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})', r_txt, re.I)
+        if m_exp:
+            cert_meta["Expiration Date of License"] = m_exp.group(1).strip()
+        break
+
+    return {"Subject": subj_meta, "CERTIFICATION": cert_meta}
 
 
 def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
@@ -7748,55 +7908,78 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
             extra_indices = [page_indices["comps_4_6"]]
 
         with pdfplumber.open(pdf_path) as pdf:
-            p1 = pdf.pages[p1_idx] if p1_idx < len(pdf.pages) else pdf.pages[0]
-            p2 = pdf.pages[p2_idx] if p2_idx < len(pdf.pages) else pdf.pages[min(1, len(pdf.pages) - 1)]
-            p3 = pdf.pages[p3_idx] if (p3_idx is not None and p3_idx < len(pdf.pages)) else None
-            extra_pdf_pages = [pdf.pages[i] for i in extra_indices if i < len(pdf.pages)]
+            is_standalone_1007 = bool(page_indices.get("rent_schedule_pages")) and page_indices.get("form_p1") is None and page_indices.get("form_p2") is None
+            if is_standalone_1007:
+                p1 = p2 = p3 = None
+                extra_pdf_pages = []
+                fitz_p1 = fitz_p2 = fitz_p3 = None
+                fitz_extra_pages = []
+                sales_grid = {}
+                recon = {}
+                data = {
+                    "SUBJECT": {},
+                    "CONTRACT": {},
+                    "NEIGHBORHOOD": {},
+                    "SITE": {},
+                    "IMPROVEMENTS": {},
+                    "SALES_GRID": {},
+                    "RECONCILIATION": {},
+                    "INFO_OF_SALES": {},
+                    "COST_APPROACH": {},
+                    "INCOME_APPROACH": {},
+                    "PUD_INFO": {},
+                    "CERTIFICATION": extract_certification_section(pdf_path, full_doc_text, doc=doc, pdf=pdf, pages_text=pages_text),
+                }
+            else:
+                p1 = pdf.pages[p1_idx] if p1_idx < len(pdf.pages) else pdf.pages[0]
+                p2 = pdf.pages[p2_idx] if p2_idx < len(pdf.pages) else pdf.pages[min(1, len(pdf.pages) - 1)]
+                p3 = pdf.pages[p3_idx] if (p3_idx is not None and p3_idx < len(pdf.pages)) else None
+                extra_pdf_pages = [pdf.pages[i] for i in extra_indices if i < len(pdf.pages)]
 
-            fitz_p1 = doc[p1_idx] if (doc and p1_idx < len(doc)) else None
-            fitz_p2 = doc[p2_idx] if (doc and p2_idx < len(doc)) else None
-            fitz_p3 = doc[p3_idx] if (doc and p3_idx is not None and p3_idx < len(doc)) else None
-            fitz_extra_pages = [doc[i] for i in extra_indices if doc and i < len(doc)]
-            data: Dict[str, Any] = extract_page_1_fields(p1, full_doc_text, fitz_page=fitz_p1)
+                fitz_p1 = doc[p1_idx] if (doc and p1_idx < len(doc)) else None
+                fitz_p2 = doc[p2_idx] if (doc and p2_idx < len(doc)) else None
+                fitz_p3 = doc[p3_idx] if (doc and p3_idx is not None and p3_idx < len(doc)) else None
+                fitz_extra_pages = [doc[i] for i in extra_indices if doc and i < len(doc)]
+                data = extract_page_1_fields(p1, full_doc_text, fitz_page=fitz_p1)
 
-            sales_grid, recon = extract_page_2_sales_grid_and_reconciliation(p2, extra_pdf_pages, fitz_page=fitz_p2, fitz_extra_pages=fitz_extra_pages)
-            if data.get("SUBJECT"):
-                full_a = data["SUBJECT"].get("Full Address")
-                prop_a = data["SUBJECT"].get("Property Address")
-                city = data["SUBJECT"].get("City", "")
-                state = data["SUBJECT"].get("State", "")
-                zip_c = data["SUBJECT"].get("Zip Code", "")
-                if full_a:
-                    sales_grid["Subject"]["Address"] = full_a
-                elif prop_a:
-                    sales_grid["Subject"]["Address"] = f"{prop_a} {city} {state} {zip_c}".strip()
-            data["SALES_GRID"] = sales_grid
-            if not recon.get("Conditions Comment") or "see attached" in recon.get("Conditions Comment", "").lower():
-                m_subj_narrative = re.search(
-                    r'(?:(?:Conditions\s+of\s+Appraisal|Subject\s+to\s+Conditions)\s*\n+|Subject\s+to\s*:\s*)([^\n]+(?:\n[^\n]+){1,5})',
-                    full_doc_text,
-                    re.IGNORECASE
-                )
-                if m_subj_narrative:
-                    narr_comm = m_subj_narrative.group(1).strip()
-                    narr_comm = re.split(r'(?:\n\s*(?:Based on a complete|COST APPROACH|INCOME APPROACH|APPRAISER|SIGNATURE)|\Z)', narr_comm, flags=re.IGNORECASE)[0].strip()
-                    if narr_comm:
-                        existing_c = recon.get("Conditions Comment", "").strip()
-                        if existing_c and "see attached" in existing_c.lower():
-                            recon["Conditions Comment"] = f"{existing_c} {narr_comm}"
-                        else:
-                            recon["Conditions Comment"] = narr_comm
-                        recon["Subject To Comment"] = recon["Conditions Comment"]
-                        recon["Reconciliation Conditions Comment"] = recon["Conditions Comment"]
-            data["RECONCILIATION"] = recon
+                sales_grid, recon = extract_page_2_sales_grid_and_reconciliation(p2, extra_pdf_pages, fitz_page=fitz_p2, fitz_extra_pages=fitz_extra_pages)
+                if data.get("SUBJECT"):
+                    full_a = data["SUBJECT"].get("Full Address")
+                    prop_a = data["SUBJECT"].get("Property Address")
+                    city = data["SUBJECT"].get("City", "")
+                    state = data["SUBJECT"].get("State", "")
+                    zip_c = data["SUBJECT"].get("Zip Code", "")
+                    if full_a:
+                        sales_grid["Subject"]["Address"] = full_a
+                    elif prop_a:
+                        sales_grid["Subject"]["Address"] = f"{prop_a} {city} {state} {zip_c}".strip()
+                data["SALES_GRID"] = sales_grid
+                if not recon.get("Conditions Comment") or "see attached" in recon.get("Conditions Comment", "").lower():
+                    m_subj_narrative = re.search(
+                        r'(?:(?:Conditions\s+of\s+Appraisal|Subject\s+to\s+Conditions)\s*\n+|Subject\s+to\s*:\s*)([^\n]+(?:\n[^\n]+){1,5})',
+                        full_doc_text,
+                        re.IGNORECASE
+                    )
+                    if m_subj_narrative:
+                        narr_comm = m_subj_narrative.group(1).strip()
+                        narr_comm = re.split(r'(?:\n\s*(?:Based on a complete|COST APPROACH|INCOME APPROACH|APPRAISER|SIGNATURE)|\Z)', narr_comm, flags=re.IGNORECASE)[0].strip()
+                        if narr_comm:
+                            existing_c = recon.get("Conditions Comment", "").strip()
+                            if existing_c and "see attached" in existing_c.lower():
+                                recon["Conditions Comment"] = f"{existing_c} {narr_comm}"
+                            else:
+                                recon["Conditions Comment"] = narr_comm
+                            recon["Subject To Comment"] = recon["Conditions Comment"]
+                            recon["Reconciliation Conditions Comment"] = recon["Conditions Comment"]
+                data["RECONCILIATION"] = recon
 
-            data["INFO_OF_SALES"] = extract_info_of_sales_section(p2, full_doc_text)
+                data["INFO_OF_SALES"] = extract_info_of_sales_section(p2, full_doc_text)
 
-            data["COST_APPROACH"] = extract_cost_approach_section(p3, full_doc_text, fitz_page=fitz_p3)
-            data["INCOME_APPROACH"] = extract_income_approach_section(p3, full_doc_text, fitz_page=fitz_p3)
-            data["PUD_INFO"] = extract_pud_info_section(p3, full_doc_text, fitz_page=fitz_p3)
+                data["COST_APPROACH"] = extract_cost_approach_section(p3, full_doc_text, fitz_page=fitz_p3)
+                data["INCOME_APPROACH"] = extract_income_approach_section(p3, full_doc_text, fitz_page=fitz_p3)
+                data["PUD_INFO"] = extract_pud_info_section(p3, full_doc_text, fitz_page=fitz_p3)
 
-            data["CERTIFICATION"] = extract_certification_section(pdf_path, full_doc_text, doc=doc, pdf=pdf, pages_text=pages_text)
+                data["CERTIFICATION"] = extract_certification_section(pdf_path, full_doc_text, doc=doc, pdf=pdf, pages_text=pages_text)
 
             if not recon.get("as of") and data.get("CERTIFICATION", {}).get("Effective Date of Appraisal"):
                 cert_eff = data["CERTIFICATION"]["Effective Date of Appraisal"]
@@ -8325,6 +8508,7 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
             has_as_is_arv = bool(re.search(r"as[\s-]*is[\"'\s]+(?:market\s+)?value|\"as[\s-]*is\"\s*(?:market\s+)?value|as[\s-]*is\s*(?:&|and)\s*as[\s-]*complete|as[\s-]*is\s+addendum|as[\s-]*is\s+comparable|\"as[\s-]*is\"|\barv\b|after\s*repair\s*value", full_doc_text, re.I))
             is_arv = has_sub_arv and has_as_is_arv
 
+            is_explicit_base = True
             if re.search(r"\b(?:2090|FORM\s*2090|INDIVIDUAL\s+COOPERATIVE\s+INTEREST)\b", full_doc_text[:15000], re.I):
                 base_form_type = "2090"
             elif is_arv:
@@ -8339,8 +8523,14 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
                 base_form_type = "2055"
             elif re.search(r"\b(?:1004D|FORM\s*1004D|APPRAISAL\s+UPDATE)\b", primary_text, re.I):
                 base_form_type = "1004D"
+            else:
+                is_explicit_base = bool(page_indices.get("form_p1") is not None or page_indices.get("form_p2") is not None)
 
-            detected_form_type = f"{base_form_type} + 1007" if (has_1007 and base_form_type != "1004 Subject-To ARV w/ As-Is") else base_form_type
+            if has_1007 and not is_explicit_base:
+                base_form_type = "1007"
+                detected_form_type = "1007"
+            else:
+                detected_form_type = f"{base_form_type} + 1007" if (has_1007 and base_form_type != "1004 Subject-To ARV w/ As-Is") else base_form_type
 
             # Form 1004C Manufactured Home extraction from PDF
             manufactured_home_section: Dict[str, Any] = {}
@@ -8661,6 +8851,7 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
 
             rent_schedule_reconciliation = {}
             single_family_rent_schedule = {}
+            comparable_rent_schedule = {}
             if has_1007:
                 merged_rent_comps = {}
                 for rent_p_num in rent_pages:
@@ -8688,6 +8879,11 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
                     m_num = re.search(r'(\d+)', c_label)
                     c_num_str = m_num.group(1) if m_num else "1"
 
+                    comparable_rent_schedule[c_label] = c_dict
+                    comparable_rent_schedule[f"COMPARABLE NO. {c_num_str}"] = c_dict
+                    comparable_rent_schedule[f"Comparable Rent #{c_num_str}"] = c_dict
+                    comparable_rent_schedule[f"Comparable Rent Schedule Comp #{c_num_str}"] = c_dict
+
                     unified_fields[c_label] = c_dict
                     unified_fields[f"COMPARABLE NO. {c_num_str}"] = c_dict
                     unified_fields[f"COMPARABLE NO {c_num_str}"] = c_dict
@@ -8699,6 +8895,19 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
                     clean_data["COMPARABLE_RENTAL_DATA"][f"COMPARABLE NO. {c_num_str}"] = c_dict
                     clean_data["COMPARABLE_RENTAL_DATA"][f"Rental {c_num_str}"] = c_dict
                     clean_sales_grid[f"Comparable Rental {c_num_str}"] = c_dict
+
+                if base_form_type == "1007":
+                    meta_1007 = _extract_standalone_1007_metadata(doc, rent_pages, full_doc_text)
+                    for mk, mv in meta_1007.get("Subject", {}).items():
+                        if mv:
+                            subj_section[mk] = mv
+                            unified_fields[mk] = mv
+                    cert_dict = clean_data.setdefault("CERTIFICATION", {})
+                    for ck, cv in meta_1007.get("CERTIFICATION", {}).items():
+                        if cv:
+                            cert_dict[ck] = cv
+                            unified_fields[ck] = cv
+                    unified_fields["CERTIFICATION"] = cert_dict
 
             # Dynamically populate '<FieldName> Comment' for any field containing 'See attached addenda.' etc.
             if full_doc_text:
@@ -8801,6 +9010,13 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
                 clean_section_data["HUD_IMAGE_VERIFICATION"] = clean_data.get("HUD_IMAGE_VERIFICATION", [])
                 unified_fields["HUD_IMAGE_DATA"] = clean_data["HUD_IMAGE_DATA"]
                 unified_fields["HUD_IMAGE_VERIFICATION"] = clean_data.get("HUD_IMAGE_VERIFICATION", [])
+            if comparable_rent_schedule and any(comparable_rent_schedule.values()):
+                clean_section_data["Comparable Rent Schedule"] = comparable_rent_schedule
+                clean_section_data["COMPARABLE_RENT_SCHEDULE"] = comparable_rent_schedule
+                clean_section_data["RENT_SCHEDULE_GRID"] = comparable_rent_schedule
+                unified_fields["Comparable Rent Schedule"] = comparable_rent_schedule
+                unified_fields["COMPARABLE_RENT_SCHEDULE"] = comparable_rent_schedule
+                unified_fields["RENT_SCHEDULE_GRID"] = comparable_rent_schedule
             if single_family_rent_schedule and any(single_family_rent_schedule.values()):
                 clean_section_data["Single Family Rent Schedule"] = single_family_rent_schedule
                 unified_fields["Single Family Rent Schedule"] = single_family_rent_schedule
