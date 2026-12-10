@@ -4150,46 +4150,37 @@ def extract_photos_from_xml(
 
             photos.append(photo_item)
             if _pix is not None:
-                pending_photo_jobs.append((photo_item, _pix, _q_pix, (id(frame) in blank_frame_ids), has_explicit_label))
-
-    if pending_photo_jobs:
-        def _process_photo_job(job):
-            itm, px, q_px, frame_is_blank, explicit_lbl = job
-            qm = None
-            b64_prev = ""
-            try:
-                qm = _assess_photo_quality(q_px)
-            except Exception:
                 qm = None
-            try:
-                img_bytes = px.tobytes("jpeg", jpg_quality=70)
-                b64_prev = f"data:image/jpeg;base64,{base64.b64encode(img_bytes).decode('ascii')}"
-            except Exception:
                 b64_prev = ""
-            is_blank = frame_is_blank or bool(qm and qm.get("is_blank"))
-            label_missing = (not is_blank) and (not explicit_lbl)
-            itm["base64_preview"] = b64_prev
-            itm["image_data"] = b64_prev
-            itm["is_blank"] = is_blank
-            itm["is_label_missing"] = label_missing
-            itm["slot_status"] = "EMPTY_SLOT" if is_blank else ("LABELED" if explicit_lbl else "MISSING_LABEL")
-            if is_blank:
-                itm["match_status"] = "empty_slot"
-                itm["match_confidence"] = "low"
-            elif label_missing:
-                itm["match_status"] = "unmatched"
-                itm["match_confidence"] = "low"
-            else:
-                itm.pop("match_status", None)
-                itm.pop("match_confidence", None)
-            if qm:
-                itm["image_quality"] = qm
-
-        if len(pending_photo_jobs) == 1:
-            _process_photo_job(pending_photo_jobs[0])
-        else:
-            with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 2, len(pending_photo_jobs))) as pool:
-                list(pool.map(_process_photo_job, pending_photo_jobs))
+                try:
+                    qm = _assess_photo_quality(_q_pix)
+                except Exception:
+                    qm = None
+                try:
+                    img_bytes = _pix.tobytes("jpeg", jpg_quality=70)
+                    b64_prev = f"data:image/jpeg;base64,{base64.b64encode(img_bytes).decode('ascii')}"
+                except Exception:
+                    b64_prev = ""
+                is_blank = (id(frame) in blank_frame_ids) or bool(qm and qm.get("is_blank"))
+                label_missing = (not is_blank) and (not has_explicit_label)
+                photo_item["base64_preview"] = b64_prev
+                photo_item["image_data"] = b64_prev
+                photo_item["is_blank"] = is_blank
+                photo_item["is_label_missing"] = label_missing
+                photo_item["slot_status"] = "EMPTY_SLOT" if is_blank else ("LABELED" if has_explicit_label else "MISSING_LABEL")
+                if is_blank:
+                    photo_item["match_status"] = "empty_slot"
+                    photo_item["match_confidence"] = "low"
+                elif label_missing:
+                    photo_item["match_status"] = "unmatched"
+                    photo_item["match_confidence"] = "low"
+                else:
+                    photo_item.pop("match_status", None)
+                    photo_item.pop("match_confidence", None)
+                if qm:
+                    photo_item["image_quality"] = qm
+                _pix = None
+                _q_pix = None
 
     # Final pass to ensure all Subject and Interior photos have the verified Subject property address
     sub_ref = (reference_records.get("subject") or {}) if reference_records else {}

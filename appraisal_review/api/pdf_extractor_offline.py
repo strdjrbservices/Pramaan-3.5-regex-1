@@ -7017,7 +7017,7 @@ def extract_photos_and_captions(doc, pdf_path=None, pages_text: Optional[List[st
                 elif any(k in cap_upper for k in ["COMPARABLE", "COMP #"]):
                     category = "Comparable"
 
-                pix = page.get_pixmap(clip=slot["box"], dpi=120)
+                pix = page.get_pixmap(clip=slot["box"], dpi=90)
                 item = {
                     "page": page_idx + 1,
                     "category": category,
@@ -7026,22 +7026,10 @@ def extract_photos_and_captions(doc, pdf_path=None, pages_text: Optional[List[st
                     "width": round(slot["box"].width, 1),
                     "height": round(slot["box"].height, 1),
                     "rect": [round(slot["box"].x0, 1), round(slot["box"].y0, 1), round(slot["box"].x1, 1), round(slot["box"].y1, 1)],
-                    "base64_preview": ""
+                    "base64_preview": _encode_pixmap_jpeg_b64(pix)
                 }
+                pix = None
                 photos.append(item)
-                pending_previews.append((item, pix))
-
-    if pending_previews:
-        if len(pending_previews) == 1:
-            item, pix = pending_previews[0]
-            item["base64_preview"] = _encode_pixmap_jpeg_b64(pix)
-        else:
-            def _encode_job(job):
-                itm, px = job
-                itm["base64_preview"] = _encode_pixmap_jpeg_b64(px)
-
-            with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 2, len(pending_previews))) as pool:
-                list(pool.map(_encode_job, pending_previews))
 
     return photos
 
