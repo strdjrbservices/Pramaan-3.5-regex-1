@@ -1988,9 +1988,9 @@ def extract_photos_view(request):
         max_photos = 250
 
     try:
-        dpi = int(request.data.get("dpi", 120))
+        dpi = int(request.data.get("dpi", 72))
     except (TypeError, ValueError):
-        dpi = 120
+        dpi = 72
 
     include_images_val = request.data.get("include_images", "true")
     include_images = str(include_images_val).lower() in ["true", "1", "yes"]

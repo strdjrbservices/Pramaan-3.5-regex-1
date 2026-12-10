@@ -3864,7 +3864,8 @@ def extract_photos_from_xml(
                     pass
 
             # Check Layout F: Targeted OCR force fallback only for scanned/rasterized pages with no vector text
-            if not best_label and include_images and len(page_words) < 5 and cv2 is not None and np is not None:
+            _in_hf_space = bool(os.environ.get("SPACE_ID") or os.environ.get("DOCKER_CONTAINER"))
+            if not best_label and include_images and len(page_words) < 5 and cv2 is not None and np is not None and not _in_hf_space:
                 try:
                     if ocr_extractor is None:
                         try:
@@ -4101,23 +4102,24 @@ def extract_photos_from_xml(
 
             # Dynamic sketch extraction directly from the sketch page canvas
             if category in ["Sketch", "Building Sketch"] or "SKETCH" in raw_upper or "FLOOR PLAN" in raw_upper or "FLOORPLAN" in raw_upper:
-                try:
-                    if ocr_extractor is None:
-                        from map_extractor_cli import MapExtractor
-                        ocr_extractor = MapExtractor(save_images=False)
-                    sk_data = ocr_extractor.process_sketch_page(page, p_no, "Building Sketch", "xml_embedded_doc")
-                    photo_item["category"] = "Building Sketch"
-                    photo_item["caption"] = "Building Sketch / Floor Plan"
-                    photo_item["gla"] = sk_data.get("gla")
-                    photo_item["areas"] = sk_data.get("areas", [])
-                    photo_item["room_labels"] = sk_data.get("room_labels", [])
-                    photo_item["rooms_by_category"] = sk_data.get("rooms_by_category", {})
-                    photo_item["rooms_by_level"] = sk_data.get("rooms_by_level", {})
-                    photo_item["room_summary"] = sk_data.get("room_summary", {})
-                    photo_item["dimensions"] = sk_data.get("dimensions", [])
-                    photo_item["raw_text"] = raw_text
-                except Exception as _sk_err:
-                    pass
+                photo_item["category"] = "Building Sketch"
+                photo_item["caption"] = "Building Sketch / Floor Plan"
+                photo_item["raw_text"] = raw_text
+                if not (os.environ.get("SPACE_ID") or os.environ.get("DOCKER_CONTAINER")):
+                    try:
+                        if ocr_extractor is None:
+                            from map_extractor_cli import MapExtractor
+                            ocr_extractor = MapExtractor(save_images=False)
+                        sk_data = ocr_extractor.process_sketch_page(page, p_no, "Building Sketch", "xml_embedded_doc")
+                        photo_item["gla"] = sk_data.get("gla")
+                        photo_item["areas"] = sk_data.get("areas", [])
+                        photo_item["room_labels"] = sk_data.get("room_labels", [])
+                        photo_item["rooms_by_category"] = sk_data.get("rooms_by_category", {})
+                        photo_item["rooms_by_level"] = sk_data.get("rooms_by_level", {})
+                        photo_item["room_summary"] = sk_data.get("room_summary", {})
+                        photo_item["dimensions"] = sk_data.get("dimensions", [])
+                    except Exception as _sk_err:
+                        pass
 
             if comp_meta:
                 is_rent = (category == "Rental") or comp_meta.get("is_rental", False)

@@ -205,7 +205,7 @@ if __name__ == "__main__":
     _bootstrap_once()
     port = int(os.environ.get("PORT", 7860))
     cpu_cnt = os.cpu_count() or 1
-    workers = min(4, max(1, cpu_cnt // 2)) if os.name != "nt" else 1
+    workers = min(2, max(1, cpu_cnt // 2)) if os.name != "nt" else 1
     print(f"==> Launching server on http://0.0.0.0:{port} (workers={workers}, cpus={cpu_cnt})...")
     if workers > 1:
         uvicorn.run("app:app", host="0.0.0.0", port=port, workers=workers, log_level="info", lifespan="off")

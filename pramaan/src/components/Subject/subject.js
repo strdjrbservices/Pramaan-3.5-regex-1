@@ -5088,7 +5088,12 @@ function Subject({ defaultFormType }) {
         method: 'POST',
         body: photoForm
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        photosFetchKeyRef.current = '';
+        console.error(`Photo extraction failed with HTTP ${res.status}`);
+        setNotification({ open: true, message: `Photo extraction returned HTTP ${res.status}. Please retry.`, severity: 'warning' });
+        return;
+      }
       const json = await res.json();
       if (Array.isArray(json.photos)) {
         const hasEoPhoto = json.photos.some(p =>
