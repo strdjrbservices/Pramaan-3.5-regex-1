@@ -7384,12 +7384,45 @@ def evaluate_escalation_check(pdf_path: str, extracted_data: Optional[Dict[str, 
             )
         })
 
+    def _extract_full_comment(text: str, match_obj: re.Match, structured_fields: list = None, max_len: int = 800) -> str:
+        """Return the full structured comment or surrounding paragraph containing match_obj."""
+        matched_str = match_obj.group(0)
+        if structured_fields:
+            for sf in structured_fields:
+                sf_str = re.sub(r"\s+", " ", str(sf or "")).strip()
+                if sf_str and re.search(re.escape(matched_str), sf_str, re.I):
+                    return sf_str[:max_len] + ("..." if len(sf_str) > max_len else "")
+        # Fallback: extract surrounding paragraph/sentence from raw text
+        start_idx = match_obj.start()
+        end_idx = match_obj.end()
+        para_before = text.rfind("\n\n", max(0, start_idx - 500), start_idx)
+        if para_before != -1:
+            snip_start = para_before + 2
+        else:
+            snip_start = max(0, start_idx - 250)
+            sent_b = re.search(r"[.!?]\s+", text[snip_start:start_idx])
+            if sent_b:
+                snip_start += sent_b.end()
+        para_after = text.find("\n\n", end_idx, min(len(text), end_idx + 500))
+        if para_after != -1:
+            snip_end = para_after
+        else:
+            snip_end = min(len(text), end_idx + 300)
+            sent_a = re.search(r"[.!?](?:\s|$)", text[end_idx:snip_end])
+            if sent_a:
+                snip_end = end_idx + sent_a.end()
+        snippet = re.sub(r"\s+", " ", text[snip_start:snip_end]).strip()
+        if len(snippet) > max_len:
+            snippet = snippet[:max_len].rstrip() + "..."
+        return snippet
+
     # 4. Repairs vs. As-Is
     has_repair_flags = False
     repair_evidence = []
     if phys_def.lower().startswith("yes"):
         has_repair_flags = True
-        repair_evidence.append(f"Physical deficiencies marked 'YES' ({phys_def[:60]})")
+        phys_def_clean = re.sub(r"\s+", " ", phys_def).strip()
+        repair_evidence.append(f"Physical deficiencies marked 'YES' ({phys_def_clean[:800]})")
 
     non_uad_text = "\n".join(
         p.get("text", "")
@@ -7405,7 +7438,17 @@ def evaluate_escalation_check(pdf_path: str, extracted_data: Optional[Dict[str, 
         break
     if rep_kw_match and is_as_is:
         has_repair_flags = True
-        repair_evidence.append(f"Noted deficiency '{rep_kw_match.group(1)}'")
+        rep_comment = _extract_full_comment(
+            non_uad_text,
+            rep_kw_match,
+            [
+                condition_desc,
+                phys_def,
+                _get_field_val(data, "IMPROVEMENTS", "Additional features (special energy efficient items, etc.)"),
+                _get_field_val(data, "RECONCILIATION", "Comments"),
+            ],
+        )
+        repair_evidence.append(f"Noted deficiency '{rep_kw_match.group(1)}' — Comment: \"{rep_comment}\"")
 
     if is_as_is and has_repair_flags:
         details.append({
@@ -7567,11 +7610,14 @@ def evaluate_escalation_check(pdf_path: str, extracted_data: Optional[Dict[str, 
     neg_neigh_match = re.search(r"\b(average\s+condition|\*average\*\s+condition|below\s+average\s+condition|poor\s+condition|run[- ]down|depressed\s+neighborhood|undesirable\s+area|blighted|deteriorating\s+area|substandard\s+area)\b", full_text, re.I)
     if neg_neigh_match:
         matched_term = neg_neigh_match.group(0)
+        neigh_sec = data.get("NEIGHBORHOOD") or data.get("Neighborhood") or {}
+        neigh_fields = list(neigh_sec.values()) if isinstance(neigh_sec, dict) else []
+        neigh_comment = _extract_full_comment(full_text, neg_neigh_match, neigh_fields)
         details.append({
             "rule_number": 9,
             "requirement": "Neighborhood Condition Comment",
             "status": "Needs Escalation",
-            "value_or_comment": f"Neighborhood commentary contains potentially negative or subjective condition term ('{matched_term}') (Page 1). ESCALATE for neutral Fannie Mae market commentary."
+            "value_or_comment": f"Neighborhood commentary contains potentially negative or subjective condition term ('{matched_term}') (Page 1) — Comment: \"{neigh_comment}\". ESCALATE for neutral Fannie Mae market commentary."
         })
     else:
         details.append({

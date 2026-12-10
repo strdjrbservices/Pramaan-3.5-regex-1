@@ -225,7 +225,19 @@ export const GridInfoCard = ({ id, title, fields, data, cardClass = 'bg-secondar
 
 
 
-    return dynamicFields;
+    const expandedDynamicFields = [];
+    dynamicFields.forEach((f) => {
+      expandedDynamicFields.push(f);
+      if (typeof f === 'string' && !f.toLowerCase().endsWith('comment')) {
+        const commentKey = `${f} Comment`;
+        const commentVal = data?.[commentKey] ?? allData?.[commentKey] ?? '';
+        if (!dynamicFields.includes(commentKey) && String(commentVal).trim() !== '') {
+          expandedDynamicFields.push(commentKey);
+        }
+      }
+    });
+
+    return expandedDynamicFields;
 
   };
 

@@ -19,9 +19,9 @@ except ImportError:
     pymupdf = fitz
 
 try:
-    from .xml_extractor import find_comparable_rent_schedule_pages, extract_rent_schedule_from_pdf_page, classify_subject_view_label
+    from .xml_extractor import find_comparable_rent_schedule_pages, extract_rent_schedule_from_pdf_page, merge_rent_schedule_comps, classify_subject_view_label, _is_addendum_placeholder, _extract_urar_addendum_field, populate_addendum_comment_fields, split_addendum_commentary
 except ImportError:
-    from api.xml_extractor import find_comparable_rent_schedule_pages, extract_rent_schedule_from_pdf_page, classify_subject_view_label
+    from api.xml_extractor import find_comparable_rent_schedule_pages, extract_rent_schedule_from_pdf_page, merge_rent_schedule_comps, classify_subject_view_label, _is_addendum_placeholder, _extract_urar_addendum_field, populate_addendum_comment_fields, split_addendum_commentary
 
 try:
     from api.eo_extractor import extract_eo_insurance_from_doc, extract_eo_copy_data
@@ -2542,26 +2542,33 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     subject["FHA Case #"] = fha_val
     subject["FHA Case Number"] = fha_val
 
-    _placeholder_p1 = re.compile(r'^(?:see\s+(?:addendum|attached|addenda|additional\s+comments?|text|comments?)|please\s+see\s+additional\s+comments?|refer\s+to|n/?a|none|\*+)$', re.IGNORECASE)
-
     val_borrower = get_val(50, y_borrower - 4, 220, y_borrower + 10)
     borr_clean = re.sub(r'^(?:Borrower\s*[:\-]*\s*)', '', val_borrower, flags=re.IGNORECASE).strip()
-    if (not borr_clean or _placeholder_p1.match(borr_clean)) and full_doc_text:
-        borr_clean = _extract_urar_addendum_field_from_text(full_doc_text, [r'Borrower']) or borr_clean
     subject["Borrower"] = borr_clean
+    if _is_addendum_placeholder(borr_clean) and full_doc_text:
+        subject["Borrower Comment"] = _extract_urar_addendum_field(full_doc_text, [r'(?:Subject\s*[-–:]\s*)?Borrower(?:\s+Name)?'])
+    else:
+        subject["Borrower Comment"] = ""
     
     val_owner = get_val(210, y_borrower - 4, 460, y_borrower + 10)
     val_owner = re.sub(r'^(?:Owner\s*of\s*Public\s*Record\s*[:\-]*\s*)', '', val_owner, flags=re.IGNORECASE)
     val_owner = re.sub(r'(?:\s+County.*)$', '', val_owner, flags=re.IGNORECASE).strip()
-    if (not val_owner or _placeholder_p1.match(val_owner)) and full_doc_text:
-        val_owner = _extract_urar_addendum_field_from_text(full_doc_text, [r'Current\s+Owner', r'Owner\s+of\s+Public\s+Record']) or val_owner
     subject["Owner of Public Record"] = val_owner
+    if _is_addendum_placeholder(val_owner) and full_doc_text:
+        subject["Owner of Public Record Comment"] = _extract_urar_addendum_field(full_doc_text, [r'(?:Subject\s*[-–:]\s*)?(?:Current\s+Owner(?:\s+of\s+Public\s+Record)?|Owner\s+of\s+(?:Public\s+)?Record)'])
+    else:
+        subject["Owner of Public Record Comment"] = ""
     
     val_county = get_val(450, y_borrower - 4, 580, y_borrower + 10)
     subject["County"] = re.sub(r'^(?:County\s*[:\-]*\s*)', '', val_county, flags=re.IGNORECASE).strip()
 
     val_legal = get_val(70, y_legal - 4, 580, y_legal + 10)
-    subject["Legal Description"] = re.sub(r'^(?:Legal\s*Description\s*[:\-]*\s*)', '', val_legal, flags=re.IGNORECASE).strip()
+    val_legal = re.sub(r'^(?:Legal\s*Description\s*[:\-]*\s*)', '', val_legal, flags=re.IGNORECASE).strip()
+    subject["Legal Description"] = val_legal
+    if _is_addendum_placeholder(val_legal) and full_doc_text:
+        subject["Legal Description Comment"] = _extract_urar_addendum_field(full_doc_text, [r'(?:Subject\s*[-–:]\s*)?(?:Property\s+)?Legal\s+Description'])
+    else:
+        subject["Legal Description Comment"] = ""
 
     val_apn = get_val(80, y_tax - 4, 290, y_tax + 10)
     subject["Assessor's Parcel #"] = re.sub(r'^(?:Assessor(?:\'s)?\s*Parcel\s*#?\s*[:\-]*\s*)', '', val_apn, flags=re.IGNORECASE).strip()
@@ -3128,7 +3135,7 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     val_oth = get_val(540, y_bound + 11, 580, y_bound + 23, strip_labels=False).replace("%", "").strip()
     neighborhood["Other"] = f"{val_oth}%" if val_oth else ""
     val_oth_desc = get_val(510, y_bound + 23, 580, y_bound + 35, strip_labels=True)
-    if (not val_oth_desc or val_oth_desc.strip().lower() in ["other", "see addendum", "see attached", "see addenda", "n/a", "none", "see narrative", "see comments", "unknown"] or _placeholder_p1.match(val_oth_desc.strip())) and full_doc_text:
+    if (not val_oth_desc or val_oth_desc.strip().lower() in ["other", "see addendum", "see attached", "see addenda", "n/a", "none", "see narrative", "see comments", "unknown"] or _is_addendum_placeholder(val_oth_desc)) and full_doc_text:
         ext_oth = _extract_other_land_use_comment_from_text(full_doc_text, val_oth)
         if ext_oth:
             val_oth_desc = ext_oth
@@ -3139,7 +3146,7 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
 
     raw_desc = get_val(28, y_desc - 4, 580, y_mc - 2, strip_labels=True)
     nb_desc_clean = re.sub(r'^(?:Neighborhood\s+)?Description\s*', '', raw_desc, flags=re.IGNORECASE).strip()
-    if (not nb_desc_clean or _placeholder_p1.match(nb_desc_clean) or "see additional comments" in nb_desc_clean.lower() or "see addendum" in nb_desc_clean.lower()) and full_doc_text:
+    if (not nb_desc_clean or _is_addendum_placeholder(nb_desc_clean) or "see additional comments" in nb_desc_clean.lower() or "see addendum" in nb_desc_clean.lower()) and full_doc_text:
         ext_nb_desc = _extract_urar_addendum_field_from_text(full_doc_text, [r'Neighborhood\s*[-–:]\s*Description', r'Neighborhood\s+Description'])
         if ext_nb_desc:
             nb_desc_clean = ext_nb_desc
@@ -6122,6 +6129,11 @@ def extract_sales_transfer_section(page_p2, full_doc_text="", fitz_page=None):
     raw_sum = " ".join(w['text'] for w in w_sum)
     clean_sum = re.sub(r'(?:Summary\s+of\s+Sales\s+Comparison\s+Approach\.?\s*)', '', raw_sum, flags=re.IGNORECASE).strip()
     clean_sum = re.sub(r'\s+', ' ', clean_sum).strip()
+    sum_box, sum_commentary = split_addendum_commentary(
+        clean_sum,
+        [full_doc_text] if full_doc_text else [],
+        [r'Summary\s+of\s+Sales\s+Comparison\s+Approach', r'Sales\s+Comparison\s+(?:Approach\s+)?Comments?'],
+    )
     
     # 8. Indicated Value by Sales Comparison Approach $
     w_ind = [w for w in words if (y_ind_top - 5) <= w['top'] <= (y_ind_top + 25) and w['x0'] >= 140 and re.search(r'\d{3,}', w['text'])]
@@ -6142,8 +6154,9 @@ def extract_sales_transfer_section(page_p2, full_doc_text="", fitz_page=None):
         "Data Source(s) for comparable sales research": src_comp,
         "Data source(s) for comparable sales research": src_comp,
         "Analysis of prior sale or transfer history of the subject property and comparable sales": clean_anal,
-        "Summary of Sales Comparison Approach": clean_sum,
-        "Summary of Sales Comparison Approach.": clean_sum,
+        "Summary of Sales Comparison Approach": sum_box,
+        "Summary of Sales Comparison Approach.": sum_box,
+        "Summary of Sales Comparison Approach Commentary": sum_commentary,
         "Indicated Value by Sales Comparison Approach $": ind_val,
         "Indicated Value by Sales Comparison Approach": ind_val,
         "Indicated Value by: Sales Comparison Approach $": ind_val,
@@ -8661,9 +8674,9 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
             rent_schedule_reconciliation = {}
             single_family_rent_schedule = {}
             if has_1007:
-                for p_idx, rent_p_num in enumerate(rent_pages):
-                    start_comp = 1 + (p_idx * 3)
-                    rent_page_res = extract_rent_schedule_from_pdf_page(doc[rent_p_num], start_comp_num=start_comp)
+                merged_rent_comps = {}
+                for rent_p_num in rent_pages:
+                    rent_page_res = extract_rent_schedule_from_pdf_page(doc[rent_p_num], start_comp_num=1)
 
                     # Merge Subject rent data into subj_section, single_family_rent_schedule, and unified_fields
                     subj_rent = rent_page_res.get("Subject") or {}
@@ -8673,23 +8686,8 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
                             subj_section[r_k] = r_v
                             unified_fields.setdefault(r_k, r_v)
 
-                    # Merge comps into COMPARABLE_RENTAL_DATA, clean_sales_grid, and unified_fields
-                    comps_rent = rent_page_res.get("comparables") or {}
-                    for c_label, c_dict in comps_rent.items():
-                        m_num = re.search(r'(\d+)', c_label)
-                        c_num_str = m_num.group(1) if m_num else "1"
-
-                        unified_fields[c_label] = c_dict
-                        unified_fields[f"COMPARABLE NO. {c_num_str}"] = c_dict
-                        unified_fields[f"COMPARABLE NO {c_num_str}"] = c_dict
-                        unified_fields[f"COMPARABLE #{c_num_str}"] = c_dict
-                        unified_fields[f"COMPARABLE RENTAL #{c_num_str}"] = c_dict
-                        unified_fields[f"Rental {c_num_str}"] = c_dict
-
-                        clean_data.setdefault("COMPARABLE_RENTAL_DATA", {})[f"COMPARABLE RENTAL #{c_num_str}"] = c_dict
-                        clean_data["COMPARABLE_RENTAL_DATA"][f"COMPARABLE NO. {c_num_str}"] = c_dict
-                        clean_data["COMPARABLE_RENTAL_DATA"][f"Rental {c_num_str}"] = c_dict
-                        clean_sales_grid[f"Comparable Rental {c_num_str}"] = c_dict
+                    # Deduplicate comps across PDF pages before populating outputs
+                    merge_rent_schedule_comps(merged_rent_comps, rent_page_res.get("comparables") or {})
 
                     # Merge reconciliation
                     rec_rent = rent_page_res.get("reconciliation") or {}
@@ -8697,6 +8695,38 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
                         if rec_v:
                             rent_schedule_reconciliation[rec_k] = rec_v
                             unified_fields[rec_k] = rec_v
+
+                for c_label, c_dict in merged_rent_comps.items():
+                    m_num = re.search(r'(\d+)', c_label)
+                    c_num_str = m_num.group(1) if m_num else "1"
+
+                    unified_fields[c_label] = c_dict
+                    unified_fields[f"COMPARABLE NO. {c_num_str}"] = c_dict
+                    unified_fields[f"COMPARABLE NO {c_num_str}"] = c_dict
+                    unified_fields[f"COMPARABLE #{c_num_str}"] = c_dict
+                    unified_fields[f"COMPARABLE RENTAL #{c_num_str}"] = c_dict
+                    unified_fields[f"Rental {c_num_str}"] = c_dict
+
+                    clean_data.setdefault("COMPARABLE_RENTAL_DATA", {})[f"COMPARABLE RENTAL #{c_num_str}"] = c_dict
+                    clean_data["COMPARABLE_RENTAL_DATA"][f"COMPARABLE NO. {c_num_str}"] = c_dict
+                    clean_data["COMPARABLE_RENTAL_DATA"][f"Rental {c_num_str}"] = c_dict
+                    clean_sales_grid[f"Comparable Rental {c_num_str}"] = c_dict
+
+            # Dynamically populate '<FieldName> Comment' for any field containing 'See attached addenda.' etc.
+            if full_doc_text:
+                for sec_obj in (
+                    subj_section,
+                    clean_data.get("CONTRACT"),
+                    clean_data.get("NEIGHBORHOOD"),
+                    clean_data.get("SITE"),
+                    clean_data.get("IMPROVEMENTS"),
+                    clean_data.get("RECONCILIATION"),
+                ):
+                    if isinstance(sec_obj, dict):
+                        populate_addendum_comment_fields(sec_obj, [full_doc_text])
+                        for k_c, v_c in sec_obj.items():
+                            if isinstance(k_c, str) and k_c.endswith(" Comment") and v_c:
+                                unified_fields[k_c] = v_c
 
             # Build clean, human-readable section dictionary where Subject and Sales Grid are distinct
             clean_section_data = {

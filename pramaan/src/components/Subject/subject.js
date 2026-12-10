@@ -3651,6 +3651,26 @@ function Subject({ defaultFormType }) {
     }
   }
 
+  const getSubjVal = (key) =>
+    data?.[key] ||
+    data?.Subject?.[key] ||
+    data?.SUBJECT?.[key] ||
+    data?.clean_data?.Subject?.[key] ||
+    data?.clean_data?.[key] ||
+    '';
+
+  const expandedSubjectFields = [];
+  subjectFields.forEach((f) => {
+    expandedSubjectFields.push(f);
+    if (typeof f === 'string' && !f.toLowerCase().endsWith('comment')) {
+      const commentKey = `${f} Comment`;
+      if (!subjectFields.includes(commentKey) && String(getSubjVal(commentKey)).trim() !== '') {
+        expandedSubjectFields.push(commentKey);
+      }
+    }
+  });
+  subjectFields.splice(0, subjectFields.length, ...expandedSubjectFields);
+
   // 1004MC Addendum, USPAP / Appraisal and Report Identification, UAD pages,
   // Statement of Assumptions and Limiting Conditions, and Appraiser's Certification
   // are intentionally omitted from SubjectInfoCard (subjectFields) for all form types;

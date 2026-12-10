@@ -540,6 +540,7 @@ export const checkProximityToSubject = (field, arg2, arg3, arg4, arg5) => {
     ).trim();
 
     const commentaryFromNarrative = String(
+        allData?.['Summary of Sales Comparison Approach Commentary'] ||
         allData?.['Summary of Sales Comparison Approach'] ||
         allData?.['Sales Comparison Commentary'] ||
         allData?.Subject?.['Summary of Sales Comparison Approach'] ||

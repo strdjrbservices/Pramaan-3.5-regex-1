@@ -589,25 +589,51 @@ const SalesComparisonSection = ({
           <TableContainer>
             <Table size="small">
               <TableBody>
-                {salesComparisonAdditionalInfoFields.map((field, index) => (
-                  <TableRow key={index} hover>
-                    <TableCell sx={{ width: '50%' }}>{field}</TableCell>
-                    <TableCell>
-                      <EditableField
-                        fieldPath={[field]}
-                        value={getAdditionalFieldValue(field)}
-                        onDataChange={(path, val) => handleDataChange(path, val)} editingField={editingField} setEditingField={setEditingField}
-                        isMissing={extractionAttempted && (!data[field] || data[field] === '')}
-                        allData={allData || data}
-                        isEditable={true}
-                        manualValidations={manualValidations}
-                        handleManualValidation={handleManualValidation}
-                        revisionHandlers={revisionHandlers}
-                        showBlankValidation={field === 'Indicated Value by Sales Comparison Approach' ? false : undefined}
-                      />
-                    </TableCell>
-                  </TableRow>
-                ))}
+                {salesComparisonAdditionalInfoFields.map((field, index) => {
+                  const commentaryVal = field === 'Summary of Sales Comparison Approach'
+                    ? getAdditionalFieldValue('Summary of Sales Comparison Approach Commentary')
+                    : '';
+                  return (
+                    <React.Fragment key={index}>
+                      <TableRow hover>
+                        <TableCell sx={{ width: '50%' }}>{field}</TableCell>
+                        <TableCell>
+                          <EditableField
+                            fieldPath={[field]}
+                            value={getAdditionalFieldValue(field)}
+                            onDataChange={(path, val) => handleDataChange(path, val)} editingField={editingField} setEditingField={setEditingField}
+                            isMissing={extractionAttempted && (!data[field] || data[field] === '')}
+                            allData={allData || data}
+                            isEditable={true}
+                            manualValidations={manualValidations}
+                            handleManualValidation={handleManualValidation}
+                            revisionHandlers={revisionHandlers}
+                            showBlankValidation={field === 'Indicated Value by Sales Comparison Approach' ? false : undefined}
+                          />
+                        </TableCell>
+                      </TableRow>
+                      {field === 'Summary of Sales Comparison Approach' && String(commentaryVal || '').trim() !== '' && (
+                        <TableRow hover>
+                          <TableCell sx={{ width: '50%' }}>Summary of Sales Comparison Approach Commentary</TableCell>
+                          <TableCell>
+                            <EditableField
+                              fieldPath={['Summary of Sales Comparison Approach Commentary']}
+                              value={commentaryVal}
+                              onDataChange={(path, val) => handleDataChange(path, val)} editingField={editingField} setEditingField={setEditingField}
+                              isMissing={false}
+                              allData={allData || data}
+                              isEditable={true}
+                              manualValidations={manualValidations}
+                              handleManualValidation={handleManualValidation}
+                              revisionHandlers={revisionHandlers}
+                              showBlankValidation={false}
+                            />
+                          </TableCell>
+                        </TableRow>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
               </TableBody>
             </Table>
           </TableContainer>

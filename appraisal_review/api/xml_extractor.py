@@ -817,25 +817,169 @@ def _extract_highest_and_best_use_comment(
     return ""
 
 
+_ADDENDUM_PLACEHOLDER_RE = re.compile(
+    r'^(?:see\s+(?:attached\s+)?(?:addend(?:um|a)|additional\s+comments?|text(?:\s+addend(?:um|a))?|comments?|attached)|please\s+see\s+(?:additional\s+comments?|addend(?:um|a))|refer\s+to(?:\s+addend(?:um|a))?|n/?a|none|\*+)[\s.!]*$',
+    re.IGNORECASE,
+)
+
+
+def _is_addendum_placeholder(val: str) -> bool:
+    """Return True if val is empty or a placeholder referring to an addendum."""
+    s = (val or "").strip()
+    if not s:
+        return True
+    if _ADDENDUM_PLACEHOLDER_RE.match(s):
+        return True
+    if len(s) < 80 and re.match(
+        r'^(?:see|refer\s+to|please\s+see)\b.*\b(?:addend(?:um|a)|attached|additional\s+comments?)\b',
+        s,
+        re.IGNORECASE,
+    ):
+        return True
+    return False
+
+
 def _extract_urar_addendum_field(full_text: str, field_patterns: List[str]) -> str:
     """
     Extracts fields from Supplemental Addendum bullet headers like:
-      '• URAR: Borrower\nEdwards, Selman and Greenidge Construction LLC'
-      '• URAR : Neighborhood - Description\nTHERE ARE NO APPARENT ADVERSE FACTORS...'
+      '• URAR: Borrower\\nEdwards, Selman and Greenidge Construction LLC'
+      '• URAR : Neighborhood - Description\\nTHERE ARE NO APPARENT ADVERSE FACTORS...'
+      '• URAR: Legal Description\\nLot 12...'
+    Also supports 'Subject - <Field>:' or standalone '<Field>:' headers in addenda.
     """
     if not full_text:
         return ""
+    stop_lookahead = (
+        r'(?=[\r\n]\s*(?:[•\*\-]\s*)?(?:URAR|1004|1025|1073|1004C|2055|Subject|Text\s+Addendum)\s*[:\-]|'
+        r'[\r\n]{2,}\s*[A-Z][A-Z\s/]{3,}:|$)'
+    )
     for pat in field_patterns:
-        regex = re.compile(
-            rf'(?:^|[\r\n])\s*(?:[•\*\-]\s*)?URAR\s*:\s*{pat}\b[^\r\n]*[\r\n]+([\s\S]+?)(?=(?:[\r\n]\s*(?:[•\*\-]\s*)?URAR\s*:|[\r\n]{{2,}}\s*[A-Z][A-Z\s]{{3,}}:|$))',
-            re.IGNORECASE
+        # 1. Bulleted / prefixed addendum header (e.g. '• URAR: Legal Description\n...')
+        regex_prefixed = re.compile(
+            rf'(?:^|[\r\n])\s*(?:[•\*\-]\s*)?(?:URAR|1004|1025|1073|1004C|2055|Subject)\s*[:\-–]\s*{pat}\b[^\r\n]*?(?:[:\-]\s*([^\r\n]+)|[\r\n]+([\s\S]+?)){stop_lookahead}',
+            re.IGNORECASE,
         )
-        m = regex.search(full_text)
-        if m:
-            val = re.sub(r'\s+', ' ', m.group(1)).strip(" \t\r\n•*-")
-            if val and not re.match(r'^(?:see\s+(?:addendum|attached|addenda)|n/?a|none)$', val, re.IGNORECASE):
+        for m in regex_prefixed.finditer(full_text):
+            raw = m.group(1) if m.group(1) else m.group(2)
+            val = re.sub(r'\s+', ' ', raw or "").strip(" \t\r\n•*-")
+            if val and not _is_addendum_placeholder(val):
+                return val
+
+        # 2. Standalone addendum header with colon (e.g. 'Legal Description:\n...')
+        regex_plain = re.compile(
+            rf'(?:^|[\r\n])\s*(?:[•\*\-]\s*)?{pat}\s*:\s*(?:([^\r\n]+)|[\r\n]+([\s\S]+?)){stop_lookahead}',
+            re.IGNORECASE,
+        )
+        for m in regex_plain.finditer(full_text):
+            raw = m.group(1) if m.group(1) else m.group(2)
+            val = re.sub(r'\s+', ' ', raw or "").strip(" \t\r\n•*-")
+            if val and not _is_addendum_placeholder(val):
                 return val
     return ""
+
+
+_DEFAULT_ADDENDUM_FIELD_ALIASES: Dict[str, List[str]] = {
+    "Borrower": [r'(?:Subject\s*[-–:]\s*)?Borrower(?:\s+Name)?'],
+    "Owner of Public Record": [r'(?:Subject\s*[-–:]\s*)?(?:Current\s+Owner(?:\s+of\s+Public\s+Record)?|Owner\s+of\s+(?:Public\s+)?Record)'],
+    "Legal Description": [r'(?:Subject\s*[-–:]\s*)?(?:Property\s+)?Legal\s+Description'],
+    "Assessor's Parcel #": [r"(?:Subject\s*[-–:]\s*)?(?:Assessor(?:'s)?\s*Parcel\s*(?:#|Number)?|Parcel\s*(?:#|ID|Number)|APN)"],
+    "Neighborhood Name": [r'(?:Subject\s*[-–:]\s*)?Neighborhood\s+Name'],
+    "Neighborhood Description": [r'Neighborhood\s*[-–:]\s*Description', r'Neighborhood\s+Description'],
+    "Market Conditions": [r'Neighborhood\s*[-–:]\s*Market\s+Conditions', r'Market\s+Conditions'],
+    "Zoning Description": [r'(?:Site\s*[-–:]\s*)?Zoning\s+Description'],
+    "Dimensions": [r'(?:Site\s*[-–:]\s*)?(?:Site\s+)?Dimensions'],
+    "Site Area": [r'(?:Site\s*[-–:]\s*)?(?:Site\s+)?Area'],
+    "Lender/Client": [r'(?:Subject\s*[-–:]\s*)?Lender(?:\s*/\s*Client)?(?:\s+Name)?'],
+}
+
+
+def _build_addendum_patterns_for_field(field_name: str, extra_aliases: Optional[Dict[str, List[str]]] = None) -> List[str]:
+    """Build regex patterns to locate a field's addendum entry from its label."""
+    patterns: List[str] = []
+    if extra_aliases and field_name in extra_aliases:
+        patterns.extend(extra_aliases[field_name])
+    if field_name in _DEFAULT_ADDENDUM_FIELD_ALIASES:
+        for p in _DEFAULT_ADDENDUM_FIELD_ALIASES[field_name]:
+            if p not in patterns:
+                patterns.append(p)
+    cleaned = re.sub(r'[\$#:]+$', '', field_name).strip()
+    cleaned = re.sub(r'\(s\)', 's?', cleaned, flags=re.IGNORECASE)
+    tokens = [re.escape(t) for t in re.split(r'\s+', cleaned) if t]
+    if tokens:
+        auto_pat = r'\s+'.join(tokens).replace(r'/', r'\s*/\s*')
+        sec_pat = rf'(?:(?:Subject|Contract|Neighborhood|Site|Improvements|Reconciliation)\s*[-–:]\s*)?{auto_pat}'
+        if sec_pat not in patterns:
+            patterns.append(sec_pat)
+    return patterns
+
+
+_ADDENDUM_PREFIX_RE = re.compile(
+    r'^((?:see\s+(?:attached\s+)?(?:addend(?:um|a)|additional\s+comments?|text(?:\s+addend(?:um|a))?|comments?|attached)|please\s+see\s+(?:additional\s+comments?|addend(?:um|a))|refer\s+to(?:\s+addend(?:um|a))?)[.!:\s\-]*)([\s\S]+)$',
+    re.IGNORECASE,
+)
+
+
+def split_addendum_commentary(
+    raw_val: str,
+    addendum_texts: Optional[List[str]] = None,
+    patterns: Optional[List[str]] = None,
+) -> Tuple[str, str]:
+    """
+    Splits a field containing an addendum reference (e.g. 'See attached addenda. <text>')
+    into (box_value, commentary_value). If raw_val is only a placeholder and
+    addendum_texts/patterns are provided, looks up commentary from addendum_texts.
+    """
+    s = (raw_val or "").strip()
+    if not s:
+        return "", ""
+    m_pref = _ADDENDUM_PREFIX_RE.match(s)
+    if m_pref:
+        box_part = m_pref.group(1).strip()
+        comm_part = m_pref.group(2).strip()
+        if comm_part:
+            return box_part, comm_part
+    if _is_addendum_placeholder(s) and addendum_texts and patterns:
+        for txt_src in addendum_texts:
+            if not txt_src:
+                continue
+            found = _extract_urar_addendum_field(txt_src, patterns)
+            if found:
+                return s, found
+    return s, ""
+
+
+def populate_addendum_comment_fields(
+    section_dict: Dict[str, Any],
+    addendum_texts: List[str],
+    extra_aliases: Optional[Dict[str, List[str]]] = None,
+) -> None:
+    """
+    Dynamically inspects every field in section_dict. Whenever a non-empty string
+    value refers to an addendum (e.g. 'See attached addenda.'), searches
+    addendum_texts for that field and stores the extracted comment under
+    '<FieldName> Comment'.
+    """
+    if not isinstance(section_dict, dict) or not addendum_texts:
+        return
+    snapshot = list(section_dict.items())
+    for key, val in snapshot:
+        if not isinstance(key, str) or not isinstance(val, str):
+            continue
+        if key.lower().endswith("comment") or key.startswith("has_") or key.endswith(("_pages", "_details", "_presence")):
+            continue
+        if not val.strip() or not _is_addendum_placeholder(val):
+            continue
+        comment_key = f"{key} Comment"
+        if str(section_dict.get(comment_key, "")).strip():
+            continue
+        patterns = _build_addendum_patterns_for_field(key, extra_aliases=extra_aliases)
+        for txt_src in addendum_texts:
+            if not txt_src:
+                continue
+            found = _extract_urar_addendum_field(txt_src, patterns)
+            if found:
+                section_dict[comment_key] = found
+                break
 
 
 def _detect_1004mc_presence(root: ET.Element, embedded_doc: Optional[ET.Element] = None) -> Tuple[bool, str]:
@@ -1541,14 +1685,14 @@ def find_comparable_rent_schedule_pages(doc) -> List[int]:
         if not is_rent_title:
             continue
             
-        has_table_header = "ITEM" in txt and ("SUBJECT" in txt or "COMPARABLE" in txt)
+        has_table_header = bool(re.search(r'\bITEM\b', txt)) and ("SUBJECT" in txt or "COMPARABLE" in txt)
         markers = [
             "MONTHLY RENTAL", "IF CURRENTLY RENTED", "DATE LEASE", "LEASE BEGINS", "LEASE EXPIRES",
             "ADJUSTED MONTHLY RENT", "DATA SOURCE", "RENT ADJUSTMENTS", "ABOVE GRADE", "ROOM COUNT",
             "GROSS LIVING AREA", "NET ADJ", "INDICATED MONTHLY", "MARKET RENT", "LESS: UTILITIES"
         ]
         matched_markers = sum(1 for m in markers if m in txt)
-        if has_table_header or matched_markers >= 3:
+        if (has_table_header and matched_markers >= 3) or matched_markers >= 5:
             pages.append(idx)
     return pages
 
@@ -1891,11 +2035,72 @@ def extract_rent_schedule_from_pdf_page(page, start_comp_num: int = 1) -> Dict[s
             elif re.match(r'^[\d,]+(?:\.\d+)?$', w[4]) and w[4] not in ['1007', '1000']:
                 reconciliation["TO BE $"] = _clean_currency(w[4])
 
+    meaningful_keys = (
+        "Address", "Proximity to Subject", "Date Lease Begins", "Date Lease Expires",
+        "Monthly Rental", "Adjusted Monthly Rent", "Data Source",
+        "Indicated Monthly Market Rent", "Gross Living Area"
+    )
+    comps_data = {
+        k: v for k, v in comps_data.items()
+        if any(str(v.get(mk, "")).strip() for mk in meaningful_keys)
+    }
+
     return {
         "Subject": subject_data,
         "comparables": comps_data,
         "reconciliation": reconciliation
     }
+
+
+def merge_rent_schedule_comps(
+    existing_comps: Dict[str, Dict[str, Any]],
+    new_comps: Dict[str, Dict[str, Any]],
+) -> None:
+    """
+    Merges newly extracted Form 1007 rent comparables into existing_comps without
+    creating duplicate entries when the same comparable appears in both XML and
+    embedded PDF (or on repeated PDF pages).
+    """
+    def _norm_addr(addr: str) -> str:
+        return re.sub(r'[^A-Z0-9]', '', (addr or "").upper())
+
+    def _find_matching_key(candidate: Dict[str, Any]) -> Optional[str]:
+        cand_addr = _norm_addr(candidate.get("Address", ""))
+        if len(cand_addr) < 6:
+            return None
+        cand_rent = str(candidate.get("Monthly Rental", "")).strip()
+        cand_src = str(candidate.get("Data Source", "")).strip().upper()
+        for ek, ev in existing_comps.items():
+            if _norm_addr(ev.get("Address", "")) != cand_addr:
+                continue
+            ex_rent = str(ev.get("Monthly Rental", "")).strip()
+            ex_src = str(ev.get("Data Source", "")).strip().upper()
+            if cand_rent and ex_rent and cand_rent != ex_rent and cand_src and ex_src and cand_src != ex_src:
+                continue
+            return ek
+        return None
+
+    def _next_comp_key() -> str:
+        used_nums = set()
+        for ek in existing_comps.keys():
+            m = re.search(r'(\d+)', ek)
+            if m:
+                used_nums.add(int(m.group(1)))
+        n = 1
+        while n in used_nums:
+            n += 1
+        return f"COMPARABLE NO. {n}"
+
+    for _, cv in new_comps.items():
+        if not cv:
+            continue
+        match_key = _find_matching_key(cv)
+        if match_key is not None:
+            for fk, fv in cv.items():
+                if fv and (fk not in existing_comps[match_key] or not existing_comps[match_key][fk]):
+                    existing_comps[match_key][fk] = fv
+        else:
+            existing_comps[_next_comp_key()] = cv
 
 
 def _detect_form_type_from_xml(root: ET.Element) -> str:
@@ -5321,6 +5526,8 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         high_part = f"${_clean_currency(sale_high)}" if sale_high else "$____"
         sales_str = f"There are {cnt_part} comparable sales in the subject neighborhood within the past twelve months ranging in sale price from {low_part} to {high_part}"
 
+    sales_comp_box, sales_comp_commentary = split_addendum_commentary(sales_comp_comment)
+
     info_of_sales_section = {
         "There are ____ comparable properties currently offered for sale in the subject neighborhood ranging in price from$ ___to $___": offered_str,
         "There are ___comparable sales in the subject neighborhoodwithin the past twelvemonths ranging in sale price from$___ to $____": sales_str,
@@ -5343,8 +5550,9 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         "Data source(s) for comparable sales research": comp_prior_src,
         "Prior Sale History: Data source(s) for comparables": comp_prior_src,
         "Analysis of prior sale or transfer history of the subject property and comparable sales": prior_anal_comment,
-        "Summary of Sales Comparison Approach": sales_comp_comment,
-        "Summary of Sales Comparison Approach.": sales_comp_comment,
+        "Summary of Sales Comparison Approach": sales_comp_box,
+        "Summary of Sales Comparison Approach.": sales_comp_box,
+        "Summary of Sales Comparison Approach Commentary": sales_comp_commentary,
         "Indicated Value by Sales Comparison Approach $": sales_comp_ind_val,
         "Indicated Value by Sales Comparison Approach": sales_comp_ind_val,
         "Indicated Value by: Sales Comparison Approach $": sales_comp_ind_val,
@@ -6249,21 +6457,14 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
                 # Check for Form 1007 Comparable Rent Schedule in embedded PDF
                 rent_pages = find_comparable_rent_schedule_pages(doc)
                 if rent_pages:
-                    for page_offset, p_idx in enumerate(rent_pages):
-                        start_comp = 1 + (page_offset * 3)
-                        pdf_rent_data = extract_rent_schedule_from_pdf_page(doc[p_idx], start_comp_num=start_comp)
+                    for p_idx in rent_pages:
+                        pdf_rent_data = extract_rent_schedule_from_pdf_page(doc[p_idx], start_comp_num=1)
                         # Merge Subject rent fields
                         for sk, sv in pdf_rent_data.get("Subject", {}).items():
                             if sv and (sk not in single_family_rent_schedule or not single_family_rent_schedule[sk]):
                                 single_family_rent_schedule[sk] = sv
-                        # Merge Comps
-                        for ck, cv in pdf_rent_data.get("comparables", {}).items():
-                            if ck not in sf_rent_comps:
-                                sf_rent_comps[ck] = cv
-                            else:
-                                for fk, fv in cv.items():
-                                    if fv and (fk not in sf_rent_comps[ck] or not sf_rent_comps[ck][fk]):
-                                        sf_rent_comps[ck][fk] = fv
+                        # Merge Comps (deduplicating against XML and earlier PDF pages)
+                        merge_rent_schedule_comps(sf_rent_comps, pdf_rent_data.get("comparables", {}))
                         # Merge Reconciliation
                         for rk, rv in pdf_rent_data.get("reconciliation", {}).items():
                             if rv:
@@ -6822,18 +7023,45 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
     has_uad_pages, uad_present_str, uad_pages, uad_details = _detect_uad_pages_presence(root, embedded_doc=embedded_doc)
 
     # Build standard sections matching UI
-    # Fallback for Borrower, Owner of Public Record, and Neighborhood Description from Supplemental Addendum ('• URAR: ...')
-    _placeholder_re = re.compile(r'^(?:see\s+(?:addendum|attached|addenda|additional\s+comments?|text|comments?)|please\s+see\s+additional\s+comments?|refer\s+to|n/?a|none|\*+)$', re.IGNORECASE)
-    if not borrower_name or _placeholder_re.match(borrower_name.strip()):
-        add_borr = _extract_urar_addendum_field(full_narrative, [r'Borrower'])
-        if add_borr:
-            borrower_name = add_borr
-    if not owner_name or _placeholder_re.match(owner_name.strip()):
-        add_owner = _extract_urar_addendum_field(full_narrative, [r'Current\s+Owner', r'Owner\s+of\s+Public\s+Record'])
-        if add_owner:
-            owner_name = add_owner
-    if not nb_desc or _placeholder_re.match(nb_desc.strip()) or "see additional comments" in nb_desc.lower() or "see addendum" in nb_desc.lower():
-        add_nb_desc = _extract_urar_addendum_field(full_narrative, [r'Neighborhood\s*[-–:]\s*Description', r'Neighborhood\s+Description'])
+    # Fallback for Borrower, Owner of Public Record, Legal Description, and Neighborhood Description from Supplemental Addendum / Embedded PDF
+    addendum_search_texts = [full_narrative]
+    need_pdf_addendum = any([
+        _is_addendum_placeholder(borrower_name),
+        _is_addendum_placeholder(owner_name),
+        _is_addendum_placeholder(legal_desc),
+        _is_addendum_placeholder(nb_desc),
+    ])
+    if need_pdf_addendum and embedded_doc is not None and embedded_doc.text and fitz is not None:
+        try:
+            pdf_bytes = base64.b64decode(embedded_doc.text.strip())
+            pdf_doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+            pdf_all_txt = "\n".join((p.get_text("text") or "") for p in pdf_doc)
+            pdf_doc.close()
+            if pdf_all_txt.strip():
+                addendum_search_texts.append(pdf_all_txt)
+        except Exception:
+            pass
+
+    def _resolve_from_addendum(patterns: List[str]) -> str:
+        for txt_src in addendum_search_texts:
+            if not txt_src:
+                continue
+            found = _extract_urar_addendum_field(txt_src, patterns)
+            if found:
+                return found
+        return ""
+
+    borrower_comment = ""
+    owner_comment = ""
+    legal_desc_comment = ""
+    if _is_addendum_placeholder(borrower_name):
+        borrower_comment = _resolve_from_addendum([r'(?:Subject\s*[-–:]\s*)?Borrower(?:\s+Name)?'])
+    if _is_addendum_placeholder(owner_name):
+        owner_comment = _resolve_from_addendum([r'(?:Subject\s*[-–:]\s*)?(?:Current\s+Owner(?:\s+of\s+Public\s+Record)?|Owner\s+of\s+(?:Public\s+)?Record)'])
+    if _is_addendum_placeholder(legal_desc):
+        legal_desc_comment = _resolve_from_addendum([r'(?:Subject\s*[-–:]\s*)?(?:Property\s+)?Legal\s+Description'])
+    if _is_addendum_placeholder(nb_desc) or "see additional comments" in nb_desc.lower() or "see addendum" in nb_desc.lower():
+        add_nb_desc = _resolve_from_addendum([r'Neighborhood\s*[-–:]\s*Description', r'Neighborhood\s+Description'])
         if add_nb_desc:
             nb_desc = add_nb_desc
 
@@ -6882,8 +7110,11 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         "State": prop_state,
         "Zip Code": prop_zip,
         "Borrower": borrower_name,
+        "Borrower Comment": borrower_comment,
         "Owner of Public Record": owner_name,
+        "Owner of Public Record Comment": owner_comment,
         "Legal Description": legal_desc,
+        "Legal Description Comment": legal_desc_comment,
         "Assessor's Parcel #": apn,
         "Tax Year": tax_year,
         "R.E. Taxes $": taxes,
@@ -9632,6 +9863,46 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
             reconciliation_section["Comment on Increase in Value"] = inc_comm
     except Exception:
         pass
+
+    # Dynamically populate '<FieldName> Comment' for any field containing 'See attached addenda.' etc.
+    all_sections_for_addendum = [
+        subject_section,
+        contract_section,
+        neighborhood_section,
+        site_section,
+        improvements_section,
+        reconciliation_section,
+    ]
+    has_any_placeholder = any(
+        isinstance(v, str) and v.strip() and _is_addendum_placeholder(v)
+        for sec in all_sections_for_addendum
+        if isinstance(sec, dict)
+        for k, v in sec.items()
+        if isinstance(k, str) and not k.lower().endswith("comment")
+    )
+    dynamic_addendum_texts = [full_narrative]
+    if has_any_placeholder and embedded_doc is not None and embedded_doc.text and fitz is not None:
+        try:
+            pdf_bytes = base64.b64decode(embedded_doc.text.strip())
+            pdf_doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+            pdf_all_txt = "\n".join((p.get_text("text") or "") for p in pdf_doc)
+            pdf_doc.close()
+            if pdf_all_txt.strip():
+                dynamic_addendum_texts.append(pdf_all_txt)
+        except Exception:
+            pass
+    for sec in all_sections_for_addendum:
+        populate_addendum_comment_fields(sec, dynamic_addendum_texts)
+    if not info_of_sales_section.get("Summary of Sales Comparison Approach Commentary") and _is_addendum_placeholder(info_of_sales_section.get("Summary of Sales Comparison Approach", "")):
+        _, sc_comm_fallback = split_addendum_commentary(
+            info_of_sales_section.get("Summary of Sales Comparison Approach", ""),
+            dynamic_addendum_texts,
+            [r'Summary\s+of\s+Sales\s+Comparison\s+Approach', r'Sales\s+Comparison\s+(?:Approach\s+)?Comments?'],
+        )
+        if sc_comm_fallback:
+            info_of_sales_section["Summary of Sales Comparison Approach Commentary"] = sc_comm_fallback
+            sales_grid["Summary of Sales Comparison Approach Commentary"] = sc_comm_fallback
+            merged_info_of_sales["Summary of Sales Comparison Approach Commentary"] = sc_comm_fallback
 
     # Combined master fields object
     fields: Dict[str, Any] = {
