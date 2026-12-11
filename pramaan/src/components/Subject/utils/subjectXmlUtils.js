@@ -144,36 +144,39 @@ export const detectFormTypeFromXmlFile = (file, callback) => {
 export const normalizeExtractedFormType = (raw, currentSelectedType) => {
   if (!raw) return currentSelectedType || null;
   const s = String(raw).trim();
-  const upper = s.toUpperCase();
+  const has216Suffix = /\+\s*216\b/i.test(s);
+  const baseRaw = s.replace(/\s*\+\s*216\b/gi, '').trim() || s;
+  const upper = baseRaw.toUpperCase();
+  const with216 = (base) => (has216Suffix && base && !String(base).includes('216') ? `${base} + 216` : base);
   if (
     upper.includes('ARV') ||
     (upper.includes('SUBJECT') && upper.includes('AS-IS')) ||
     (upper.includes('SUBJECT') && upper.includes('AS IS')) ||
     (upper.includes('SUBJECT') && upper.includes('TO'))
   ) {
-    return '1004 Subject-To ARV w/ As-Is';
+    return with216('1004 Subject-To ARV w/ As-Is');
   }
   if (currentSelectedType === '1004 Subject-To ARV w/ As-Is' && (upper === '1004' || upper === 'URAR' || upper === 'FRE70')) {
-    return '1004 Subject-To ARV w/ As-Is';
+    return with216('1004 Subject-To ARV w/ As-Is');
   }
-  if ((upper.includes('1004C') && upper.includes('1007')) || upper === '1004C + 1007') return '1004C + 1007';
-  if ((upper.includes('1004') && upper.includes('1007')) || upper === '1004 + 1007') return '1004 + 1007';
-  if ((upper.includes('1025') && upper.includes('1007')) || upper === '1025 + 1007') return '1025 + 1007';
-  if ((upper.includes('1073') && upper.includes('1007')) || upper === '1073 + 1007') return '1073 + 1007';
-  if (upper.includes('1025') || upper.includes('SMALL RESIDENTIAL')) return '1025';
-  if (upper.includes('1073') || upper.includes('465') || upper.includes('CONDOMINIUM')) return '1073';
-  if (upper.includes('1004C') || upper.includes('MANUFACTURED') || upper.includes('70B') || upper.includes('FRE70B') || upper.includes('FRE 70B')) return '1004C';
-  if (upper.includes('1004D')) return '1004D';
-  if (upper.includes('2055')) return '2055';
-  if (upper.includes('1075')) return '1075';
-  if (upper.includes('2090')) return '2090';
-  if (upper.includes('2095')) return '2095';
-  if (upper.includes('203K')) return '203k-FHA';
-  if (upper.includes('1007')) return '1007';
+  if ((upper.includes('1004C') && upper.includes('1007')) || upper === '1004C + 1007') return with216('1004C + 1007');
+  if ((upper.includes('1004') && upper.includes('1007')) || upper === '1004 + 1007') return with216('1004 + 1007');
+  if ((upper.includes('1025') && upper.includes('1007')) || upper === '1025 + 1007') return with216('1025 + 1007');
+  if ((upper.includes('1073') && upper.includes('1007')) || upper === '1073 + 1007') return with216('1073 + 1007');
+  if (upper.includes('1025') || upper.includes('SMALL RESIDENTIAL')) return with216('1025');
+  if (upper.includes('1073') || upper.includes('465') || upper.includes('CONDOMINIUM')) return with216('1073');
+  if (upper.includes('1004C') || upper.includes('MANUFACTURED') || upper.includes('70B') || upper.includes('FRE70B') || upper.includes('FRE 70B')) return with216('1004C');
+  if (upper.includes('1004D')) return with216('1004D');
+  if (upper.includes('2055')) return with216('2055');
+  if (upper.includes('1075')) return with216('1075');
+  if (upper.includes('2090')) return with216('2090');
+  if (upper.includes('2095')) return with216('2095');
+  if (upper.includes('203K')) return with216('203k-FHA');
+  if (upper.includes('1007')) return with216('1007');
   if (upper.includes('216')) return '216';
-  if (upper.includes('1004MC')) return '1004MC';
-  if (upper.includes('1004') || upper.includes('URAR') || upper.includes('FRE70')) return '1004';
-  if (upper.includes('ERC') || upper.includes('ECR')) return 'ERC';
+  if (upper.includes('1004MC')) return with216('1004MC');
+  if (upper.includes('1004') || upper.includes('URAR') || upper.includes('FRE70')) return with216('1004');
+  if (upper.includes('ERC') || upper.includes('ECR')) return with216('ERC');
   if (upper.includes('VERSION 1') || upper.includes('VERSION #1') || upper.includes('APPRAISAL VERSION') || upper.includes('UAD 3.6') || upper.includes('3.6')) return 'Appraisal Version #1';
   return s;
 };

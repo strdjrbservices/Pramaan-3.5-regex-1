@@ -100,10 +100,11 @@ def _disk_cache_path(key: tuple) -> str:
 
 
 def _cache_get(key: tuple):
+    stamped_key = key + (_get_extractor_stamp(),)
     with _EXTRACTION_CACHE_LOCK:
-        val = _EXTRACTION_CACHE.get(key)
+        val = _EXTRACTION_CACHE.get(stamped_key)
         if val is not None:
-            _EXTRACTION_CACHE.move_to_end(key)
+            _EXTRACTION_CACHE.move_to_end(stamped_key)
             return val
     try:
         fpath = _disk_cache_path(key)
@@ -111,8 +112,8 @@ def _cache_get(key: tuple):
             with open(fpath, "r", encoding="utf-8") as fh:
                 val = json.load(fh)
             with _EXTRACTION_CACHE_LOCK:
-                _EXTRACTION_CACHE[key] = val
-                _EXTRACTION_CACHE.move_to_end(key)
+                _EXTRACTION_CACHE[stamped_key] = val
+                _EXTRACTION_CACHE.move_to_end(stamped_key)
                 while len(_EXTRACTION_CACHE) > _EXTRACTION_CACHE_MAX:
                     _EXTRACTION_CACHE.popitem(last=False)
             return val
@@ -122,9 +123,10 @@ def _cache_get(key: tuple):
 
 
 def _cache_set(key: tuple, val: dict) -> None:
+    stamped_key = key + (_get_extractor_stamp(),)
     with _EXTRACTION_CACHE_LOCK:
-        _EXTRACTION_CACHE[key] = val
-        _EXTRACTION_CACHE.move_to_end(key)
+        _EXTRACTION_CACHE[stamped_key] = val
+        _EXTRACTION_CACHE.move_to_end(stamped_key)
         while len(_EXTRACTION_CACHE) > _EXTRACTION_CACHE_MAX:
             _EXTRACTION_CACHE.popitem(last=False)
     try:

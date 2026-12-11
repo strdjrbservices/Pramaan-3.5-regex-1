@@ -82,6 +82,7 @@ import Form1004D from './2.6/1004D';
 import Version1 from './Version1/Version1';
 import ECR from './ECR';
 import PhotosGallerySection from './components/PhotosGallerySection';
+import Form216Section from './components/Form216Section';
 import { EditableField, GridInfoCard } from './components/FormComponents';
 import StateRequirementCheck, { STATE_REQUIREMENTS_PROMPT } from '../check/StateRequirementCheck';
 import UnpaidOkCheck, { UNPAID_OK_PROMPT } from '../check/UnpaidOkCheck';
@@ -4331,9 +4332,18 @@ function Subject({ defaultFormType }) {
     },
     'GLA': { 'Improvements': 'GLA Improvements Count', 'Grid': 'GLA Sales Comparison Approach Count', 'Photo': 'GLA Photo Count', 'Floorplan': 'GLA Floorplan Count' }
   };
-  const formTypes = ['1004', '1004 Subject-To ARV w/ As-Is', '1004C', '1004C + 1007', '1004D', '1025', '1073', '2090', '203k-FHA', '2055', '1075', '2095', '1007', '216', '1025 + 1007', '1073 + 1007', '1004 + 1007', '1004MC', 'Appraisal Version #1', 'ERC'];
+  const formTypes = ['1004', '1004 + 216', '1004 Subject-To ARV w/ As-Is', '1004C', '1004C + 1007', '1004C + 216', '1004D', '1025', '1025 + 216', '1025 + 1007', '1025 + 1007 + 216', '1073', '1073 + 216', '1073 + 1007', '1073 + 1007 + 216', '2090', '2090 + 216', '203k-FHA', '2055', '1075', '2095', '1007', '216', '1004 + 1007', '1004 + 1007 + 216', '1004MC', 'Appraisal Version #1', 'ERC'];
 
   const hasAsIsPriorSales = Boolean(data?.AS_IS_PRIOR_SALE_HISTORY || data?.['As-Is Prior Sale History']);
+  const _nonEmptyObj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length > 0);
+  const has216 = Boolean(
+    data?.has_216 === true ||
+    _nonEmptyObj(data?.['Operating Income Statement']) ||
+    _nonEmptyObj(data?.FORM_216) ||
+    _nonEmptyObj(data?.['216']) ||
+    selectedFormType === '216' ||
+    String(selectedFormType || '').includes('216')
+  );
 
   const sections = useMemo(() => [
     ...((selectedFormType === '1004 Subject-To ARV w/ As-Is' || String(selectedFormType).includes('ARV')) ? [{ id: 'arv-as-is-section', title: 'ARV & As-Is Review', category: 'ARV_AS_IS', icon: <MonetizationOnIcon /> }] : []),
@@ -4362,6 +4372,7 @@ function Subject({ defaultFormType }) {
     ...((selectedFormType === '1004 Subject-To ARV w/ As-Is' || String(selectedFormType).includes('ARV')) ? [{ id: 'as-is-reconciliation-section', title: 'As-Is Reconciliation', category: 'AS_IS_RECONCILIATION', icon: <BalanceIcon /> }] : []),
     { id: 'cost-approach-section', title: 'Cost Approach', category: 'COST_APPROACH', icon: <CalculateIcon /> },
     { id: 'income-approach-section', title: 'Income Approach', category: 'INCOME_APPROACH', icon: <AttachMoneyIcon /> },
+    ...(has216 ? [{ id: 'operating-income-statement-section', title: 'Operating Income (216)', category: 'FORM_216', icon: <RequestQuoteIcon /> }] : []),
     { id: 'pud-info-section', title: 'PUD Information', category: 'PUD_INFO', icon: <DomainIcon /> },
     { id: 'market-conditions-section', title: 'Market Conditions', category: 'MARKET_CONDITIONS', icon: <TrendingUpIcon /> },
     { id: 'condo-coop-section', title: 'Condo/Co-op', category: ['CONDO', 'CONDO_FORECLOSURE'], icon: <BusinessIcon /> },
@@ -4371,7 +4382,7 @@ function Subject({ defaultFormType }) {
     { id: 'photos-exhibits-section', title: 'Photos & Exhibits', category: 'EXTRACTED_PHOTOS', icon: <PhotoLibraryIcon /> },
     { id: 'raw-output', title: 'Raw Output', icon: <CodeIcon /> },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  ], [engagementLetterFile, selectedFormType, hasAsIsPriorSales]);
+  ], [engagementLetterFile, selectedFormType, hasAsIsPriorSales, has216]);
 
   const salesGridRows = [
     { label: "Address", valueKey: "Address", subjectValueKey: "Property Address" },
@@ -5217,6 +5228,14 @@ function Subject({ defaultFormType }) {
         normalizedFields['formType'] = finalFormType;
         normalizedFields['selectedFormType'] = finalFormType;
         normalizedFields['has_1007'] = result.has_1007 ?? (finalFormType ? finalFormType.includes('1007') : false);
+        normalizedFields['has_216'] = Boolean(
+          result.has_216 === true ||
+          result.fields?.has_216 === true ||
+          result.clean_data?.has_216 === true ||
+          (result.fields?.['Operating Income Statement'] && Object.keys(result.fields['Operating Income Statement']).length > 0) ||
+          (result.clean_data?.['Operating Income Statement'] && Object.keys(result.clean_data['Operating Income Statement']).length > 0) ||
+          (finalFormType && finalFormType.includes('216'))
+        );
         setNotification({
           open: true,
           message: `Form type automatically set to '${finalFormType}'.`,
@@ -6829,7 +6848,8 @@ function Subject({ defaultFormType }) {
     const baseSections = sections.map(s => s.id);
     let visibleSectionIds = [];
 
-    switch (selectedFormType) {
+    const baseFormTypeForSections = String(selectedFormType || '').replace(/\s*\+\s*216\b/gi, '').trim() || selectedFormType;
+    switch (baseFormTypeForSections) {
       case 'ERC':
       case 'ECR':
         return [
@@ -6894,6 +6914,9 @@ function Subject({ defaultFormType }) {
         break;
       case '1004 + 1007':
         visibleSectionIds = baseSections.filter(id => !['comparable-rental-data', 'subject-rent-schedule', 'project-site-section', 'prior-sale-history-section', 'project-info-section', 'project-analysis-section', 'unit-descriptions-section'].includes(id));
+        break;
+      case '216':
+        visibleSectionIds = ['subject-info', 'operating-income-statement-section', 'photos-exhibits-section', 'raw-output'];
         break;
       default:
 
@@ -7000,7 +7023,8 @@ function Subject({ defaultFormType }) {
     // const revisionHandlers = createRevisionHandlers(data, setNotification, setNotes, dialogSetters);
 
     let formComponent;
-    switch (selectedFormType) {
+    const baseFormTypeForRender = String(selectedFormType || '').replace(/\s*\+\s*216\b/gi, '').trim() || selectedFormType;
+    switch (baseFormTypeForRender) {
       case '1004':
         formComponent = <Form1004 {...props} allData={{ ...data, comparisonData, formType: selectedFormType, selectedFile: activeReportFile, xmlFile, reportFile: activeReportFile, FILE_PATH: activeReportFile?.name || data?.FILE_PATH || '' }} selectedFile={activeReportFile} />;
         break;
@@ -7039,6 +7063,19 @@ function Subject({ defaultFormType }) {
       case '1004D':
         formComponent = <Form1004D />;
         break;
+      case '216':
+        formComponent = (
+          <Form216Section
+            id="operating-income-statement-section"
+            data={data}
+            allData={{ ...data, comparisonData, formType: selectedFormType }}
+            handleDataChange={handleDataChange}
+            editingField={editingField}
+            setEditingField={setEditingField}
+            isEditable={true}
+          />
+        );
+        break;
       default:
         return (
           <Typography sx={{ mt: 2, textAlign: 'center' }}>Please select a form type to see the report details.</Typography>
@@ -7046,7 +7083,20 @@ function Subject({ defaultFormType }) {
     }
     return (
       <Fade in={!!selectedFormType} timeout={1000}>
-        <div>{formComponent}</div>
+        <div>
+          {formComponent}
+          {has216 && selectedFormType !== '216' && (
+            <Form216Section
+              id="operating-income-statement-section"
+              data={data}
+              allData={{ ...data, comparisonData, formType: selectedFormType }}
+              handleDataChange={handleDataChange}
+              editingField={editingField}
+              setEditingField={setEditingField}
+              isEditable={true}
+            />
+          )}
+        </div>
       </Fade>
     );
   };

@@ -8213,6 +8213,32 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
                 data["Subject"]["1004MC Present"] = "Yes" if has_1004mc_pdf else "No"
                 data["Subject"]["has_1004mc"] = has_1004mc_pdf
 
+            # Form 216 (Operating Income Statement) Detection & Extraction in PDF
+            try:
+                from .xml_extractor import find_form_216_pages, extract_form_216_from_pdf
+                f216_pages_pdf = find_form_216_pages(doc)
+                if f216_pages_pdf.get("page1") is not None or f216_pages_pdf.get("page2") is not None:
+                    f216_data_pdf = extract_form_216_from_pdf(
+                        doc,
+                        f216_pages_pdf.get("page1"),
+                        f216_pages_pdf.get("page2"),
+                    )
+                    data["has_216"] = True
+                    data["216 Present"] = "Yes"
+                    data["216"] = f216_data_pdf
+                    data["FORM_216"] = f216_data_pdf
+                    data["Operating Income Statement"] = f216_data_pdf
+                    cur_ft = str(data.get("Form Type") or "").strip()
+                    if cur_ft and not re.search(r'\b216\b', cur_ft):
+                        data["Form Type"] = f"{cur_ft} + 216"
+                        data["From Type"] = data["Form Type"]
+                        data["formType"] = data["Form Type"]
+                else:
+                    data.setdefault("has_216", False)
+                    data.setdefault("216 Present", "No")
+            except Exception as _e216:
+                print(f"[pdf_extractor_offline] Form 216 warning: {_e216}")
+
             # USPAP / Appraisal and Report Identification Presence & Reporting Option Detection in PDF
             uspap_idx = page_indices.get("uspap_identification") if "page_indices" in locals() and isinstance(page_indices, dict) else None
             has_uspap_keywords = bool(re.search(r"uspap\s*(?:addendum|compliance|identification)?|appraisal\s+(?:and|&)\s+report\s+identification", full_doc_text, re.IGNORECASE))

@@ -2103,6 +2103,752 @@ def merge_rent_schedule_comps(
             existing_comps[_next_comp_key()] = cv
 
 
+def find_form_216_pages(doc) -> Dict[str, Optional[int]]:
+    """
+    Finds page index(es) containing Fannie Mae Form 216 / Freddie Mac Form 998
+    (Operating Income Statement) Page 1 and Page 2 in an embedded PDF.
+    """
+    result: Dict[str, Optional[int]] = {"page1": None, "page2": None}
+    if not doc:
+        return result
+    for idx, page in enumerate(doc):
+        txt = (page.get_text("text") or "").upper()
+        if not txt:
+            continue
+        is_form_216_marker = (
+            "OPERATING INCOME STATEMENT" in txt
+            or "ONE- TO FOUR-FAMILY INVESTMENT PROPERTY" in txt
+            or bool(re.search(r"\b(?:FORM\s*216|FANNIE\s*MAE\s*(?:FORM\s*)?216|FREDDIE\s*MAC\s*(?:FORM\s*)?998|FNM\s*216|FRE\s*998)\b", txt))
+        )
+        p1_markers = [
+            "ANNUAL INCOME AND EXPENSE",
+            "EFFECTIVE GROSS INCOME",
+            "TOTAL OPERATING EXPENSES",
+            "CURRENT RENT",
+            "MARKET RENT",
+            "UTILITY EXPENSE",
+            "GROSS ANNUAL RENTAL",
+            "VACANCY/RENT LOSS",
+            "VACANCY AND COLLECTION",
+            "GENERAL REPAIRS/MAINTENANCE",
+        ]
+        p2_markers = [
+            "REPLACEMENT RESERVE SCHEDULE",
+            "OPERATING INCOME RECONCILIATION",
+            "TOTAL REPLACEMENT RESERVES",
+            "MONTHLY OPERATING INCOME",
+            "NET CASH FLOW",
+            "MONTHLY HOUSING EXPENSE",
+        ]
+        p1_hits = sum(1 for m in p1_markers if m in txt)
+        p2_hits = sum(1 for m in p2_markers if m in txt)
+
+        if result["page1"] is None and is_form_216_marker and p1_hits >= 2:
+            result["page1"] = idx
+        elif result["page2"] is None and p2_hits >= 2 and (
+            is_form_216_marker
+            or "REPLACEMENT RESERVE SCHEDULE" in txt
+            or "OPERATING INCOME RECONCILIATION" in txt
+        ):
+            result["page2"] = idx
+    return result
+
+
+def _216_group_lines(words, y_tol: float = 3.5):
+    """Groups PyMuPDF words into horizontal lines sorted top-to-bottom, left-to-right."""
+    if not words:
+        return []
+    sorted_w = sorted(words, key=lambda w: (w[1], w[0]))
+    lines = []
+    cur = [sorted_w[0]]
+    cur_y = (sorted_w[0][1] + sorted_w[0][3]) / 2.0
+    for w in sorted_w[1:]:
+        wy = (w[1] + w[3]) / 2.0
+        if abs(wy - cur_y) <= y_tol:
+            cur.append(w)
+        else:
+            cur.sort(key=lambda item: item[0])
+            lines.append((cur_y, cur))
+            cur = [w]
+            cur_y = wy
+    if cur:
+        cur.sort(key=lambda item: item[0])
+        lines.append((cur_y, cur))
+    return lines
+
+
+def _216_clean_val(text: str) -> str:
+    t = re.sub(r'\s+', ' ', str(text or '')).strip()
+    if t in ('$', '-', '--', '—', 'N/A', 'n/a', ''):
+        return '' if t in ('$', '-', '--', '—', '') else t
+    t = re.sub(r'^\$\s*', '', t).strip()
+    return t
+
+
+def _216_format_currency(val: str) -> str:
+    v = _216_clean_val(val)
+    if not v:
+        return ''
+    if re.match(r'^[\d,]+(?:\.\d+)?$', v):
+        return f"${v}"
+    return v
+
+
+def _216_checkbox_is_checked(words, drawings, x_min: float, x_max: float, y_center: float, y_tol: float = 4.5) -> bool:
+    """Checks whether a PDF checkbox in [x_min, x_max] at y_center is marked (via text glyph or vector drawing)."""
+    # 1. Text-based checkmarks / X
+    for w in words:
+        wx = (w[0] + w[2]) / 2.0
+        wy = (w[1] + w[3]) / 2.0
+        if x_min <= wx <= x_max and abs(wy - y_center) <= y_tol:
+            wt = str(w[4]).strip()
+            if wt in ('X', 'x', '✓', '✔', 'þ', 'ý', '■', '●', '☒', '☑', 'V', 'v'):
+                return True
+
+    # 2. Vector-drawing based checkmarks / X / filled boxes
+    if drawings:
+        # Look for vector strokes/fills inside small checkbox regions
+        line_count = 0
+        for d in drawings:
+            dr = d.get("rect")
+            if not dr:
+                continue
+            rx0, ry0, rx1, ry1 = dr[0], dr[1], dr[2], dr[3]
+            rcx = (rx0 + rx1) / 2.0
+            rcy = (ry0 + ry1) / 2.0
+            rw = rx1 - rx0
+            rh = ry1 - ry0
+            if not (x_min - 2 <= rcx <= x_max + 2 and abs(rcy - y_center) <= y_tol + 2):
+                continue
+            # Ignore large table borders
+            if rw > 22 or rh > 22:
+                continue
+            items = d.get("items") or []
+            fill = d.get("fill")
+            # Filled dark square inside checkbox
+            if fill is not None and 2.5 <= rw <= 16 and 2.5 <= rh <= 16:
+                if isinstance(fill, (list, tuple)) and all(c < 0.5 for c in fill[:3]):
+                    return True
+            # Diagonal or multi-segment mark inside checkbox (an X has 2 diagonal lines)
+            for it in items:
+                if it and it[0] == 'l' and len(it) >= 3:
+                    p1, p2 = it[1], it[2]
+                    dx = abs(p1[0] - p2[0])
+                    dy = abs(p1[1] - p2[1])
+                    # Diagonal stroke (not horizontal/vertical box border)
+                    if dx > 2.0 and dy > 2.0 and dx < 18 and dy < 18:
+                        line_count += 1
+        if line_count >= 2:
+            return True
+    return False
+
+
+def _extract_216_page1(page) -> Dict[str, Any]:
+    """Extracts all structured data from Form 216 / Form 998 Page 1."""
+    out: Dict[str, Any] = {
+        "Property Address": {},
+        "units": [],
+        "Total Current Rent Per Month": "",
+        "Total Market Rent Per Month": "",
+        "utilities": [],
+        "income": [],
+        "expenses": [],
+    }
+    words = page.get_text("words") or []
+    if not words:
+        return out
+    try:
+        drawings = page.get_drawings() or []
+    except Exception:
+        drawings = []
+
+    lines = _216_group_lines(words, y_tol=3.5)
+
+    # --- 1. Header: File # and Property Address (Street, City, State, Zip Code) ---
+    street_x, city_x, state_x, zip_x = None, None, None, None
+    addr_label_y = None
+    for ly, lwords in lines[:20]:
+        ltxt = " ".join(w[4] for w in lwords)
+        if "Operating Income Statement" in ltxt:
+            # File # is often at top right on same/next line
+            for w in lwords:
+                if re.match(r'^[A-Za-z0-9\-]{4,}$', w[4]) and w[0] > 420 and w[4].lower() not in ("statement", "income", "operating"):
+                    out["Property Address"]["File #"] = w[4]
+        if "Street" in ltxt and "City" in ltxt and "State" in ltxt:
+            addr_label_y = ly
+            for w in lwords:
+                wt = w[4].strip()
+                if wt == "Street":
+                    street_x = (w[0] + w[2]) / 2.0
+                elif wt == "City":
+                    city_x = (w[0] + w[2]) / 2.0
+                elif wt == "State":
+                    state_x = (w[0] + w[2]) / 2.0
+                elif wt in ("Zip", "ZipCode"):
+                    zip_x = (w[0] + w[2]) / 2.0
+            break
+
+    if addr_label_y is not None and street_x is not None:
+        # Value line is right above Street/City/State/Zip Code
+        val_words = [w for w in words if (addr_label_y - 20) <= ((w[1] + w[3]) / 2.0) < (addr_label_y - 3)]
+        if val_words:
+            c_city = city_x or (street_x + 180)
+            c_state = state_x or (c_city + 80)
+            c_zip = zip_x or (c_state + 60)
+            b1 = (street_x + c_city) / 2.0 + 40
+            b2 = (c_city + c_state) / 2.0 + 15
+            b3 = (c_state + c_zip) / 2.0 + 10
+            st_w = sorted([w for w in val_words if w[0] < b1], key=lambda w: w[0])
+            ct_w = sorted([w for w in val_words if b1 <= w[0] < b2], key=lambda w: w[0])
+            sa_w = sorted([w for w in val_words if b2 <= w[0] < b3], key=lambda w: w[0])
+            zp_w = sorted([w for w in val_words if w[0] >= b3], key=lambda w: w[0])
+            out["Property Address"]["Street"] = " ".join(w[4] for w in st_w).strip()
+            out["Property Address"]["City"] = " ".join(w[4] for w in ct_w).strip()
+            out["Property Address"]["State"] = " ".join(w[4] for w in sa_w).strip()
+            out["Property Address"]["Zip Code"] = " ".join(w[4] for w in zp_w).strip()
+
+    # --- 2. Top Table: Unit Rental Schedule & Utility Expense ---
+    # Find column x-positions for Unit table & Utility table
+    exp_col_x = None
+    cur_rent_x = None
+    mkt_rent_x = None
+    owner_col_x = None
+    tenant_col_x = None
+    top_table_y_min = 0.0
+    top_table_y_max = 400.0
+
+    for ly, lwords in lines:
+        ltxt = " ".join(w[4] for w in lwords)
+        if "Currently" in ltxt or "Expiration" in ltxt or "Utility Expense" in ltxt:
+            if top_table_y_min == 0.0:
+                top_table_y_min = ly
+            for w in lwords:
+                wt = w[4].strip()
+                cx = (w[0] + w[2]) / 2.0
+                if wt == "Expiration":
+                    exp_col_x = cx
+                elif wt == "Current":
+                    cur_rent_x = cx
+                elif wt == "Market":
+                    mkt_rent_x = cx
+                elif wt == "Owner":
+                    owner_col_x = cx
+                elif wt == "Tenant":
+                    tenant_col_x = cx
+        if "The applicant should complete" in ltxt or "Annual Income and Expense Projection" in ltxt:
+            top_table_y_max = ly
+            break
+
+    # Default fallbacks if headers were split slightly differently
+    exp_x0 = (exp_col_x - 35) if exp_col_x else 155.0
+    exp_x1 = (cur_rent_x - 35) if cur_rent_x else 225.0
+    cur_x0 = exp_x1
+    cur_x1 = (mkt_rent_x - 30) if mkt_rent_x else 295.0
+    mkt_x0 = cur_x1
+    mkt_x1 = (mkt_rent_x + 40) if mkt_rent_x else 375.0
+
+    # Parse Unit No. 1 .. 4 and Total
+    unit_rows_map = {}
+    total_row_y = None
+    for ly, lwords in lines:
+        if ly < top_table_y_min or ly > top_table_y_max:
+            continue
+        left_words = [w for w in lwords if w[0] < 100]
+        left_txt = " ".join(w[4] for w in left_words)
+        m_u = re.search(r'Unit\s*(?:No\.?)?\s*([1-4])\b', left_txt, re.I)
+        if m_u:
+            u_num = int(m_u.group(1))
+            unit_rows_map[u_num] = (ly, lwords)
+        elif re.match(r'^Total\b', left_txt.strip(), re.I) and total_row_y is None:
+            total_row_y = (ly, lwords)
+
+    for u_num in [1, 2, 3, 4]:
+        u_entry = {
+            "unit": f"Unit No. {u_num}",
+            "currently_rented": "",
+            "expiration_date": "",
+            "current_rent_per_month": "",
+            "market_rent_per_month": "",
+        }
+        if u_num in unit_rows_map:
+            uy, uwords = unit_rows_map[u_num]
+            # Find Yes / No label x positions on this row
+            yes_w = next((w for w in uwords if w[4].strip().lower() == "yes" and w[0] < 160), None)
+            no_w = next((w for w in uwords if w[4].strip().lower() == "no" and w[0] < 160), None)
+            if yes_w and no_w:
+                yes_checked = _216_checkbox_is_checked(words, drawings, yes_w[2] - 2, no_w[0] + 2, uy)
+                no_checked = _216_checkbox_is_checked(words, drawings, no_w[2] - 2, no_w[2] + 22, uy)
+                if yes_checked and not no_checked:
+                    u_entry["currently_rented"] = "Yes"
+                elif no_checked and not yes_checked:
+                    u_entry["currently_rented"] = "No"
+            # Expiration Date, Current Rent, Market Rent
+            exp_vals = [w[4] for w in uwords if exp_x0 <= ((w[0] + w[2]) / 2.0) < exp_x1 and w[4].strip() not in ("$", "Yes", "No")]
+            cur_vals = [w[4] for w in uwords if cur_x0 <= ((w[0] + w[2]) / 2.0) < cur_x1 and w[4].strip() != "$"]
+            mkt_vals = [w[4] for w in uwords if mkt_x0 <= ((w[0] + w[2]) / 2.0) < mkt_x1 and w[4].strip() != "$"]
+            u_entry["expiration_date"] = " ".join(exp_vals).strip()
+            u_entry["current_rent_per_month"] = _216_format_currency(" ".join(cur_vals))
+            u_entry["market_rent_per_month"] = _216_format_currency(" ".join(mkt_vals))
+        out["units"].append(u_entry)
+
+    if total_row_y is not None:
+        _, twords = total_row_y
+        cur_tot = [w[4] for w in twords if cur_x0 <= ((w[0] + w[2]) / 2.0) < cur_x1 and w[4].strip() != "$"]
+        mkt_tot = [w[4] for w in twords if mkt_x0 <= ((w[0] + w[2]) / 2.0) < mkt_x1 and w[4].strip() != "$"]
+        out["Total Current Rent Per Month"] = _216_format_currency(" ".join(cur_tot))
+        out["Total Market Rent Per Month"] = _216_format_currency(" ".join(mkt_tot))
+
+    # Parse Utility Expense (right half of top table)
+    utility_defs = [
+        ("Electricity", r'\bElectricity\b'),
+        ("Gas", r'\bGas\b'),
+        ("Fuel Oil", r'Fuel\s*Oil'),
+        ("Fuel (Other)", r'Fuel\s*\(Other\)'),
+        ("Water/Sewer", r'Water\s*/\s*Sewer'),
+        ("Trash Removal", r'Trash\s*Removal'),
+    ]
+    own_cx = owner_col_x or 480.0
+    ten_cx = tenant_col_x or 535.0
+    for u_name, u_pat in utility_defs:
+        paid_by = ""
+        for ly, lwords in lines:
+            if ly < top_table_y_min or ly > top_table_y_max:
+                continue
+            right_txt = " ".join(w[4] for w in lwords if 370 <= w[0] <= 475)
+            if re.search(u_pat, right_txt, re.I):
+                own_chk = _216_checkbox_is_checked(words, drawings, own_cx - 22, own_cx + 22, ly, y_tol=4.5)
+                ten_chk = _216_checkbox_is_checked(words, drawings, ten_cx - 22, ten_cx + 22, ly, y_tol=4.5)
+                if own_chk and not ten_chk:
+                    paid_by = "Paid By Owner"
+                elif ten_chk and not own_chk:
+                    paid_by = "Paid By Tenant"
+                break
+        out["utilities"].append({"name": u_name, "paid_by": paid_by})
+
+    # --- 3. Annual Income and Expense Projection for Next 12 months ---
+    proj_y_start = 0.0
+    for ly, lwords in lines:
+        ltxt = " ".join(w[4] for w in lwords)
+        if "Annual Income and Expense" in ltxt or "Income (Do not include" in ltxt:
+            proj_y_start = ly
+            break
+    if proj_y_start == 0.0:
+        proj_y_start = min(top_table_y_max, 260.0)
+    app_x = None
+    uw_x = None
+    for ly, lwords in lines:
+        if ly < proj_y_start:
+            continue
+        ltxt = " ".join(w[4] for w in lwords)
+        if "Applicant/Appraiser" in ltxt or "By Applicant" in ltxt:
+            for w in lwords:
+                if "Applicant" in w[4] or "Appraiser" in w[4]:
+                    app_x = (w[0] + w[2]) / 2.0
+        if "Underwriter" in ltxt:
+            for w in lwords:
+                if "Underwriter" in w[4]:
+                    uw_x = (w[0] + w[2]) / 2.0
+        if app_x and uw_x:
+            break
+
+    app_x0 = (app_x - 65) if app_x else 315.0
+    app_x1 = ((app_x + uw_x) / 2.0) if (app_x and uw_x) else 455.0
+    uw_x0 = app_x1
+    uw_x1 = 590.0
+
+    def _row_cols(lwords):
+        app_vals = [w[4] for w in lwords if app_x0 <= ((w[0] + w[2]) / 2.0) < app_x1 and w[4].strip() not in ("$", "+", "-", "–")]
+        uw_vals = [w[4] for w in lwords if uw_x0 <= ((w[0] + w[2]) / 2.0) < uw_x1 and w[4].strip() not in ("$", "+", "-", "–")]
+        return " ".join(app_vals).strip(), " ".join(uw_vals).strip()
+
+    # Income section rows
+    income_rows_spec = [
+        ("Gross Annual Rental (from unit(s) to be rented)", r'Gross\s+Annual\s+Rental'),
+        ("Other Income (include sources)", r'Other\s+Income'),
+        ("Total", r'^Total\b'),
+        ("Less Vacancy/Rent Loss", r'Less\s+Vacancy'),
+        ("Effective Gross Income", r'Effective\s+Gross\s+Income'),
+    ]
+    income_y_end = proj_y_start + 200
+    for ly, lwords in lines:
+        if ly <= proj_y_start:
+            continue
+        ltxt = " ".join(w[4] for w in lwords if w[0] < 310)
+        if re.search(r'^Expenses\b', ltxt, re.I):
+            income_y_end = ly
+            break
+
+    for label, pat in income_rows_spec:
+        app_v, uw_v, note_v, uw_pct = "", "", "", ""
+        for ly, lwords in lines:
+            if not (proj_y_start < ly < income_y_end):
+                continue
+            left_txt = " ".join(w[4] for w in lwords if w[0] < 310).strip()
+            if re.search(pat, left_txt, re.I):
+                if label == "Gross Annual Rental (from unit(s) to be rented)" and "(Current)" in " ".join(w[4] for w in lwords):
+                    note_v = "(Current)"
+                if label == "Less Vacancy/Rent Loss":
+                    # Extract amount and percentage e.g. "972 ( 3 %)" — pct often sits near app_x1 boundary
+                    split_x = max(app_x1 + 25.0, (uw_x - 30.0) if uw_x else app_x1 + 25.0)
+                    app_raw = " ".join(w[4] for w in lwords if app_x0 <= ((w[0] + w[2]) / 2.0) < split_x)
+                    uw_raw = " ".join(w[4] for w in lwords if split_x <= ((w[0] + w[2]) / 2.0) < uw_x1)
+                    m_app_pct = re.search(r'\(?\s*(\d+(?:\.\d+)?)\s*%\)?', app_raw)
+                    if m_app_pct:
+                        note_v = f"{m_app_pct.group(1)}%"
+                    m_app_amt = re.search(r'([\d,]+(?:\.\d+)?)', re.sub(r'\(.*?%.*?\)', '', app_raw))
+                    app_v = _216_format_currency(m_app_amt.group(1)) if m_app_amt else ""
+                    m_uw_pct = re.search(r'\(?\s*(\d+(?:\.\d+)?)\s*%\)?', uw_raw)
+                    if m_uw_pct:
+                        uw_pct = f"{m_uw_pct.group(1)}%"
+                    m_uw_amt = re.search(r'([\d,]+(?:\.\d+)?)', re.sub(r'\(.*?%.*?\)', '', uw_raw))
+                    uw_v = _216_format_currency(m_uw_amt.group(1)) if m_uw_amt else ""
+                else:
+                    raw_a, raw_u = _row_cols(lwords)
+                    app_v = _216_format_currency(raw_a)
+                    uw_v = _216_format_currency(raw_u)
+                break
+        entry = {"label": label, "note": note_v, "appraiser": app_v, "underwriter": uw_v}
+        if uw_pct:
+            entry["underwriter_pct"] = uw_pct
+        out["income"].append(entry)
+
+    # Expense section rows
+    expense_rows_spec = [
+        ("Electricity", r'^Electricity\b'),
+        ("Gas", r'^Gas\b'),
+        ("Fuel Oil", r'^Fuel\s*Oil\b'),
+        ("Fuel", r'^Fuel\b(?!\s*Oil)'),
+        ("Water/Sewer", r'^Water\s*/\s*Sewer\b'),
+        ("Trash Removal", r'^Trash\s*Removal\b'),
+        ("Pest Control", r'^Pest\s*Control\b'),
+        ("Other Taxes or Licenses", r'^Other\s+Taxes'),
+        ("Casual Labor", r'^Casual\s+Labor\b'),
+        ("Interior Paint/Decorating", r'^Interior\s+Paint'),
+        ("General Repairs/Maintenance", r'^General\s+Repairs'),
+        ("Management Expenses", r'^Management\s+Expenses\b'),
+        ("Supplies", r'^Supplies\b'),
+        ("Total Replacement Reserves - See Schedule on Pg. 2", r'^Total\s+Replacement\s+Reserves'),
+        ("Miscellaneous", r'^Miscellaneous\b'),
+        ("Total Operating Expenses", r'^Total\s+Operating\s+Expenses\b'),
+    ]
+    exp_y_end = 960.0
+    for ly, lwords in lines:
+        if ly <= income_y_end:
+            continue
+        ltxt = " ".join(w[4] for w in lwords if w[0] < 310).strip()
+        if re.search(r'^Freddie\s+Mac\b', ltxt, re.I):
+            exp_y_end = ly
+            break
+
+    for label, pat in expense_rows_spec:
+        app_v, uw_v = "", ""
+        for ly, lwords in lines:
+            if not (income_y_end < ly < exp_y_end):
+                continue
+            left_txt = " ".join(w[4] for w in lwords if w[0] < 310).strip()
+            if re.search(pat, left_txt, re.I):
+                raw_a, raw_u = _row_cols(lwords)
+                app_v = _216_format_currency(raw_a)
+                uw_v = _216_format_currency(raw_u)
+                break
+        out["expenses"].append({"label": label, "appraiser": app_v, "underwriter": uw_v})
+
+    return out
+
+
+def _extract_216_page2(page) -> Dict[str, Any]:
+    """Extracts Replacement Reserve Schedule, Operating Income Reconciliation, and Comments from Form 216 Page 2."""
+    out: Dict[str, Any] = {
+        "replacement_reserves": [],
+        "carpeting_reserves": [],
+        "Total Replacement Reserves": "",
+        "Total Replacement Reserves (Underwriter)": "",
+        "reconciliation": {
+            "Effective Gross Income": "",
+            "Total Operating Expenses": "",
+            "Operating Income": "",
+            "Monthly Operating Income": "",
+            "Monthly Housing Expense": "",
+            "Net Cash Flow": "",
+        },
+        "Appraiser's Comments": "",
+        "Appraiser Name": "",
+        "Appraiser Date": "",
+        "Underwriter's Comments": "",
+        "Underwriter Name": "",
+        "Underwriter Date": "",
+    }
+    words = page.get_text("words") or []
+    if not words:
+        return out
+    lines = _216_group_lines(words, y_tol=3.5)
+
+    # --- 1. Replacement Reserve Schedule ---
+    equip_specs = [
+        ("Stoves/Ranges", r'Stoves\s*/\s*Ranges'),
+        ("Refrigerators", r'Refrigerators'),
+        ("Dishwashers", r'Dishwashers'),
+        ("A/C Units", r'A/C\s*Units'),
+        ("C. Washer/Dryers", r'C\.\s*Washer'),
+        ("HW Heaters", r'HW\s*Heaters'),
+        ("Furnace(s)", r'Furnace'),
+        ("(Other)", r'^\(Other\)'),
+        ("Roof", r'^Roof\b'),
+    ]
+    # Find column x boundaries from Replacement Reserve header
+    cost_x, life_x, units_x, app_x, uw_x = 175.0, 240.0, 325.0, 415.0, 505.0
+    recon_y = 450.0
+    for ly, lwords in lines:
+        ltxt = " ".join(w[4] for w in lwords)
+        if "Operating Income Reconciliation" in ltxt:
+            recon_y = ly
+            break
+        if "Cost" in ltxt and "Life" in ltxt:
+            for w in lwords:
+                cx = (w[0] + w[2]) / 2.0
+                if w[4] == "Cost":
+                    cost_x = cx
+                elif w[4] == "Life":
+                    life_x = cx
+        if "Appraiser" in ltxt and "Adjustments" in ltxt:
+            for w in lwords:
+                cx = (w[0] + w[2]) / 2.0
+                if "Appraiser" in w[4]:
+                    app_x = cx
+                elif "Adjustments" in w[4]:
+                    uw_x = cx
+
+    for eq_name, eq_pat in equip_specs:
+        rc, rl, un, av, uv = "", "", "", "", ""
+        for ly, lwords in lines:
+            if ly >= recon_y:
+                break
+            left_txt = " ".join(w[4] for w in lwords if w[0] < 130).strip()
+            if re.search(eq_pat, left_txt, re.I):
+                nums_by_x = []
+                for w in lwords:
+                    wt = w[4].strip()
+                    if re.match(r'^[\d,]+(?:\.\d+)?$', wt):
+                        nums_by_x.append(((w[0] + w[2]) / 2.0, wt))
+                for nx, nv in nums_by_x:
+                    if nx < (cost_x + life_x) / 2.0 + 10 and nx >= 120:
+                        rc = _216_format_currency(nv)
+                    elif nx < (life_x + units_x) / 2.0:
+                        rl = nv
+                    elif nx < (units_x + app_x) / 2.0 - 15:
+                        un = nv
+                    elif nx < (app_x + uw_x) / 2.0 - 5:
+                        av = _216_format_currency(nv)
+                    else:
+                        uv = _216_format_currency(nv)
+                if eq_name == "Roof" and not un and (rc or rl or av):
+                    un = "One Bldg."
+                break
+        out["replacement_reserves"].append({
+            "equipment": eq_name,
+            "replacement_cost": rc,
+            "remaining_life": rl,
+            "units": un,
+            "appraiser": av,
+            "underwriter": uv,
+        })
+
+    # Carpeting rows + Total Replacement Reserves
+    for area_name, area_pat in [("(Units)", r'^\(Units\)'), ("(Public Areas)", r'^\(Public\s+Areas\)')]:
+        tsq, psq, rl, av, uv = "", "", "", "", ""
+        for ly, lwords in lines:
+            if ly >= recon_y:
+                break
+            left_txt = " ".join(w[4] for w in lwords if w[0] < 130).strip()
+            if re.search(area_pat, left_txt, re.I):
+                for w in lwords:
+                    wt = w[4].strip()
+                    nx = (w[0] + w[2]) / 2.0
+                    if re.match(r'^[\d,]+(?:\.\d+)?$', wt):
+                        if nx < 200:
+                            tsq = wt
+                        elif nx < 280:
+                            psq = _216_format_currency(wt)
+                        elif nx < 370:
+                            rl = wt
+                        elif nx < (app_x + uw_x) / 2.0 - 5:
+                            av = _216_format_currency(wt)
+                        else:
+                            uv = _216_format_currency(wt)
+                break
+        out["carpeting_reserves"].append({
+            "area": area_name,
+            "total_sq_yds": tsq,
+            "per_sq_yd": psq,
+            "remaining_life": rl,
+            "appraiser": av,
+            "underwriter": uv,
+        })
+
+    for ly, lwords in lines:
+        if ly >= recon_y:
+            break
+        ltxt = " ".join(w[4] for w in lwords if w[0] < 320).strip()
+        if re.search(r'^Total\s+Replacement\s+Reserves', ltxt, re.I):
+            for w in lwords:
+                wt = w[4].strip()
+                nx = (w[0] + w[2]) / 2.0
+                if re.match(r'^[\d,]+(?:\.\d+)?$', wt):
+                    if nx < (app_x + uw_x) / 2.0 - 5:
+                        out["Total Replacement Reserves"] = _216_format_currency(wt)
+                    else:
+                        out["Total Replacement Reserves (Underwriter)"] = _216_format_currency(wt)
+            break
+
+    # --- 2. Operating Income Reconciliation ---
+    # Values sit directly above their labels:
+    # Line 1: Effective Gross Income | Total Operating Expenses | Operating Income | Monthly Operating Income
+    # Line 2: Monthly Operating Income | Monthly Housing Expense | Net Cash Flow
+    label_specs_line1 = [
+        ("Effective Gross Income", r'Effective\s+Gross\s+Income'),
+        ("Total Operating Expenses", r'Total\s+Operating\s+Expenses'),
+        ("Operating Income", r'^Operating\s+Income$'),
+        ("Monthly Operating Income", r'Monthly\s+Operating\s+Income'),
+    ]
+    recon_end_y = recon_y + 120
+    for ly, lwords in lines:
+        if ly <= recon_y:
+            continue
+        ltxt = " ".join(w[4] for w in lwords)
+        if "Underwriter's instructions" in ltxt or "Monthly Housing Expense includes" in ltxt:
+            recon_end_y = ly
+            break
+
+    # Find label lines inside reconciliation
+    for ly, lwords in lines:
+        if not (recon_y < ly < recon_end_y):
+            continue
+        ltxt = " ".join(w[4] for w in lwords)
+        if "Effective Gross Income" in ltxt and "Total Operating Expenses" in ltxt:
+            # Find x-ranges of each label; exclude the constant "12" from "÷ 12 ="
+            div_words = [w for w in words if (ly - 18) <= ((w[1] + w[3]) / 2.0) < (ly - 2) and w[4].strip() in ("÷", "/")]
+            val_words = [
+                w for w in words
+                if (ly - 18) <= ((w[1] + w[3]) / 2.0) < (ly - 2)
+                and re.match(r'^[\d,]+(?:\.\d+)?$', w[4].strip())
+                and not (w[4].strip() == "12" and any(abs(((w[0] + w[2]) / 2.0) - ((dw[0] + dw[2]) / 2.0)) < 25 for dw in div_words))
+            ]
+            # Sort val_words left to right and match by x-proximity to labels
+            egi_w = next((w for w in lwords if w[4] == "Effective"), None)
+            toe_w = next((w for w in lwords if w[4] == "Expenses"), None)
+            oi_w = next((w for w in lwords if w[4] == "Operating" and (not toe_w or w[0] > toe_w[2] + 10) and w[0] < 400), None)
+            moi_w = next((w for w in lwords if w[4] == "Monthly"), None)
+            anchors = [
+                ("Effective Gross Income", (egi_w[0] + 40) if egi_w else 80),
+                ("Total Operating Expenses", (toe_w[0] - 10) if toe_w else 200),
+                ("Operating Income", (oi_w[0] + 30) if oi_w else 330),
+                ("Monthly Operating Income", (moi_w[0] + 40) if moi_w else 480),
+            ]
+            for vw in val_words:
+                vx = (vw[0] + vw[2]) / 2.0
+                best_lbl = min(anchors, key=lambda a: abs(a[1] - vx))[0]
+                out["reconciliation"][best_lbl] = _216_format_currency(vw[4])
+        elif "Monthly Housing Expense" in ltxt and "Net Cash Flow" in ltxt:
+            val_words = [w for w in words if (ly - 18) <= ((w[1] + w[3]) / 2.0) < (ly - 2) and re.match(r'^[\d,]+(?:\.\d+)?$', w[4].strip())]
+            mhe_w = next((w for w in lwords if w[4] == "Housing"), None)
+            ncf_w = next((w for w in lwords if w[4] == "Net"), None)
+            anchors2 = [
+                ("Monthly Operating Income", 90),
+                ("Monthly Housing Expense", (mhe_w[0] + 10) if mhe_w else 210),
+                ("Net Cash Flow", (ncf_w[0] + 20) if ncf_w else 340),
+            ]
+            for vw in val_words:
+                vx = (vw[0] + vw[2]) / 2.0
+                best_lbl = min(anchors2, key=lambda a: abs(a[1] - vx))[0]
+                if not out["reconciliation"].get(best_lbl):
+                    out["reconciliation"][best_lbl] = _216_format_currency(vw[4])
+
+    # --- 3. Comments & Signatures ---
+    app_comm_y, app_name_y, uw_comm_y, uw_name_y = None, None, None, None
+    for ly, lwords in lines:
+        ltxt = " ".join(w[4] for w in lwords)
+        if "Appraiser's Comments" in ltxt:
+            app_comm_y = ly
+        elif "Appraiser Name" in ltxt and "Appraiser Signature" in ltxt:
+            app_name_y = ly
+        elif "Underwriter's Comments" in ltxt:
+            uw_comm_y = ly
+        elif "Underwriter Name" in ltxt and "Underwriter Signature" in ltxt:
+            uw_name_y = ly
+
+    if app_comm_y is not None and app_name_y is not None:
+        comm_lines = []
+        for ly, lwords in lines:
+            if (app_comm_y + 4) < ly < (app_name_y - 18):
+                comm_lines.append(" ".join(w[4] for w in lwords))
+        out["Appraiser's Comments"] = re.sub(r'\s+', ' ', " ".join(comm_lines)).strip()
+        # Appraiser Name & Date sit right above "Appraiser Name" / "Date"
+        sig_words = [w for w in words if (app_name_y - 20) <= ((w[1] + w[3]) / 2.0) < (app_name_y - 2)]
+        name_w = sorted([w for w in sig_words if w[0] < 240], key=lambda w: w[0])
+        date_w = sorted([w for w in sig_words if w[0] > 420], key=lambda w: w[0])
+        out["Appraiser Name"] = " ".join(w[4] for w in name_w).strip()
+        out["Appraiser Date"] = " ".join(w[4] for w in date_w).strip()
+
+    if uw_comm_y is not None and uw_name_y is not None:
+        comm_lines = []
+        for ly, lwords in lines:
+            if (uw_comm_y + 4) < ly < (uw_name_y - 18):
+                comm_lines.append(" ".join(w[4] for w in lwords))
+        out["Underwriter's Comments"] = re.sub(r'\s+', ' ', " ".join(comm_lines)).strip()
+        sig_words = [w for w in words if (uw_name_y - 20) <= ((w[1] + w[3]) / 2.0) < (uw_name_y - 2)]
+        name_w = sorted([w for w in sig_words if w[0] < 240], key=lambda w: w[0])
+        date_w = sorted([w for w in sig_words if w[0] > 420], key=lambda w: w[0])
+        out["Underwriter Name"] = " ".join(w[4] for w in name_w).strip()
+        out["Underwriter Date"] = " ".join(w[4] for w in date_w).strip()
+
+    return out
+
+
+def extract_form_216_from_pdf(doc, page1_idx: Optional[int], page2_idx: Optional[int]) -> Dict[str, Any]:
+    """
+    Combines Page 1 and Page 2 extractions of Fannie Mae Form 216 / Freddie Mac Form 998
+    (Operating Income Statement) into a unified dictionary.
+    """
+    p1 = _extract_216_page1(doc[page1_idx]) if page1_idx is not None else {}
+    p2 = _extract_216_page2(doc[page2_idx]) if page2_idx is not None else {}
+
+    pages_list = []
+    if page1_idx is not None:
+        pages_list.append(page1_idx + 1)
+    if page2_idx is not None:
+        pages_list.append(page2_idx + 1)
+
+    total_current = p1.get("Total Current Rent Per Month", "")
+    total_market = p1.get("Total Market Rent Per Month", "")
+
+    result: Dict[str, Any] = {
+        "has_216": True,
+        "pages": pages_list,
+        "Property Address": p1.get("Property Address", {}),
+        "units": p1.get("units", []),
+        "Total Current Rent Per Month": total_current,
+        "Total Market Rent Per Month": total_market,
+        "Total Actual Monthly Rent": total_current,
+        "Total Estimated Monthly Income": total_market,
+        "Total Gross Monthly Rent": total_market,
+        "utilities": p1.get("utilities", []),
+        "income": p1.get("income", []),
+        "expenses": p1.get("expenses", []),
+        "replacement_reserves": p2.get("replacement_reserves", []),
+        "carpeting_reserves": p2.get("carpeting_reserves", []),
+        "Total Replacement Reserves": p2.get("Total Replacement Reserves", ""),
+        "Total Replacement Reserves (Underwriter)": p2.get("Total Replacement Reserves (Underwriter)", ""),
+        "reconciliation": p2.get("reconciliation", {}),
+        "Appraiser's Comments": p2.get("Appraiser's Comments", ""),
+        "Appraiser Name": p2.get("Appraiser Name", ""),
+        "Appraiser Date": p2.get("Appraiser Date", ""),
+        "Underwriter's Comments": p2.get("Underwriter's Comments", ""),
+        "Underwriter Name": p2.get("Underwriter Name", ""),
+        "Underwriter Date": p2.get("Underwriter Date", ""),
+    }
+    return result
+
+
 def _detect_form_type_from_xml(root: ET.Element) -> str:
     """
     Dynamically identifies the exact appraisal form type from MISMO XML DOM elements.
@@ -6431,9 +7177,11 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
                             elif field_name == "Other (e.g., basement, etc.)":
                                 sf_rent_comps[c_key]["Other (e.g., basement) Adjustment"] = c_amt
 
-    # Embedded PDF Check & Form 1007 Rent Schedule Page Extraction
+    # Embedded PDF Check & Form 1007 / Form 216 Page Extraction
     extracted_photos = []
     has_embedded_pdf = False
+    has_216 = False
+    form_216_data: Dict[str, Any] = {}
     embedded_doc = root.find(".//EMBEDDED_FILE/DOCUMENT")
     if embedded_doc is not None and embedded_doc.text:
         has_embedded_pdf = True
@@ -6462,8 +7210,40 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
                         for rk, rv in pdf_rent_data.get("reconciliation", {}).items():
                             if rv:
                                 rent_reconciliation[rk] = rv
-            except Exception:
-                pass
+
+                # Check for Form 216 Operating Income Statement in embedded PDF
+                try:
+                    f216_pages = find_form_216_pages(doc)
+                    if f216_pages.get("page1") is not None or f216_pages.get("page2") is not None:
+                        has_216 = True
+                        form_216_data = extract_form_216_from_pdf(
+                            doc,
+                            f216_pages.get("page1"),
+                            f216_pages.get("page2"),
+                        )
+                except Exception as _e216:
+                    print(f"[xml_extractor] Form 216 extraction warning: {_e216}")
+            except Exception as _epdf:
+                print(f"[xml_extractor] Embedded PDF warning: {_epdf}")
+
+    # Companion PDF fallback for Form 216 if not found in embedded PDF
+    if not has_216 and companion_pdf_path and os.path.exists(companion_pdf_path) and fitz is not None:
+        try:
+            comp_doc = fitz.open(companion_pdf_path)
+            f216_pages = find_form_216_pages(comp_doc)
+            if f216_pages.get("page1") is not None or f216_pages.get("page2") is not None:
+                has_216 = True
+                form_216_data = extract_form_216_from_pdf(
+                    comp_doc,
+                    f216_pages.get("page1"),
+                    f216_pages.get("page2"),
+                )
+            comp_doc.close()
+        except Exception as _ec216:
+            print(f"[xml_extractor] Companion PDF Form 216 warning: {_ec216}")
+
+    if has_216 and form_type and not re.search(r'\b216\b', str(form_type)):
+        form_type = f"{form_type} + 216"
 
     # 2b. Form 1007 Single Family Comparable Rent Schedule (keep strictly separate from Form 1025 Comparable Rental Data)
     comparable_rent_schedule: Dict[str, Any] = {}
@@ -7062,6 +7842,10 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         "1004MC Addendum": mc_present_str,
         "1004MC Present": "Yes" if has_1004mc else "No",
         "has_1004mc": has_1004mc,
+        "has_216": has_216,
+        "216 Present": "Yes" if has_216 else "No",
+        "has_216": has_216,
+        "216 Present": "Yes" if has_216 else "No",
         "USPAP / Appraisal and Report Identification": uspap_ident_str,
         "Appraisal and Report Identification": uspap_ident_str,
         "USPAP Addendum": uspap_ident_str,
@@ -9367,6 +10151,7 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         proj_mgmt_group = proj_mgmt_type
 
     # Single entity owns > 10%
+    # Single entity owns > 10%
     proj_entity_ind_raw = proj.attrib.get("_ConcentratedOwnershipIndicator", "") if proj is not None else ""
     proj_entity_ind = "Yes" if proj_entity_ind_raw.upper() == "Y" else ("No" if proj_entity_ind_raw.upper() == "N" else proj_entity_ind_raw)
     proj_entity_desc = proj.attrib.get("_ConcentratedOwnershipDescription", "") if proj is not None else ""
@@ -9508,9 +10293,6 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         psf = (uc.attrib.get("_PerSquareFootAmount") or "").strip()
         if pt == "monthly" and amt:
             monthly_unit_charge = amt
-        elif pt in ["annually", "annual", "yearly", "year"] and amt:
-            annual_unit_charge = amt
-        if psf:
             unit_charge_sqft = psf
 
     if not monthly_unit_charge:
@@ -9943,6 +10725,8 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         "1004MC Addendum": mc_present_str,
         "1004MC Present": "Yes" if has_1004mc else "No",
         "has_1004mc": has_1004mc,
+        "has_216": has_216,
+        "216 Present": "Yes" if has_216 else "No",
         "USPAP / Appraisal and Report Identification": uspap_ident_str,
         "Appraisal and Report Identification": uspap_ident_str,
         "USPAP Addendum": uspap_ident_str,
@@ -10249,6 +11033,18 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         for mk, mv in manufactured_home_section.items():
             if mv:
                 fields.setdefault(mk, mv)
+    if has_216 and form_216_data:
+        fields["216"] = form_216_data
+        fields["FORM_216"] = form_216_data
+        fields["Operating Income Statement"] = form_216_data
+        clean_data["has_216"] = True
+        clean_data["216 Present"] = "Yes"
+        clean_data["216"] = form_216_data
+        clean_data["FORM_216"] = form_216_data
+        clean_data["Operating Income Statement"] = form_216_data
+    else:
+        clean_data["has_216"] = False
+        clean_data["216 Present"] = "No"
     if has_invoice and "INVOICE" in fields:
         clean_data["Invoice"] = fields["INVOICE"]
         clean_data["INVOICE"] = fields["INVOICE"]
@@ -11106,6 +11902,9 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         "High Budget Photo or Pages Present": fields.get("High Budget Photo or Pages Present"),
         "has_1004mc": has_1004mc,
         "1004mc_presence": mc_present_str,
+        "has_216": has_216,
+        "216 Present": "Yes" if has_216 else "No",
+        **({"216": fields["216"], "FORM_216": fields["FORM_216"], "Operating Income Statement": fields["Operating Income Statement"]} if has_216 and "216" in fields else {}),
         "UAD pages present in the report": uad_present_str,
         "has_uad_pages": has_uad_pages,
         "uad_pages": uad_pages,
