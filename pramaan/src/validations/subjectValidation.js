@@ -1,4 +1,4 @@
-import { getSubjectRentFieldVal, parseMMDDYYYY, is1007Active, isBlankOrNA, isNA, isLeaseExpired, isBlankOrZeroOrNA } from './rentScheduleValidation';
+import { getSubjectRentFieldVal, parseMMDDYYYY, is1007Active, isBlankOrNA, isNA, isLeaseExpired, isBlankOrZeroOrNA, isLeaseTermKeyword, isValidLeaseDateFormat } from './rentScheduleValidation';
 import { isPositiveAdu, isNegativeAdu, isUnitsAccessoryChecked, getAduFileCheckValue, getUnitsValue, getAduSalesGridStatus, checkAduSalesGridPresence } from './improvementsValidation';
 
 export { checkAduSalesGridPresence };
@@ -603,28 +603,41 @@ export const checkOccupancy = (field, text, allData) => {
                 };
             }
         } else if (matchedOption === 'tenant') {
-            // If occupant is tenant, start and end date must be present and valid
-            if (!leaseBegins || !leaseExpires || isNA(leaseBegins) || isNA(leaseExpires)) {
+            // If occupant is tenant, blank/N/A lease dates and rental fields are valid; if provided, validate them
+            const beginsProvided = Boolean(leaseBegins && !isNA(leaseBegins));
+            const expiresProvided = Boolean(leaseExpires && !isNA(leaseExpires));
+            const beginsIsKeyword = beginsProvided && isLeaseTermKeyword(leaseBegins);
+            const expiresIsKeyword = expiresProvided && isLeaseTermKeyword(leaseExpires);
+
+            if (beginsProvided && !beginsIsKeyword && !isValidLeaseDateFormat(leaseBegins)) {
                 return {
                     isError: true,
                     skipBlankFilter: true,
-                    message: `Occupant is 'Tenant', but lease start and end dates must be present in Rental Grid.`
+                    message: `Occupant is 'Tenant', but 'Date Lease Begins' (${leaseBegins}) in Rental Grid must be in MM/dd/yyyy, yyyy/yyyy, mm/yyyy, yyyy/mm/dd format or a valid lease term.`
                 };
             }
 
-            const beginsDateObj = parseMMDDYYYY(leaseBegins, false);
-            const expiresDateObj = parseMMDDYYYY(leaseExpires, true);
-
-            if (!beginsDateObj || !expiresDateObj) {
+            if (expiresProvided && !expiresIsKeyword && !isValidLeaseDateFormat(leaseExpires)) {
                 return {
                     isError: true,
                     skipBlankFilter: true,
-                    message: `Occupant is 'Tenant', but lease dates in Rental Grid must be valid dates in MM/dd/yyyy, yyyy/yyyy, mm/yyyy, or yyyy/mm/dd format.`
+                    message: `Occupant is 'Tenant', but 'Date Lease Expires' (${leaseExpires}) in Rental Grid must be in MM/dd/yyyy, yyyy/yyyy, mm/yyyy, yyyy/mm/dd format or a valid lease term.`
+                };
+            }
+
+            const beginsDateObj = (beginsProvided && !beginsIsKeyword) ? parseMMDDYYYY(leaseBegins, false) : null;
+            const expiresDateObj = (expiresProvided && !expiresIsKeyword) ? parseMMDDYYYY(leaseExpires, true) : null;
+
+            if ((beginsProvided && !beginsIsKeyword && !beginsDateObj) || (expiresProvided && !expiresIsKeyword && !expiresDateObj)) {
+                return {
+                    isError: true,
+                    skipBlankFilter: true,
+                    message: `Occupant is 'Tenant', but lease dates in Rental Grid must be valid calendar dates.`
                 };
             }
 
             // Logical: end date should be greater than start date
-            if (beginsDateObj >= expiresDateObj) {
+            if (beginsDateObj && expiresDateObj && beginsDateObj >= expiresDateObj) {
                 return {
                     isError: true,
                     skipBlankFilter: true,
@@ -633,27 +646,11 @@ export const checkOccupancy = (field, text, allData) => {
             }
 
             // Logical: end date cannot be expired / previous to current date
-            if (isLeaseExpired(leaseExpires)) {
+            if (expiresProvided && !expiresIsKeyword && isLeaseExpired(leaseExpires)) {
                 return {
                     isError: true,
                     skipBlankFilter: true,
                     message: `Occupant is 'Tenant', but in Rental Grid 'Date Lease Expires' (${leaseExpires}) cannot be expired / previous to current date.`
-                };
-            }
-
-            // Monthly Rental and Adjusted Monthly Rent should be present; Utilities & Furniture can be blank or zero
-            const monthlyRental = getSubjectRentFieldVal(allData, 'Monthly Rental');
-            const adjRent = getSubjectRentFieldVal(allData, 'Adjusted Monthly Rent');
-
-            const missing = [];
-            if (!monthlyRental) missing.push('Monthly Rental');
-            if (!adjRent) missing.push('Adjusted Monthly Rent');
-
-            if (missing.length > 0) {
-                return {
-                    isError: true,
-                    skipBlankFilter: true,
-                    message: `Occupant is 'Tenant', but Rental Grid is missing: ${missing.join(', ')}.`
                 };
             }
         }

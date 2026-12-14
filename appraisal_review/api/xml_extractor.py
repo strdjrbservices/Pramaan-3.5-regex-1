@@ -6050,10 +6050,61 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         cost_type = cost_elem.attrib.get("_Type", "")
         cost_data_source = cost_elem.attrib.get("DataSourceDescription", "")
         cost_quality_rating = cost_elem.attrib.get("CostServiceQualityRatingDescription", "")
-        raw_eff_date = cost_elem.attrib.get("DataSourceEffectiveDate", "")
+        raw_eff_date = ""
+        for _eff_attr in (
+            "DataSourceEffectiveDate",
+            "DataSourceEffectiveDateDescription",
+            "CostServiceEffectiveDate",
+            "CostServiceEffectiveDateDescription",
+            "CostDataEffectiveDate",
+            "CostDataEffectiveDateDescription",
+            "EffectiveDate",
+            "_EffectiveDate",
+            "DataSourceDate",
+        ):
+            _val = (cost_elem.attrib.get(_eff_attr) or "").strip()
+            if _val:
+                raw_eff_date = _val
+                break
+        if not raw_eff_date:
+            for _child in cost_elem.iter():
+                if _child is cost_elem:
+                    continue
+                for _eff_attr in (
+                    "DataSourceEffectiveDate",
+                    "DataSourceEffectiveDateDescription",
+                    "CostServiceEffectiveDate",
+                    "CostServiceEffectiveDateDescription",
+                    "CostDataEffectiveDate",
+                    "CostDataEffectiveDateDescription",
+                    "EffectiveDate",
+                    "_EffectiveDate",
+                    "DataSourceDate",
+                ):
+                    _val = (_child.attrib.get(_eff_attr) or "").strip()
+                    if _val:
+                        raw_eff_date = _val
+                        break
+                if raw_eff_date:
+                    break
+        if not raw_eff_date:
+            for _txt in (cost_data_source, cost_elem.attrib.get("_Comment", "")):
+                if _txt:
+                    _m_eff = re.search(
+                        r"\beffective\s+date(?:\s+of\s+cost\s+data)?\s*[:\-]?\s*([0-9]{1,2}[/-][0-9]{2,4}(?:[/-][0-9]{2,4})?|[A-Za-z]+\s+\d{4})\b",
+                        _txt,
+                        re.IGNORECASE,
+                    )
+                    if _m_eff:
+                        raw_eff_date = _m_eff.group(1).strip()
+                        break
         if raw_eff_date:
-            m_cd = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", raw_eff_date)
-            cost_effective_date = f"{m_cd.group(2)}/{m_cd.group(3)}/{m_cd.group(1)}" if m_cd else raw_eff_date
+            m_cd = re.match(r"^(\d{4})-(\d{2})-(\d{2})(?:T.*)?$", raw_eff_date)
+            if m_cd:
+                cost_effective_date = f"{m_cd.group(2)}/{m_cd.group(3)}/{m_cd.group(1)}"
+            else:
+                m_ym = re.match(r"^(\d{4})-(\d{2})$", raw_eff_date)
+                cost_effective_date = f"{m_ym.group(2)}/{m_ym.group(1)}" if m_ym else raw_eff_date
         cost_comment = cost_elem.attrib.get("_Comment", "")
         cost_site_comment = cost_elem.attrib.get("SiteEstimatedValueComment", "")
         cost_economic_life = cost_elem.attrib.get("EstimatedRemainingEconomicLifeYearsCount", "")
@@ -7223,6 +7274,67 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
                         )
                 except Exception as _e216:
                     print(f"[xml_extractor] Form 216 extraction warning: {_e216}")
+
+                # Fallback: extract Cost Approach 'Effective date of cost data' from embedded PDF if missing in XML
+                if not cost_effective_date:
+                    try:
+                        _stop_words = {
+                            "effective", "date", "of", "cost", "data", "quality", "rating",
+                            "from", "service", "comments", "on", "approach", "bsmt", "bsmt:",
+                            "dwelling", "remaining", "economic", "life", "opinion", "site", "value",
+                        }
+                        for _p in doc:
+                            _ptxt = _p.get_text("text") or ""
+                            if "effective date of cost data" not in _ptxt.lower() and "cost approach" not in _ptxt.lower():
+                                continue
+                            _words = _p.get_text("words") or []
+                            # Find "Effective date of cost data" label position
+                            _lbl_y = None
+                            _lbl_x0 = None
+                            _lbl_x1 = None
+                            _sorted_w = sorted(_words, key=lambda w: (round(w[1] / 3.0), w[0]))
+                            for _idx in range(len(_sorted_w) - 4):
+                                _seq = [str(_sorted_w[_idx + _k][4]).strip().lower().rstrip(":") for _k in range(5)]
+                                if _seq == ["effective", "date", "of", "cost", "data"]:
+                                    _lbl_y = _sorted_w[_idx][1]
+                                    _lbl_x0 = _sorted_w[_idx][0]
+                                    _lbl_x1 = _sorted_w[_idx + 4][2]
+                                    break
+                            if _lbl_y is not None:
+                                # Same line to the right of the label (before right column ~310pt)
+                                _same_line = [
+                                    str(w[4]).strip()
+                                    for w in _sorted_w
+                                    if abs(w[1] - _lbl_y) <= 7.0
+                                    and w[0] >= _lbl_x1 - 2.0
+                                    and w[0] <= 315.0
+                                    and str(w[4]).strip().lower().rstrip(":") not in _stop_words
+                                ]
+                                _cand = " ".join(_same_line).strip()
+                                if not _cand:
+                                    # Value placed just below the label
+                                    _below_line = [
+                                        str(w[4]).strip()
+                                        for w in _sorted_w
+                                        if (_lbl_y + 3.0) <= w[1] <= (_lbl_y + 18.0)
+                                        and (_lbl_x0 - 15.0) <= w[0] <= 315.0
+                                        and str(w[4]).strip().lower().rstrip(":") not in _stop_words
+                                    ]
+                                    _cand = " ".join(_below_line).strip()
+                                if _cand:
+                                    cost_effective_date = _cand
+                                    break
+                            # Regex fallback on page text
+                            _m_eff_pdf = re.search(
+                                r"Effective\s+date\s+of\s+cost\s+data\s*[:\-]?\s*([0-9]{1,2}[/-][0-9]{1,2}[/-][0-9]{2,4}|[0-9]{1,2}[/-][0-9]{2,4}|[A-Za-z]+\s+\d{4}|\d{4})",
+                                _ptxt,
+                                re.IGNORECASE,
+                            )
+                            if _m_eff_pdf:
+                                cost_effective_date = _m_eff_pdf.group(1).strip()
+                                break
+                    except Exception as _ec_eff:
+                        print(f"[xml_extractor] Cost effective date PDF fallback warning: {_ec_eff}")
             except Exception as _epdf:
                 print(f"[xml_extractor] Embedded PDF warning: {_epdf}")
 
@@ -11295,9 +11407,48 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         "gla_display": "—"
     }
     if extracted_photos:
+        _VIEW_QUAL_RE = re.compile(
+            r'\(\s*(?:\d+|alt(?:ernate)?\.?|cont\.?|continued)\s*\)'
+            r'|\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+(?:view|angle|photo|shot)\b'
+            r'|\b\d+(?:st|nd|rd|th)\s+(?:view|angle|photo|shot)\b'
+            r'|\b(?:view|angle)\s*#?\s*(?:\d+|[a-z])\b'
+            r'|\b(?:additional|another|secondary|extra|other|reverse|opposite)\s+(?:view|angle|photo|shot)\b'
+            r'|\balt(?:ernate)?\.?(?:\s+(?:view|angle|photo|shot))?\b',
+            re.I
+        )
+
+        def _strip_view_qualifier(text):
+            has_q = bool(_VIEW_QUAL_RE.search(text))
+            if not has_q:
+                return text, False
+            cleaned = _VIEW_QUAL_RE.sub(' ', text)
+            cleaned = re.sub(r'\(\s*\)', ' ', cleaned)
+            cleaned = re.sub(r'\s*[-–—:,]+\s*(?=[-–—:,]|$)', ' ', cleaned)
+            cleaned = re.sub(r'^\s*[-–—:,]+\s*', '', cleaned)
+            cleaned = re.sub(r'\s+', ' ', cleaned).strip()
+            return (cleaned or text), True
+
+        # Pre-filter and classify photos so we can run a two-pass count:
+        # Pass 1 counts photos without view/angle qualifiers (preserving distinct generic "Bedroom" photos)
+        # Pass 2 counts view-qualified photos only if their base room key has not been seen yet.
+        classified_photos = []
+        for p in extracted_photos:
+            cat = (p.get("category") or "").strip().lower()
+            if any(k in cat for k in ["comparable", "rental", "map", "sketch"]):
+                continue
+            cap = (p.get("caption") or p.get("title") or p.get("original_label") or "").strip()
+            if not cap:
+                continue
+            norm_cap = re.sub(r'\s*\([a-zA-Z0-9]+\)$', '', cap).strip().lower()
+            base_key, has_view_qual = _strip_view_qualifier(norm_cap)
+            classified_photos.append((norm_cap, base_key, has_view_qual))
+
         bed_photo_count = 0
         half_bath_photo_count = 0
         full_bath_photo_count = 0
+        seen_bed_keys = set()
+        seen_half_bath_keys = set()
+        seen_full_bath_keys = set()
         distinct_living = set()
         distinct_kitchen = set()
         distinct_dining = set()
@@ -11308,51 +11459,54 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         bsmt_full_ba_count = 0
         bsmt_half_ba_count = 0
         bsmt_o_count = 0
+        seen_bsmt_keys = set()
 
-        for p in extracted_photos:
-            cat = (p.get("category") or "").strip().lower()
-            if any(k in cat for k in ["comparable", "rental", "map", "sketch"]):
-                continue
-            cap = (p.get("caption") or p.get("title") or p.get("original_label") or "").strip()
-            if not cap:
-                continue
-            norm_cap = re.sub(r'\s*\([a-zA-Z0-9]+\)$', '', cap).strip().lower()
-            is_dup_angle = bool(re.search(r'\b(?:angle\s*[2-9]|view\s*[2-9]|alt(?:ernate)?\s*view|2nd\s*view)\b', cap, re.I))
-
-            # Separate any photo whose label references Basement / Below Grade / Lower Level
-            if re.search(r'\b(?:basement|bsmt|below\s*grade|lower\s*level|cellar)\b', norm_cap):
-                distinct_basement.add(f"{len(distinct_basement)}_{norm_cap}")
-                if is_dup_angle:
+        for pass_with_qual in (False, True):
+            for norm_cap, base_key, has_view_qual in classified_photos:
+                if has_view_qual != pass_with_qual:
                     continue
-                if re.search(r'\b(?:bedroom|bdrm|bed\b|mbr\b|master\s*bed|primary\s*bed|guest\s*bed|br\s*\d*)\b', norm_cap):
-                    bsmt_br_count += 1
-                elif re.search(r'(?:^|[\s\b])(?:half[\s-]*(?:bath(?:room)?|bth|ba)|1\/2[\s-]*(?:bath(?:room)?|bth|ba)|0?\.5[\s-]*(?:bath(?:room)?|bth|ba)|(?:bath(?:room)?|bth|ba)\s*(?:\(\s*)?(?:half|1\/2|0?\.5)(?:\s*\))?|powder(?:\s*room)?|lav(?:atory)?|wc)\b', norm_cap):
-                    bsmt_half_ba_count += 1
-                elif re.search(r'\b(?:full\s*bath|full\s*ba|master\s*bath|primary\s*bath|guest\s*bath|hall\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b|3\/4\s*bath)\b', norm_cap):
-                    bsmt_full_ba_count += 1
-                elif re.search(r'\b(?:rec(?:reation)?|family\s*room|game\s*room|media\s*room|play\s*room)\b', norm_cap):
-                    bsmt_rr_count += 1
-                elif re.search(r'\b(?:kitchen|kitchenette|kit\b|dining|den\b|office\b|study\b|bar\b|wet\s*bar|wetbar|bonus)\b', norm_cap):
-                    bsmt_o_count += 1
-                continue
 
-            if re.search(r'\b(?:bedroom|bdrm|bed\b|mbr\b|master\s*bed|primary\s*bed|guest\s*bed)\b', norm_cap):
-                if not is_dup_angle:
+                # Separate any photo whose label references Basement / Below Grade / Lower Level
+                if re.search(r'\b(?:basement|bsmt|below\s*grade|lower\s*level|cellar)\b', norm_cap):
+                    distinct_basement.add(f"{len(distinct_basement)}_{norm_cap}")
+                    if pass_with_qual and base_key in seen_bsmt_keys:
+                        continue
+                    seen_bsmt_keys.add(base_key)
+                    if re.search(r'\b(?:bedroom|bdrm|bed\b|mbr\b|master\s*bed|primary\s*bed|guest\s*bed|br\s*\d*)\b', norm_cap):
+                        bsmt_br_count += 1
+                    elif re.search(r'(?:^|[\s\b])(?:half[\s-]*(?:bath(?:room)?|bth|ba)|1\/2[\s-]*(?:bath(?:room)?|bth|ba)|0?\.5[\s-]*(?:bath(?:room)?|bth|ba)|(?:bath(?:room)?|bth|ba)\s*(?:\(\s*)?(?:half|1\/2|0?\.5)(?:\s*\))?|powder(?:\s*room)?|lav(?:atory)?|wc)\b', norm_cap):
+                        bsmt_half_ba_count += 1
+                    elif re.search(r'\b(?:full\s*bath|full\s*ba|master\s*bath|primary\s*bath|guest\s*bath|hall\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b|3\/4\s*bath)\b', norm_cap):
+                        bsmt_full_ba_count += 1
+                    elif re.search(r'\b(?:rec(?:reation)?|family\s*room|game\s*room|media\s*room|play\s*room)\b', norm_cap):
+                        bsmt_rr_count += 1
+                    elif re.search(r'\b(?:kitchen|kitchenette|kit\b|dining|den\b|office\b|study\b|bar\b|wet\s*bar|wetbar|bonus)\b', norm_cap):
+                        bsmt_o_count += 1
+                    continue
+
+                if re.search(r'\b(?:bedroom|bdrm|bed\b|mbr\b|master\s*bed|primary\s*bed|guest\s*bed)\b', norm_cap):
+                    if pass_with_qual and base_key in seen_bed_keys:
+                        continue
+                    seen_bed_keys.add(base_key)
                     bed_photo_count += 1
-            elif re.search(r'(?:^|[\s\b])(?:half[\s-]*(?:bath(?:room)?|bth|ba)|1\/2[\s-]*(?:bath(?:room)?|bth|ba)|0?\.5[\s-]*(?:bath(?:room)?|bth|ba)|(?:bath(?:room)?|bth|ba)\s*(?:\(\s*)?(?:half|1\/2|0?\.5)(?:\s*\))?|powder(?:\s*room)?|lav(?:atory)?|wc)\b', norm_cap):
-                if not is_dup_angle:
+                elif re.search(r'(?:^|[\s\b])(?:half[\s-]*(?:bath(?:room)?|bth|ba)|1\/2[\s-]*(?:bath(?:room)?|bth|ba)|0?\.5[\s-]*(?:bath(?:room)?|bth|ba)|(?:bath(?:room)?|bth|ba)\s*(?:\(\s*)?(?:half|1\/2|0?\.5)(?:\s*\))?|powder(?:\s*room)?|lav(?:atory)?|wc)\b', norm_cap):
+                    if pass_with_qual and base_key in seen_half_bath_keys:
+                        continue
+                    seen_half_bath_keys.add(base_key)
                     half_bath_photo_count += 1
-            elif re.search(r'\b(?:full\s*bath|full\s*ba|master\s*bath|primary\s*bath|guest\s*bath|hall\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b|3\/4\s*bath)\b', norm_cap):
-                if not is_dup_angle:
+                elif re.search(r'\b(?:full\s*bath|full\s*ba|master\s*bath|primary\s*bath|guest\s*bath|hall\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b|3\/4\s*bath)\b', norm_cap):
+                    if pass_with_qual and base_key in seen_full_bath_keys:
+                        continue
+                    seen_full_bath_keys.add(base_key)
                     full_bath_photo_count += 1
-            elif re.search(r'\b(?:living|family\s*room|great\s*room|sitting\s*room)\b', norm_cap):
-                distinct_living.add(norm_cap)
-            elif re.search(r'\b(?:kitchen|kitchenette|kit\b)\b', norm_cap):
-                distinct_kitchen.add(norm_cap)
-            elif re.search(r'\b(?:dining|dinette|breakfast(?:\s*(?:room|rm|nook|area))?|brkfst|brkfast)\b', norm_cap):
-                distinct_dining.add(norm_cap)
-            elif re.search(r'\b(?:den\b|office\b|study\b|library\b|sunroom\b|bonus\s*room)\b', norm_cap):
-                distinct_other.add(norm_cap)
+                elif re.search(r'\b(?:living|family\s*room|great\s*room|sitting\s*room)\b', norm_cap):
+                    distinct_living.add(base_key)
+                elif re.search(r'\b(?:kitchen|kitchenette|kit\b)\b', norm_cap):
+                    distinct_kitchen.add(base_key)
+                elif re.search(r'\b(?:dining|dinette|breakfast(?:\s*(?:room|rm|nook|area))?|brkfst|brkfast)\b', norm_cap):
+                    distinct_dining.add(base_key)
+                elif re.search(r'\b(?:den\b|office\b|study\b|library\b|sunroom\b|bonus\s*room)\b', norm_cap):
+                    distinct_other.add(base_key)
 
         bed_count = bed_photo_count
         full_bath_count = full_bath_photo_count

@@ -2345,21 +2345,30 @@ export const checkSalesConcessions = (field, arg2, arg3, arg4, arg5) => {
     }
 
     // Case 3: Concession amount > 0 (e.g. ArmLth; Conv;2800)
-    const expectedAdj = -parsed.amount;
-    if (adjNum === expectedAdj) {
+    // '0' and '-' (negative) adjustments are valid; '+' (positive) adjustments are invalid.
+    if (adjNum > 0) {
+        return {
+            isError: true,
+            section: 'Sales Comparison',
+            field: 'Sales or Financing Concessions',
+            message: `Sales Concessions adjustment (${adjStr}) cannot be positive (+). Only $0 or negative (-) adjustments are valid.`
+        };
+    }
+
+    if (adjNum < 0) {
         return {
             isMatch: true,
             section: 'Sales Comparison',
             field: 'Sales or Financing Concessions',
-            message: `Sales Concessions of $${parsed.amount.toLocaleString()} is correctly adjusted by -$${parsed.amount.toLocaleString()}.`
+            message: `Sales Concessions of $${parsed.amount.toLocaleString()} has a valid negative adjustment (${adjStr}).`
         };
     }
 
     return {
-        isError: true,
+        isMatch: true,
         section: 'Sales Comparison',
         field: 'Sales or Financing Concessions',
-        message: `Sales Concessions indicates $${parsed.amount.toLocaleString()}, but adjustment is ${adjStr || '$0'}. Expected adjustment is -$${parsed.amount.toLocaleString()}.`
+        message: `Sales Concessions of $${parsed.amount.toLocaleString()} with $0/blank adjustment is valid.`
     };
 };
 
@@ -2415,21 +2424,30 @@ export const checkSalesConcessionsAdjustment = (field, arg2, arg3, arg4, arg5) =
     }
 
     // Case 3: Concession amount > 0
-    const expectedAdj = -parsed.amount;
-    if (adjNum === expectedAdj) {
+    // '0' and '-' (negative) adjustments are valid; '+' (positive) adjustments are invalid.
+    if (adjNum > 0) {
+        return {
+            isError: true,
+            section: 'Sales Comparison',
+            field: 'Sales or Financing Concessions Adjustment',
+            message: `Sales Concessions adjustment (${adjStr}) cannot be positive (+). Only $0 or negative (-) adjustments are valid.`
+        };
+    }
+
+    if (adjNum < 0) {
         return {
             isMatch: true,
             section: 'Sales Comparison',
             field: 'Sales or Financing Concessions Adjustment',
-            message: `Sales Concessions adjustment of -$${parsed.amount.toLocaleString()} matches concession amount of $${parsed.amount.toLocaleString()}.`
+            message: `Sales Concessions adjustment (${adjStr}) is a valid negative adjustment.`
         };
     }
 
     return {
-        isError: true,
+        isMatch: true,
         section: 'Sales Comparison',
         field: 'Sales or Financing Concessions Adjustment',
-        message: `Sales Concessions indicates $${parsed.amount.toLocaleString()}, but adjustment is ${adjStr || '$0'}. Expected adjustment is -$${parsed.amount.toLocaleString()}.`
+        message: `Sales Concessions adjustment ($0 or blank) is valid.`
     };
 };
 

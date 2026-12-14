@@ -652,7 +652,13 @@ export const parseSketchRooms = (sketchItem, data = null, allData = null) => {
   const bathDisplay = (!hasBasementLevel && rawSum.bathroom_display && rawSum.bathroom_display !== '0' && rawSum.bathroom_display !== '—')
     ? rawSum.bathroom_display
     : (calcBathCount > 0 ? calcBathDisplay : (bathCount ? `${bathCount} Bath(s)` : ''));
-  const livingCount = hasBasementLevel ? aboveLiving.length : (rawSum.living_rooms_count ?? aboveLiving.length);
+  const isExtraDenFamilyBonus = (it) => /\b(?:den|study|family\s*(?:room|rm|area)?|bonus\s*(?:room|rm)?)\b/i.test(`${it?.standard_name || ''} ${it?.label || ''}`);
+  const aboveCoreLiving = aboveLiving.filter(l => !isExtraDenFamilyBonus(l));
+  const aboveExtraDenFamilyBonus = aboveLiving.filter(isExtraDenFamilyBonus);
+  const livingCount = hasBasementLevel
+    ? aboveCoreLiving.length
+    : (rawSum.living_rooms_count ?? aboveCoreLiving.length);
+  const extraDenFamilyBonusCount = aboveExtraDenFamilyBonus.length;
   const hasKitchen = hasBasementLevel
     ? aboveKd.some(k => /kitchen/i.test(k.label || k.standard_name))
     : (rawSum.has_kitchen ?? aboveKd.some(k => /kitchen/i.test(k.label || k.standard_name)));
@@ -724,6 +730,8 @@ export const parseSketchRooms = (sketchItem, data = null, allData = null) => {
       has_laundry: aboveUtil.length > 0 || (rawSum.has_laundry ?? false),
       garage: garageName ? normalizeRoomLabelString(garageName) : null,
       total_rooms: totalRooms,
+      extra_den_family_bonus_count: extraDenFamilyBonusCount,
+      extra_den_family_bonus_labels: aboveExtraDenFamilyBonus.map(r => r.label || r.standard_name).filter(Boolean),
       total_room_labels: uniqueLabels.length,
       basement_rooms: {
         ...basementRooms,

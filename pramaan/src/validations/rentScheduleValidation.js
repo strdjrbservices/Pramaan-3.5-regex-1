@@ -1,10 +1,30 @@
 import { parseDesignStyle } from './improvementsValidation';
 import { is1004And1007Form } from './form1004And1007Validation';
 
+export const isLeaseTermKeyword = (str) => {
+    if (!str || typeof str !== 'string') return false;
+    const normalized = str.trim().toLowerCase().replace(/[_/-]+/g, ' ').replace(/\s+/g, ' ');
+    if (!normalized) return false;
+
+    const termPatterns = [
+        /^(?:month|mo|m)\s*(?:to|2)?\s*(?:month|mo|m)$/,
+        /^(?:year|yr|y)\s*(?:to|2)?\s*(?:year|yr|y)$/,
+        /^(?:week|wk|w)\s*(?:to|2)?\s*(?:week|wk|w)$/,
+        /^(?:day|d)\s*(?:to|2)?\s*(?:day|d)$/,
+        /^(?:mtm|m2m|mm|yty|y2y|yy|wtw|w2w|dtd|d2d)$/,
+        /^(?:month\s+to\s+month|year\s+to\s+year|week\s+to\s+week|day\s+to\s+day)\b/,
+        /^(?:monthly|yearly|annual|annually|quarterly|weekly|daily|periodic|open|open\s+ended|ongoing|indefinite|at\s+will|tenancy\s+at\s+will|taw|auto\s+renew(?:al)?|rolling|hold\s+over|holdover|autorenew|verbal|oral|current|active|existing|present|varies|various|tbd|unk|unknown)$/
+    ];
+
+    return termPatterns.some((re) => re.test(normalized));
+};
+
 export const isValidLeaseDateFormat = (str) => {
     if (!str || typeof str !== 'string') return false;
     const trimmed = str.trim();
     if (!trimmed) return false;
+
+    if (isLeaseTermKeyword(trimmed)) return true;
 
     // 1. MM/dd/yyyy or MM-dd-yyyy
     const m1 = trimmed.match(/^(0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01])[-/](\d{4})$/);
@@ -26,11 +46,11 @@ export const isValidLeaseDateFormat = (str) => {
         return d.getFullYear() === year && d.getMonth() === month - 1 && d.getDate() === day;
     }
 
-    // 3. mm/yyyy or mm-yyyy
-    const m3 = trimmed.match(/^(0?[1-9]|1[0-2])[-/](\d{4})$/);
+    // 3. mm/yyyy or mm-yyyy or mm/yy or mm-yy
+    const m3 = trimmed.match(/^(0?[1-9]|1[0-2])[-/](\d{2}|\d{4})$/);
     if (m3) {
         const month = parseInt(m3[1], 10);
-        const year = parseInt(m3[2], 10);
+        const year = m3[2].length === 2 ? 2000 + parseInt(m3[2], 10) : parseInt(m3[2], 10);
         return month >= 1 && month <= 12 && year >= 1900 && year <= 2100;
     }
 
@@ -76,11 +96,11 @@ export const parseMMDDYYYY = (str, isExpiry = false) => {
         return null;
     }
 
-    // 3. mm/yyyy or mm-yyyy
-    const m3 = trimmed.match(/^(0?[1-9]|1[0-2])[-/](\d{4})$/);
+    // 3. mm/yyyy or mm-yyyy or mm/yy or mm-yy
+    const m3 = trimmed.match(/^(0?[1-9]|1[0-2])[-/](\d{2}|\d{4})$/);
     if (m3) {
         const month = parseInt(m3[1], 10);
-        const year = parseInt(m3[2], 10);
+        const year = m3[2].length === 2 ? 2000 + parseInt(m3[2], 10) : parseInt(m3[2], 10);
         return new Date(year, month - 1, 1);
     }
 
@@ -126,11 +146,11 @@ export const isLeaseExpired = (str, refDate = new Date()) => {
         return dateObj < today;
     }
 
-    // 3. mm/yyyy or mm-yyyy (expires at the end of the specified month)
-    const m3 = trimmed.match(/^(0?[1-9]|1[0-2])[-/](\d{4})$/);
+    // 3. mm/yyyy or mm-yyyy or mm/yy or mm-yy (expires at the end of the specified month)
+    const m3 = trimmed.match(/^(0?[1-9]|1[0-2])[-/](\d{2}|\d{4})$/);
     if (m3) {
         const month = parseInt(m3[1], 10);
-        const year = parseInt(m3[2], 10);
+        const year = m3[2].length === 2 ? 2000 + parseInt(m3[2], 10) : parseInt(m3[2], 10);
         const lastDayOfMonth = new Date(year, month, 0);
         lastDayOfMonth.setHours(0, 0, 0, 0);
         return lastDayOfMonth < today;
@@ -408,21 +428,21 @@ export const checkLeaseDates = (field, text, allData, path, saleName) => {
             return null;
         }
 
-        // If Occupant is Tenant, lease dates MUST be present and valid
+        // If Occupant is Tenant, blank/N/A is valid; if filled, validate format/date/keyword
         if (occupant === 'Tenant') {
             if (!thisDateStr || isNA(thisDateStr)) {
-                return {
-                    isError: true,
-                    skipBlankFilter: true,
-                    message: `For Subject, '${field}' must be present when Occupant is Tenant.`
-                };
+                return { isMatch: true };
+            }
+
+            if (isLeaseTermKeyword(thisDateStr)) {
+                return { isMatch: true };
             }
 
             if (!isValidLeaseDateFormat(thisDateStr)) {
                 return {
                     isError: true,
                     skipBlankFilter: true,
-                    message: `For Subject, '${field}' (${thisDateStr}) must be in MM/dd/yyyy, yyyy/yyyy, mm/yyyy, or yyyy/mm/dd format.`
+                    message: `For Subject, '${field}' (${thisDateStr}) must be in MM/dd/yyyy, yyyy/yyyy, mm/yyyy, yyyy/mm/dd format or a valid lease term (e.g., Month to Month, Year to Year).`
                 };
             }
 
@@ -435,8 +455,10 @@ export const checkLeaseDates = (field, text, allData, path, saleName) => {
                 };
             }
 
-            const beginsDateObj = parseMMDDYYYY(leaseBeginsStr, false);
-            const expiresDateObj = parseMMDDYYYY(leaseExpiresStr, true);
+            const beginsIsKeyword = isLeaseTermKeyword(leaseBeginsStr);
+            const expiresIsKeyword = isLeaseTermKeyword(leaseExpiresStr);
+            const beginsDateObj = beginsIsKeyword ? null : parseMMDDYYYY(leaseBeginsStr, false);
+            const expiresDateObj = expiresIsKeyword ? null : parseMMDDYYYY(leaseExpiresStr, true);
 
             // Logical check: Date Lease Expires cannot be expired / previous to current date
             if (field === 'Date Lease Expires') {
@@ -499,7 +521,7 @@ export const checkLeaseDates = (field, text, allData, path, saleName) => {
     const leaseExpiresStr = (field === 'Date Lease Expires') ? currentVal : storedExpires;
 
     if (!leaseBeginsStr || !leaseExpiresStr || isNA(leaseBeginsStr) || isNA(leaseExpiresStr)) {
-        if (isNA(currentVal)) {
+        if (isNA(currentVal) || isLeaseTermKeyword(currentVal)) {
             return { isMatch: true };
         }
         if (currentVal) {
@@ -507,7 +529,7 @@ export const checkLeaseDates = (field, text, allData, path, saleName) => {
                 return {
                     isError: true,
                     skipBlankFilter: true,
-                    message: `For ${activeName}, '${field}' (${currentVal}) must be in MM/dd/yyyy, yyyy/yyyy, mm/yyyy, or yyyy/mm/dd format.`
+                    message: `For ${activeName}, '${field}' (${currentVal}) must be in MM/dd/yyyy, yyyy/yyyy, mm/yyyy, yyyy/mm/dd format or a valid lease term.`
                 };
             }
             if (field === 'Date Lease Expires') {
@@ -528,28 +550,35 @@ export const checkLeaseDates = (field, text, allData, path, saleName) => {
         return {
             isError: true,
             skipBlankFilter: true,
-            message: `For ${activeName}, 'Date Lease Begins' (${leaseBeginsStr}) must be in MM/dd/yyyy, yyyy/yyyy, mm/yyyy, or yyyy/mm/dd format.`
+            message: `For ${activeName}, 'Date Lease Begins' (${leaseBeginsStr}) must be in MM/dd/yyyy, yyyy/yyyy, mm/yyyy, yyyy/mm/dd format or a valid lease term.`
         };
     }
     if (!isValidLeaseDateFormat(leaseExpiresStr)) {
         return {
             isError: true,
             skipBlankFilter: true,
-            message: `For ${activeName}, 'Date Lease Expires' (${leaseExpiresStr}) must be in MM/dd/yyyy, yyyy/yyyy, mm/yyyy, or yyyy/mm/dd format.`
+            message: `For ${activeName}, 'Date Lease Expires' (${leaseExpiresStr}) must be in MM/dd/yyyy, yyyy/yyyy, mm/yyyy, yyyy/mm/dd format or a valid lease term.`
         };
     }
 
-    const leaseBeginsDate = parseMMDDYYYY(leaseBeginsStr, false);
-    const leaseExpiresDate = parseMMDDYYYY(leaseExpiresStr, true);
+    const beginsIsKeyword = isLeaseTermKeyword(leaseBeginsStr);
+    const expiresIsKeyword = isLeaseTermKeyword(leaseExpiresStr);
 
-    if (!leaseBeginsDate) {
+    if (beginsIsKeyword && expiresIsKeyword) {
+        return { isMatch: true };
+    }
+
+    const leaseBeginsDate = beginsIsKeyword ? null : parseMMDDYYYY(leaseBeginsStr, false);
+    const leaseExpiresDate = expiresIsKeyword ? null : parseMMDDYYYY(leaseExpiresStr, true);
+
+    if (!beginsIsKeyword && !leaseBeginsDate) {
         return { isError: true, skipBlankFilter: true, message: `For ${activeName}, 'Date Lease Begins' (${leaseBeginsStr}) is not a valid calendar date.` };
     }
-    if (!leaseExpiresDate) {
+    if (!expiresIsKeyword && !leaseExpiresDate) {
         return { isError: true, skipBlankFilter: true, message: `For ${activeName}, 'Date Lease Expires' (${leaseExpiresStr}) is not a valid calendar date.` };
     }
 
-    if (field === 'Date Lease Expires') {
+    if (field === 'Date Lease Expires' && !expiresIsKeyword) {
         if (isLeaseExpired(leaseExpiresStr)) {
             return {
                 isError: true,
@@ -559,17 +588,23 @@ export const checkLeaseDates = (field, text, allData, path, saleName) => {
         }
     }
 
+    if (beginsIsKeyword || expiresIsKeyword) {
+        return { isMatch: true };
+    }
+
     if (leaseBeginsDate >= leaseExpiresDate) {
         return { isError: true, skipBlankFilter: true, message: `For ${activeName}, 'Date Lease Begins' (${leaseBeginsStr}) must be before 'Date Lease Expires' (${leaseExpiresStr}).` };
     }
 
     const isYearRange = (s) => /^\d{4}[-/]\d{4}$/.test(String(s || '').trim());
-    const isMonthYear = (s) => /^(0?[1-9]|1[0-2])[-/]\d{4}$/.test(String(s || '').trim());
+    const isMonthYear = (s) => /^(0?[1-9]|1[0-2])[-/](\d{2}|\d{4})$/.test(String(s || '').trim());
     if (!isYearRange(leaseBeginsStr) && !isYearRange(leaseExpiresStr)) {
         if (isMonthYear(leaseBeginsStr) && isMonthYear(leaseExpiresStr)) {
-            const mBegins = leaseBeginsStr.trim().match(/^(0?[1-9]|1[0-2])[-/](\d{4})$/);
-            const mExpires = leaseExpiresStr.trim().match(/^(0?[1-9]|1[0-2])[-/](\d{4})$/);
-            const monthsDiff = (parseInt(mExpires[2], 10) - parseInt(mBegins[2], 10)) * 12 + (parseInt(mExpires[1], 10) - parseInt(mBegins[1], 10));
+            const mBegins = leaseBeginsStr.trim().match(/^(0?[1-9]|1[0-2])[-/](\d{2}|\d{4})$/);
+            const mExpires = leaseExpiresStr.trim().match(/^(0?[1-9]|1[0-2])[-/](\d{2}|\d{4})$/);
+            const yBegins = mBegins[2].length === 2 ? 2000 + parseInt(mBegins[2], 10) : parseInt(mBegins[2], 10);
+            const yExpires = mExpires[2].length === 2 ? 2000 + parseInt(mExpires[2], 10) : parseInt(mExpires[2], 10);
+            const monthsDiff = (yExpires - yBegins) * 12 + (parseInt(mExpires[1], 10) - parseInt(mBegins[1], 10));
             if (monthsDiff !== 11 && monthsDiff !== 12) {
                 return {
                     isError: true,
@@ -602,14 +637,10 @@ export const checkSubjectMonthlyRental = (field, text, allData, path, saleName) 
 
     const occupant = getSubjectOccupant(allData);
     if (occupant === 'Tenant') {
-        const amt = parseRentalAmount(text);
-        if (amt === null) {
-            return {
-                isError: true,
-                skipBlankFilter: true,
-                message: "For Subject, 'Monthly Rental' must be present when Occupant is Tenant."
-            };
+        if (isBlankOrZeroOrNA(text)) {
+            return { isMatch: true };
         }
+        const amt = parseRentalAmount(text);
         if (isNaN(amt) || amt <= 0) {
             return {
                 isError: true,
@@ -620,14 +651,53 @@ export const checkSubjectMonthlyRental = (field, text, allData, path, saleName) 
         return { isMatch: true };
     }
 
-    if (occupant === 'Owner' || occupant === 'Vacant') {
-        if (!isBlankOrZeroOrNA(text)) {
+    if (!isBlankOrZeroOrNA(text)) {
+        return {
+            isError: true,
+            skipBlankFilter: true,
+            message: occupant
+                ? `For Subject, 'Monthly Rental' must be blank or zero when Occupant is ${occupant}.`
+                : "When 'Monthly Rental' is filled in Rental Grid, 'Occupant' in Subject section must be 'Tenant'."
+        };
+    }
+    if (occupant === 'Owner' || occupant === 'Vacant' || isNA(text)) {
+        return { isMatch: true };
+    }
+    return null;
+};
+
+const checkSubjectOptionalRentAmount = (text, allData, path, saleName, canonicalField) => {
+    const isSubject = saleName === 'Subject' || (path && path[0] === 'Subject') || (!saleName && !path);
+    if (!isSubject) return null;
+    if (!is1007Active(allData)) return null;
+
+    const occupant = getSubjectOccupant(allData);
+
+    if (occupant === 'Tenant') {
+        if (isBlankOrZeroOrNA(text)) {
+            return { isMatch: true };
+        }
+        const amt = parseRentalAmount(text);
+        if (isNaN(amt) || amt < 0) {
             return {
                 isError: true,
                 skipBlankFilter: true,
-                message: `For Subject, 'Monthly Rental' must be blank or zero when Occupant is ${occupant}.`
+                message: `For Subject, '${canonicalField}' must be a valid amount (0 or greater) or blank.`
             };
         }
+        return { isMatch: true };
+    }
+
+    if (!isBlankOrZeroOrNA(text)) {
+        return {
+            isError: true,
+            skipBlankFilter: true,
+            message: occupant
+                ? `For Subject, '${canonicalField}' must be blank or zero when Occupant is ${occupant}.`
+                : `When '${canonicalField}' is filled in Rental Grid, 'Occupant' in Subject section must be 'Tenant'.`
+        };
+    }
+    if (occupant === 'Owner' || occupant === 'Vacant' || isNA(text)) {
         return { isMatch: true };
     }
     return null;
@@ -635,98 +705,12 @@ export const checkSubjectMonthlyRental = (field, text, allData, path, saleName) 
 
 export const checkSubjectUtilities = (field, text, allData, path, saleName) => {
     if (field !== 'Less: Utilities' && field !== 'Less Utilities' && field !== 'Utilities') return null;
-    const isSubject = saleName === 'Subject' || (path && path[0] === 'Subject') || (!saleName && !path);
-    if (!isSubject) return null;
-    if (!is1007Active(allData)) return null;
-
-    const occupant = getSubjectOccupant(allData);
-
-    if (occupant === 'Owner' || occupant === 'Vacant') {
-        if (!isBlankOrZeroOrNA(text)) {
-            return {
-                isError: true,
-                skipBlankFilter: true,
-                message: `For Subject, 'Less: Utilities' must be blank or zero when Occupant is ${occupant}.`
-            };
-        }
-        return { isMatch: true };
-    }
-
-    if (occupant === 'Tenant') {
-        if (isBlankOrZeroOrNA(text)) {
-            return { isMatch: true };
-        }
-        const amt = parseRentalAmount(text);
-        if (isNaN(amt) || amt < 0) {
-            return {
-                isError: true,
-                skipBlankFilter: true,
-                message: "For Subject, 'Less: Utilities' must be a valid amount (0 or greater) or blank."
-            };
-        }
-        return { isMatch: true };
-    }
-
-    if (isBlankOrZeroOrNA(text)) {
-        return { isMatch: true };
-    }
-    const amt = parseRentalAmount(text);
-    if (isNaN(amt) || amt < 0) {
-        return {
-            isError: true,
-            skipBlankFilter: true,
-            message: "For Subject, 'Less: Utilities' must be a valid amount (0 or greater) or blank."
-        };
-    }
-    return { isMatch: true };
+    return checkSubjectOptionalRentAmount(text, allData, path, saleName, 'Less: Utilities');
 };
 
 export const checkSubjectFurniture = (field, text, allData, path, saleName) => {
     if (field !== 'Furniture') return null;
-    const isSubject = saleName === 'Subject' || (path && path[0] === 'Subject') || (!saleName && !path);
-    if (!isSubject) return null;
-    if (!is1007Active(allData)) return null;
-
-    const occupant = getSubjectOccupant(allData);
-
-    if (occupant === 'Owner' || occupant === 'Vacant') {
-        if (!isBlankOrZeroOrNA(text)) {
-            return {
-                isError: true,
-                skipBlankFilter: true,
-                message: `For Subject, 'Furniture' must be blank or zero when Occupant is ${occupant}.`
-            };
-        }
-        return { isMatch: true };
-    }
-
-    if (occupant === 'Tenant') {
-        if (isBlankOrZeroOrNA(text)) {
-            return { isMatch: true };
-        }
-        const amt = parseRentalAmount(text);
-        if (isNaN(amt) || amt < 0) {
-            return {
-                isError: true,
-                skipBlankFilter: true,
-                message: "For Subject, 'Furniture' must be a valid amount (0 or greater) or blank."
-            };
-        }
-        return { isMatch: true };
-    }
-
-    if (isBlankOrZeroOrNA(text)) {
-        return { isMatch: true };
-    }
-    const amt = parseRentalAmount(text);
-    if (isNaN(amt) || amt < 0) {
-        return {
-            isError: true,
-            skipBlankFilter: true,
-            message: "For Subject, 'Furniture' must be a valid amount (0 or greater) or blank."
-        };
-    }
-    return { isMatch: true };
+    return checkSubjectOptionalRentAmount(text, allData, path, saleName, 'Furniture');
 };
 
 export const checkSubjectAdjustedMonthlyRent = (field, text, allData, path, saleName) => {

@@ -1151,17 +1151,51 @@ const getPhotoRoomCounts = (data, allData, scanResult = null) => {
   let photoBasementRooms = pc?.basement_rooms || null;
   const bedroomPhotos = [];
   const bathroomPhotos = [];
-  const distinctLivingPhotos = new Map();
-  const distinctKitchenPhotos = new Map();
-  const distinctDiningPhotos = new Map();
+  const livingPhotos = [];
+  const kitchenPhotos = [];
+  const diningPhotos = [];
   const basementPhotos = [];
   const belowGradePhotos = [];
   const carStoragePhotos = [];
 
   if (photos.length > 0) {
+    const viewQualRe = /\(\s*(?:\d+|alt(?:ernate)?\.?|cont\.?|continued)\s*\)|\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+(?:view|angle|photo|shot)\b|\b\d+(?:st|nd|rd|th)\s+(?:view|angle|photo|shot)\b|\b(?:view|angle)\s*#?\s*(?:\d+|[a-z])\b|\b(?:additional|another|secondary|extra|other|reverse|opposite)\s+(?:view|angle|photo|shot)\b|\balt(?:ernate)?\.?(?:\s+(?:view|angle|photo|shot))?\b/gi;
+    const stripViewQualifier = (text) => {
+      viewQualRe.lastIndex = 0;
+      const hasQ = viewQualRe.test(text);
+      if (!hasQ) return { baseKey: text, hasViewQual: false };
+      viewQualRe.lastIndex = 0;
+      const cleaned = text
+        .replace(viewQualRe, ' ')
+        .replace(/\(\s*\)/g, ' ')
+        .replace(/\s*[-–—:,]+\s*(?=[-–—:,]|$)/g, ' ')
+        .replace(/^\s*[-–—:,]+\s*/, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      return { baseKey: cleaned || text, hasViewQual: true };
+    };
+
+    const classifiedPhotos = [];
+    photos.forEach(p => {
+      const cat = (p?.category || '').toLowerCase();
+      if (cat.includes('comparable') || cat.includes('rental') || cat.includes('map') || cat.includes('sketch')) return;
+      const cap = (p?.caption || p?.title || p?.original_label || '').trim();
+      if (!cap) return;
+      const norm = cap.replace(/\s*\([a-zA-Z0-9]+\)$/, '').trim().toLowerCase();
+      const { baseKey, hasViewQual } = stripViewQualifier(norm);
+      if (/\b(?:garage|carport|car\s*storage)\b/.test(norm)) {
+        carStoragePhotos.push(p);
+      }
+      classifiedPhotos.push({ p, norm, baseKey, hasViewQual });
+    });
+
     let bedPhotoCount = 0;
     let fullBathPhotoCount = 0;
     let halfBathPhotoCount = 0;
+    const seenBedKeys = new Set();
+    const seenHalfBathKeys = new Set();
+    const seenFullBathKeys = new Set();
+    const seenBsmtKeys = new Set();
     const distinctLiving = new Set();
     const distinctKitchen = new Set();
     const distinctDining = new Set();
@@ -1172,73 +1206,87 @@ const getPhotoRoomCounts = (data, allData, scanResult = null) => {
     let bsmtHalfBaCount = 0;
     let bsmtOCount = 0;
 
-    photos.forEach(p => {
-      const cat = (p?.category || '').toLowerCase();
-      if (cat.includes('comparable') || cat.includes('rental') || cat.includes('map') || cat.includes('sketch')) return;
-      const cap = (p?.caption || p?.title || p?.original_label || '').trim();
-      if (!cap) return;
-      const norm = cap.replace(/\s*\([a-zA-Z0-9]+\)$/, '').trim().toLowerCase();
-      const isDupAngle = /\b(?:angle\s*[2-9]|view\s*[2-9]|alt(?:ernate)?\s*view|2nd\s*view)\b/i.test(cap);
-
+    // Collect ALL matching photos in original addendum order for the gallery modal
+    classifiedPhotos.forEach(({ p, norm }) => {
       if (/\b(?:basement|bsmt|below\s*grade|lower\s*level|cellar)\b/.test(norm)) {
-        basementPhotoCount += 1;
         basementPhotos.push(p);
-        if (isDupAngle) return;
-        if (/\b(?:bedroom|bdrm|bed\b|mbr\b|master\s*bed|primary\s*bed|guest\s*bed|br\s*\d*)\b/.test(norm)) {
-          bsmtBrCount += 1;
-          belowGradePhotos.push(p);
-        }
-        else if (/(?:^|[\s\b])(?:half[\s-]*(?:bath(?:room)?|bth|ba)|1\/2[\s-]*(?:bath(?:room)?|bth|ba)|0?\.5[\s-]*(?:bath(?:room)?|bth|ba)|(?:bath(?:room)?|bth|ba)\s*(?:\(\s*)?(?:half|1\/2|0?\.5)(?:\s*\))?|powder(?:\s*room)?|lav(?:atory)?|wc)\b/i.test(norm)) {
-          bsmtHalfBaCount += 1;
-          belowGradePhotos.push(p);
-        }
-        else if (/\b(?:full\s*bath|master\s*bath|primary\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b)\b/.test(norm)) {
-          bsmtFullBaCount += 1;
-          belowGradePhotos.push(p);
-        }
-        else if (/\b(?:rec(?:reation)?|family\s*room|game\s*room|media\s*room|play\s*room)\b/.test(norm)) {
-          bsmtRrCount += 1;
-          belowGradePhotos.push(p);
-        }
-        else if (/\b(?:kitchen|kitchenette|kit\b|dining|den\b|office\b|study\b|bar\b|wet\s*bar|wetbar|bonus)\b/.test(norm)) {
-          bsmtOCount += 1;
+        if (/\b(?:bedroom|bdrm|bed\b|mbr\b|master\s*bed|primary\s*bed|guest\s*bed|br\s*\d*|half[\s-]*(?:bath(?:room)?|bth|ba)|1\/2[\s-]*(?:bath(?:room)?|bth|ba)|0?\.5[\s-]*(?:bath(?:room)?|bth|ba)|powder(?:\s*room)?|lav(?:atory)?|wc|full\s*bath|master\s*bath|primary\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b|rec(?:reation)?|family\s*room|game\s*room|media\s*room|play\s*room|kitchen|kitchenette|kit\b|dining|den\b|office\b|study\b|bar\b|wet\s*bar|wetbar|bonus)\b/i.test(norm)) {
           belowGradePhotos.push(p);
         }
         return;
       }
       if (/\b(?:bedroom|bdrm|bed\b|mbr\b|master\s*bed|primary\s*bed|guest\s*bed)\b/.test(norm)) {
-        if (!isDupAngle) {
-          bedPhotoCount += 1;
-          bedroomPhotos.push(p);
-        }
+        bedroomPhotos.push(p);
       }
       else if (/(?:^|[\s\b])(?:half[\s-]*(?:bath(?:room)?|bth|ba)|1\/2[\s-]*(?:bath(?:room)?|bth|ba)|0?\.5[\s-]*(?:bath(?:room)?|bth|ba)|(?:bath(?:room)?|bth|ba)\s*(?:\(\s*)?(?:half|1\/2|0?\.5)(?:\s*\))?|powder(?:\s*room)?|lav(?:atory)?|wc)\b/i.test(norm)) {
-        if (!isDupAngle) {
-          halfBathPhotoCount += 1;
-          bathroomPhotos.push(p);
-        }
+        bathroomPhotos.push(p);
       }
       else if (/\b(?:full\s*bath|master\s*bath|primary\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b)\b/.test(norm)) {
-        if (!isDupAngle) {
-          fullBathPhotoCount += 1;
-          bathroomPhotos.push(p);
-        }
+        bathroomPhotos.push(p);
       }
       else if (/\b(?:living|family\s*room|great\s*room)\b/.test(norm)) {
-        distinctLiving.add(norm);
-        if (!distinctLivingPhotos.has(norm)) distinctLivingPhotos.set(norm, p);
+        livingPhotos.push(p);
       }
       else if (/\b(?:kitchen|kitchenette|kit\b)\b/.test(norm)) {
-        distinctKitchen.add(norm);
-        if (!distinctKitchenPhotos.has(norm)) distinctKitchenPhotos.set(norm, p);
+        kitchenPhotos.push(p);
       }
       else if (/\b(?:dining|dinette|breakfast(?:\s*(?:room|rm|nook|area))?|brkfst|brkfast)\b/.test(norm)) {
-        distinctDining.add(norm);
-        if (!distinctDiningPhotos.has(norm)) distinctDiningPhotos.set(norm, p);
+        diningPhotos.push(p);
       }
-      if (/\b(?:garage|carport|car\s*storage)\b/.test(norm)) {
-        carStoragePhotos.push(p);
-      }
+    });
+
+    // Two-pass count: Pass 1 counts photos without view/angle qualifiers (preserving distinct generic rooms);
+    // Pass 2 counts view-qualified photos only when their base room key has not been seen yet.
+    [false, true].forEach(passWithQual => {
+      classifiedPhotos.forEach(({ norm, baseKey, hasViewQual }) => {
+        if (hasViewQual !== passWithQual) return;
+
+        if (/\b(?:basement|bsmt|below\s*grade|lower\s*level|cellar)\b/.test(norm)) {
+          basementPhotoCount += 1;
+          if (passWithQual && seenBsmtKeys.has(baseKey)) return;
+          seenBsmtKeys.add(baseKey);
+          if (/\b(?:bedroom|bdrm|bed\b|mbr\b|master\s*bed|primary\s*bed|guest\s*bed|br\s*\d*)\b/.test(norm)) {
+            bsmtBrCount += 1;
+          }
+          else if (/(?:^|[\s\b])(?:half[\s-]*(?:bath(?:room)?|bth|ba)|1\/2[\s-]*(?:bath(?:room)?|bth|ba)|0?\.5[\s-]*(?:bath(?:room)?|bth|ba)|(?:bath(?:room)?|bth|ba)\s*(?:\(\s*)?(?:half|1\/2|0?\.5)(?:\s*\))?|powder(?:\s*room)?|lav(?:atory)?|wc)\b/i.test(norm)) {
+            bsmtHalfBaCount += 1;
+          }
+          else if (/\b(?:full\s*bath|full\s*ba|master\s*bath|primary\s*bath|guest\s*bath|hall\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b|3\/4\s*bath)\b/.test(norm)) {
+            bsmtFullBaCount += 1;
+          }
+          else if (/\b(?:rec(?:reation)?|family\s*room|game\s*room|media\s*room|play\s*room)\b/.test(norm)) {
+            bsmtRrCount += 1;
+          }
+          else if (/\b(?:kitchen|kitchenette|kit\b|dining|den\b|office\b|study\b|bar\b|wet\s*bar|wetbar|bonus)\b/.test(norm)) {
+            bsmtOCount += 1;
+          }
+          return;
+        }
+        if (/\b(?:bedroom|bdrm|bed\b|mbr\b|master\s*bed|primary\s*bed|guest\s*bed)\b/.test(norm)) {
+          if (passWithQual && seenBedKeys.has(baseKey)) return;
+          seenBedKeys.add(baseKey);
+          bedPhotoCount += 1;
+        }
+        else if (/(?:^|[\s\b])(?:half[\s-]*(?:bath(?:room)?|bth|ba)|1\/2[\s-]*(?:bath(?:room)?|bth|ba)|0?\.5[\s-]*(?:bath(?:room)?|bth|ba)|(?:bath(?:room)?|bth|ba)\s*(?:\(\s*)?(?:half|1\/2|0?\.5)(?:\s*\))?|powder(?:\s*room)?|lav(?:atory)?|wc)\b/i.test(norm)) {
+          if (passWithQual && seenHalfBathKeys.has(baseKey)) return;
+          seenHalfBathKeys.add(baseKey);
+          halfBathPhotoCount += 1;
+        }
+        else if (/\b(?:full\s*bath|master\s*bath|primary\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b)\b/.test(norm)) {
+          if (passWithQual && seenFullBathKeys.has(baseKey)) return;
+          seenFullBathKeys.add(baseKey);
+          fullBathPhotoCount += 1;
+        }
+        else if (/\b(?:living|family\s*room|great\s*room)\b/.test(norm)) {
+          distinctLiving.add(baseKey);
+        }
+        else if (/\b(?:kitchen|kitchenette|kit\b)\b/.test(norm)) {
+          distinctKitchen.add(baseKey);
+        }
+        else if (/\b(?:dining|dinette|breakfast(?:\s*(?:room|rm|nook|area))?|brkfst|brkfast)\b/.test(norm)) {
+          distinctDining.add(baseKey);
+        }
+      });
     });
 
     if (bedPhotoCount > 0 || basementPhotoCount > 0) {
@@ -1272,9 +1320,9 @@ const getPhotoRoomCounts = (data, allData, scanResult = null) => {
 
   const totalRoomPhotos = [
     ...bedroomPhotos,
-    ...Array.from(distinctLivingPhotos.values()),
-    ...Array.from(distinctKitchenPhotos.values()),
-    ...Array.from(distinctDiningPhotos.values())
+    ...livingPhotos,
+    ...kitchenPhotos,
+    ...diningPhotos
   ];
 
   return {
@@ -4557,7 +4605,20 @@ export const MapAndSketchExhibitsSection = ({
 
                             const activeBedCount = parseRoomNum(roomSum.bedroom_count);
                             const activeBathCount = parseRoomNum(roomSum.bathroom_count);
-                            const activeTotRooms = parseRoomNum(roomSum.total_rooms);
+                            const baseTotRooms = parseRoomNum(roomSum.total_rooms);
+                            const extraDenFamilyBonus = Number(roomSum.extra_den_family_bonus_count || 0);
+                            const extraDenFamilyBonusLabels = Array.isArray(roomSum.extra_den_family_bonus_labels)
+                              ? roomSum.extra_den_family_bonus_labels
+                              : [];
+                            const addedExtraRooms = Boolean(
+                              baseTotRooms !== null &&
+                              impCounts.totalRooms !== null &&
+                              baseTotRooms !== impCounts.totalRooms &&
+                              extraDenFamilyBonus > 0
+                            );
+                            const activeTotRooms = addedExtraRooms
+                              ? baseTotRooms + extraDenFamilyBonus
+                              : baseTotRooms;
 
                             const glaEval = evaluateRoomMatch(sketchGLA, impCounts.gla, gridCounts.gla, false, true, null);
                             const bedEval = evaluateRoomMatch(activeBedCount, impCounts.bedrooms, gridCounts.bedrooms, false, false, photoCounts.bedroom_count);
@@ -4771,7 +4832,11 @@ export const MapAndSketchExhibitsSection = ({
                                 metric: 'Total Rooms',
                                 icon: <HomeIcon fontSize="small" sx={{ color: '#5b21b6' }} />,
                                 sketchDisplay: activeTotRooms ? `${activeTotRooms} Rooms` : '—',
-                                sketchDetail: activeTotRooms ? '(Bedrooms + Living + Dining + Kitchen)' : 'Not labeled on sketch',
+                                sketchDetail: activeTotRooms
+                                  ? (addedExtraRooms
+                                    ? `(Bedrooms + Living + Dining + Kitchen + ${extraDenFamilyBonusLabels.length > 0 ? extraDenFamilyBonusLabels.join(', ') : 'Den/Family/Bonus'})`
+                                    : '(Bedrooms + Living + Dining + Kitchen)')
+                                  : 'Not labeled on sketch',
                                 impDisplay: impCounts.totalRooms ? `${impCounts.totalRooms} Rooms` : '—',
                                 gridDisplay: gridCounts.totalRooms ? `${gridCounts.totalRooms} Rooms` : '—',
                                 photoDisplay: photoCounts.total_room_display || (photoCounts.total_room_count ? `${photoCounts.total_room_count} Rooms` : '—'),
