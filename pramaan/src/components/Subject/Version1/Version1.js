@@ -207,7 +207,6 @@ const Version1 = ({
     { label: "Net Adjustment (Total)", valueKey: "Net Adjustment Total" },
     { label: "Adjusted Price", valueKey: "Adjusted Price" },
     { label: "Comparable Weight", valueKey: "Comparable Weight" },
-    // { label: "Indicated Value by Sales Comparison Approach Indicated Value", valueKey: "Indicated Value by Sales Comparison Approach Indicated" }
   ];
 
   return (
@@ -560,7 +559,6 @@ const Version1 = ({
             />
           </Paper>
 
-          {/* Energy Efficient and Green Features */}
           <TableContainer component={Paper} variant="outlined" sx={{ mb: 3, borderRadius: 1, overflow: 'hidden' }}>
             <Box sx={{ bgcolor: '#2c3e50', color: '#fff', px: 2, py: 1 }}>
               <Typography variant="subtitle2" fontWeight="bold">Energy Efficient and Green Features</Typography>
@@ -661,7 +659,6 @@ const Version1 = ({
             </Table>
           </TableContainer>
 
-          {/* Energy Efficient and Green Features Impact to Value/Marketability */}
           <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 1, overflow: 'hidden' }}>
             <Box sx={{ bgcolor: '#e9ecef', px: 2, py: 1, borderBottom: '1px solid #ced4da' }}>
               <Typography variant="subtitle2" fontWeight="bold">Energy Efficient and Green Features Impact to Value/Marketability</Typography>

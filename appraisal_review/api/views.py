@@ -501,6 +501,20 @@ class SaveReportView(APIView):
                 except (ValueError, TypeError):
                     pass
 
+            html_data = data.get('html_data')
+            if isinstance(html_data, str):
+                try:
+                    html_data = json.loads(html_data)
+                except (ValueError, TypeError):
+                    pass
+
+            engagement_letter_data = data.get('engagement_letter_data')
+            if isinstance(engagement_letter_data, str):
+                try:
+                    engagement_letter_data = json.loads(engagement_letter_data)
+                except (ValueError, TypeError):
+                    pass
+
             status_val = data.get('status', 'Completed')
             if 'report_data' in data:
                 report_data = data['report_data']
@@ -510,7 +524,7 @@ class SaveReportView(APIView):
                 report_data = data['data']
             else:
                 report_data = data.copy()
-                for key in ['user_name', 'file_name', 'validation_log', 'status', 'form_type', 'clean_json', 'raw_text', 'extraction_source']:
+                for key in ['user_name', 'file_name', 'validation_log', 'status', 'form_type', 'clean_json', 'raw_text', 'extraction_source', 'html_data', 'engagement_letter_data']:
                     report_data.pop(key, None)
 
             if isinstance(report_data, str):
@@ -535,6 +549,15 @@ class SaveReportView(APIView):
 
             pdf_upload = request.FILES.get('pdf_file')
             xml_upload = request.FILES.get('xml_file')
+            html_upload = request.FILES.get('html_file')
+            engagement_upload = request.FILES.get('engagement_letter_file')
+
+            # Preserve HTML & Engagement Letter extracted data in report_data for SQLite fallback
+            if isinstance(report_data, dict):
+                if html_data and 'html_data' not in report_data:
+                    report_data['html_data'] = html_data
+                if engagement_letter_data and 'engagement_letter_data' not in report_data:
+                    report_data['engagement_letter_data'] = engagement_letter_data
 
             # 1. Primary Save to MongoDB
             saved_id = None
@@ -554,6 +577,12 @@ class SaveReportView(APIView):
                     has_pdf_file=bool(pdf_upload),
                     xml_file_name=getattr(xml_upload, 'name', None) if xml_upload else None,
                     pdf_file_name=getattr(pdf_upload, 'name', None) if pdf_upload else None,
+                    html_data=html_data,
+                    engagement_letter_data=engagement_letter_data,
+                    has_html_file=bool(html_upload),
+                    has_engagement_letter_file=bool(engagement_upload),
+                    html_file_name=getattr(html_upload, 'name', None) if html_upload else None,
+                    engagement_letter_file_name=getattr(engagement_upload, 'name', None) if engagement_upload else None,
                 )
                 saved_id = saved_doc.get("id")
                 if saved_id and xml_upload:
@@ -573,6 +602,24 @@ class SaveReportView(APIView):
                         pdf_upload.read(),
                         file_name=getattr(pdf_upload, 'name', 'report.pdf'),
                         content_type=getattr(pdf_upload, 'content_type', 'application/pdf') or 'application/pdf',
+                    )
+                if saved_id and html_upload:
+                    html_upload.seek(0)
+                    mongo_save_report_file(
+                        saved_id,
+                        'html',
+                        html_upload.read(),
+                        file_name=getattr(html_upload, 'name', 'order.html'),
+                        content_type=getattr(html_upload, 'content_type', 'text/html') or 'text/html',
+                    )
+                if saved_id and engagement_upload:
+                    engagement_upload.seek(0)
+                    mongo_save_report_file(
+                        saved_id,
+                        'engagement_letter',
+                        engagement_upload.read(),
+                        file_name=getattr(engagement_upload, 'name', 'engagement_letter.pdf'),
+                        content_type=getattr(engagement_upload, 'content_type', 'application/pdf') or 'application/pdf',
                     )
             except Exception as m_err:
                 logger.error(f"MongoDB save_report note: {m_err}")
@@ -876,15 +923,46 @@ def _unpack_uad36_zip(zip_path, dest_dir):
     return xml_path, pdf_path
 
 
+def _resolve_file_bytes_and_name(file_or_str, custom_name=None):
+    """Resolves an UploadedFile, file-like object, saved-report URL, local path, or raw string into (bytes, filename)."""
+    if hasattr(file_or_str, "chunks"):
+        data = b"".join(chunk for chunk in file_or_str.chunks())
+        name = custom_name or getattr(file_or_str, "name", None) or "upload.tmp"
+        return data, name
+    if hasattr(file_or_str, "read"):
+        data = file_or_str.read()
+        if isinstance(data, str):
+            data = data.encode("utf-8")
+        name = custom_name or getattr(file_or_str, "name", None) or "upload.tmp"
+        return data, name
+    if isinstance(file_or_str, str):
+        val = file_or_str.strip()
+        if not val or val.lower() in ("null", "undefined", "none", "[object object]"):
+            raise ValueError("Invalid or empty file reference.")
+        m_url = re.search(r"/api/get-report-file/([0-9a-fA-F-]+)/([a-zA-Z0-9_]+)/?", val)
+        if m_url:
+            from .mongo_db import mongo_get_report_file
+            file_info = mongo_get_report_file(m_url.group(1), m_url.group(2))
+            if not file_info or not file_info.get("file_bytes"):
+                raise ValueError(f"Saved report file not found for {m_url.group(1)}/{m_url.group(2)}.")
+            return file_info["file_bytes"], custom_name or file_info.get("file_name") or "upload.tmp"
+        if os.path.exists(val) and os.path.isfile(val):
+            with open(val, "rb") as f_src:
+                return f_src.read(), custom_name or os.path.basename(val)
+        if val.startswith(("http://", "https://")):
+            raise ValueError(f"Cannot read remote file URL directly: {val}")
+        return val.encode("utf-8"), custom_name or "upload.html"
+    raise ValueError(f"Unsupported file object type: {type(file_or_str).__name__}")
+
+
 def _save_temp_file(file, custom_name=None):
     """Helper function to save uploaded file, preserving original filename in a dedicated temp folder."""
-    filename = custom_name or getattr(file, "name", None) or "upload.tmp"
+    file_bytes, filename = _resolve_file_bytes_and_name(file, custom_name=custom_name)
     clean_name = os.path.basename(filename.replace("\\", "/"))
     temp_dir = tempfile.mkdtemp(prefix="pramaan_upload_")
     dest_path = os.path.join(temp_dir, clean_name)
     with open(dest_path, "wb") as f:
-        for chunk in file.chunks():
-            f.write(chunk)
+        f.write(file_bytes)
     return dest_path
 
 
@@ -968,8 +1046,24 @@ def compare_contract_to_report(request):
     """
     main_report_file = request.data.get("main_report_file")
     contract_copy_file = request.data.get("contract_copy_file")
+    raw_report_data = request.data.get("report_data")
 
-    if not main_report_file or not contract_copy_file:
+    parsed_report_data = None
+    if raw_report_data:
+        if isinstance(raw_report_data, dict):
+            parsed_report_data = raw_report_data
+        elif isinstance(raw_report_data, str):
+            try:
+                parsed_report_data = json.loads(raw_report_data)
+            except (ValueError, TypeError):
+                parsed_report_data = None
+
+    has_valid_main_file = bool(
+        main_report_file
+        and not (isinstance(main_report_file, str) and main_report_file.strip().lower() in ("", "null", "undefined", "none", "[object object]"))
+    )
+
+    if (not has_valid_main_file and not parsed_report_data) or not contract_copy_file:
         return Response(
             {
                 "detail": "Both main report and contract copy files must be provided."
@@ -980,10 +1074,11 @@ def compare_contract_to_report(request):
     main_tmp_path = ""
     contract_tmp_path = ""
     try:
-        main_tmp_path = _save_temp_file(main_report_file)
+        if has_valid_main_file:
+            main_tmp_path = _save_temp_file(main_report_file)
         contract_tmp_path = _save_temp_file(contract_copy_file)
 
-        data = compare_contract_offline(main_tmp_path, contract_tmp_path)
+        data = compare_contract_offline(main_tmp_path, contract_tmp_path, rep_fields=parsed_report_data)
         return Response(data)
 
     except Exception as exc:
@@ -1007,8 +1102,24 @@ def compare_engagement_letter(request):
     """
     main_report_file = request.data.get("main_report_file")
     engagement_letter_file = request.data.get("engagement_letter_file")
+    raw_report_data = request.data.get("report_data")
 
-    if not main_report_file or not engagement_letter_file:
+    parsed_report_data = None
+    if raw_report_data:
+        if isinstance(raw_report_data, dict):
+            parsed_report_data = raw_report_data
+        elif isinstance(raw_report_data, str):
+            try:
+                parsed_report_data = json.loads(raw_report_data)
+            except (ValueError, TypeError):
+                parsed_report_data = None
+
+    has_valid_main_file = bool(
+        main_report_file
+        and not (isinstance(main_report_file, str) and main_report_file.strip().lower() in ("", "null", "undefined", "none", "[object object]"))
+    )
+
+    if (not has_valid_main_file and not parsed_report_data) or not engagement_letter_file:
         return Response(
             {
                 "detail": "Both main report and engagement letter files must be provided."
@@ -1019,10 +1130,11 @@ def compare_engagement_letter(request):
     main_tmp_path = ""
     engagement_tmp_path = ""
     try:
-        main_tmp_path = _save_temp_file(main_report_file)
+        if has_valid_main_file:
+            main_tmp_path = _save_temp_file(main_report_file)
         engagement_tmp_path = _save_temp_file(engagement_letter_file)
 
-        data = compare_engagement_letter_offline(main_tmp_path, engagement_tmp_path)
+        data = compare_engagement_letter_offline(main_tmp_path, engagement_tmp_path, rep_fields=parsed_report_data)
         return Response(data)
 
     except Exception as exc:
@@ -1538,7 +1650,7 @@ def compare_pdf_to_html(request):
     pdf_tmp_path = ""
     try:
         pdf_tmp_path = _save_temp_file(pdf_file)
-        html_content_bytes = b"".join(chunk for chunk in html_file.chunks())
+        html_content_bytes, _ = _resolve_file_bytes_and_name(html_file, custom_name="order.html")
         html_content = html_content_bytes.decode("utf-8", errors="ignore")
 
         data = compare_report_to_html_offline(pdf_tmp_path, html_content)
@@ -1723,7 +1835,7 @@ def extract_from_html_view(request):
         )
 
     try:
-        html_content_bytes = b"".join(chunk for chunk in html_file.chunks())
+        html_content_bytes, _ = _resolve_file_bytes_and_name(html_file, custom_name="order.html")
         html_content = html_content_bytes.decode("utf-8", errors="replace")
 
         fields_to_extract = [

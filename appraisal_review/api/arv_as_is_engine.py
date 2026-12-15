@@ -1342,9 +1342,9 @@ def extract_as_is_grid_and_reconciliations(
         "opinion of the market value, as defined, of the real property that is the subject of this report is $": format_currency(arv_val) if arv_val else recon.get("Final Value $", ""),
         "as of": eff_date,
         "Appraisal Effective Date": eff_date,
-        "This appraisal is made \"as is\", subject to completion per plans and specifications on the basis of a hypothetical condition that the improvements have been completed, subject to the following repairs or alterations on the basis of a hypothetical condition that the repairs or alterations have been completed, or subject to the following required inspection based on the extraordinary assumption that the condition or deficiency does not require alteration or repair:": arv_data.get("reconciliation_condition") or recon.get("Reconciliation Status") or "Subject to completion per plans and specifications",
-        "Conditions Comment": arv_data.get("conditions_comment") or recon.get("Conditions Comment") or recon.get("Subject To Comment") or "Subject to completion per plans and specifications.",
-        "Summary of Sales Comparison Approach & Reconciliation": recon.get("_SummaryComment") or recon.get("Summary of Sales Comparison Approach") or recon.get("Reconciliation Summary") or "Primary weight given to the Sales Comparison Approach reflecting the subject in completed condition.",
+        "This appraisal is made \"as is\", subject to completion per plans and specifications on the basis of a hypothetical condition that the improvements have been completed, subject to the following repairs or alterations on the basis of a hypothetical condition that the repairs or alterations have been completed, or subject to the following required inspection based on the extraordinary assumption that the condition or deficiency does not require alteration or repair:": arv_data.get("reconciliation_condition") or recon.get("Reconciliation Status") or "",
+        "Conditions Comment": arv_data.get("conditions_comment") or recon.get("Conditions Comment") or recon.get("Subject To Comment") or "",
+        "Summary of Sales Comparison Approach & Reconciliation": recon.get("_SummaryComment") or recon.get("Summary of Sales Comparison Approach") or recon.get("Reconciliation Summary") or "",
     }
 
     final_as_is_val = as_is_val or arv_data.get("as_is_value")
@@ -1357,10 +1357,10 @@ def extract_as_is_grid_and_reconciliations(
         "Final Value $": final_as_is_formatted,
         "As-Is Effective Date": eff_date,
         "as of": eff_date,
-        "As-Is Property Condition / Completion Stage": arv_data.get("completion_percentage") or "Current Physical Condition (Unimproved)",
-        "Remaining Cost to Complete / Construction Balance $": format_currency(arv_data.get("cost_to_complete")) if arv_data.get("cost_to_complete") else "Refer to Plans / Rehab Budget",
-        "As-Is Valuation Methodology": arv_data.get("as_is_methodology") or "Separate As-Is Sales Comparison Schedule",
-        "Weighting of As-Is Comparables & Analysis Commentary": as_is_recon_commentary or "The As-Is market value opinion reflects the current physical condition of the subject property supported by recent sales.",
+        "As-Is Property Condition / Completion Stage": arv_data.get("completion_percentage") or "",
+        "Remaining Cost to Complete / Construction Balance $": format_currency(arv_data.get("cost_to_complete")) if arv_data.get("cost_to_complete") else "",
+        "As-Is Valuation Methodology": arv_data.get("as_is_methodology") or "",
+        "Weighting of As-Is Comparables & Analysis Commentary": as_is_recon_commentary or "",
         "Hypothetical Condition Disclosed": "Disclosed (USPAP)" if arv_data.get("hypothetical_condition_disclosed") else "Not Stated",
         "Conditions Comment": f"As-Is valuation reflects current unimproved/partially completed physical state as of {eff_date}.",
     }
@@ -1399,29 +1399,38 @@ def extract_as_is_grid_and_reconciliations(
             as_is_prior_narrative = "Analysis of prior sale or transfer history of the subject property and comparable sales completed for As-Is comparables."
 
         # Extract research indicators from XML if available
-        res_stmt = "did"
-        subj_rev = "did not"
-        subj_src = "Realcomp/MLS"
-        comp_rev = "did not"
-        comp_src = "Realcomp/Public Records"
+        res_stmt = ""
+        subj_rev = ""
+        subj_src = ""
+        comp_rev = ""
+        comp_src = ""
         if is_xml and os.path.exists(file_path):
             try:
                 tree = ET.parse(file_path)
                 root = tree.getroot()
                 res_elem = root.find(".//RESEARCH")
                 if res_elem is not None:
-                    if res_elem.attrib.get("SalesHistoryResearchedIndicator") == "N":
+                    ind = res_elem.attrib.get("SalesHistoryResearchedIndicator")
+                    if ind == "N":
                         res_stmt = "did not"
+                    elif ind == "Y":
+                        res_stmt = "did"
                     s_node = res_elem.find("SUBJECT")
                     if s_node is not None:
-                        if s_node.attrib.get("_HasPriorSalesIndicator") == "Y":
+                        s_ind = s_node.attrib.get("_HasPriorSalesIndicator")
+                        if s_ind == "Y":
                             subj_rev = "did"
+                        elif s_ind == "N":
+                            subj_rev = "did not"
                         if s_node.attrib.get("DataSourceDescription"):
                             subj_src = s_node.attrib.get("DataSourceDescription")
                     c_node = res_elem.find("COMPARABLE")
                     if c_node is not None:
-                        if c_node.attrib.get("_HasPriorSalesIndicator") == "Y":
+                        c_ind = c_node.attrib.get("_HasPriorSalesIndicator")
+                        if c_ind == "Y":
                             comp_rev = "did"
+                        elif c_ind == "N":
+                            comp_rev = "did not"
                         if c_node.attrib.get("DataSourceDescription"):
                             comp_src = c_node.attrib.get("DataSourceDescription")
             except Exception:
@@ -1429,7 +1438,7 @@ def extract_as_is_grid_and_reconciliations(
 
         subj_ps_date = as_is_subj.get("Date of Prior Sale/Transfer") or as_is_subj.get("Prior Sale History: Date of Prior Sale/Transfer") or ""
         subj_ps_price = as_is_subj.get("Price of Prior Sale/Transfer") or as_is_subj.get("Prior Sale History: Price of Prior Sale/Transfer") or ""
-        subj_ps_src = as_is_subj.get("Data Source(s) for prior sale") or as_is_subj.get("Prior Sale History: Data source(s) for prior sale") or as_is_subj.get("Data Source(s)") or subj_src or "Realcomp / Public Records"
+        subj_ps_src = as_is_subj.get("Data Source(s) for prior sale") or as_is_subj.get("Prior Sale History: Data source(s) for prior sale") or as_is_subj.get("Data Source(s)") or subj_src or ""
         subj_ps_eff = as_is_subj.get("Effective Date of Data Source(s) for prior sale") or as_is_subj.get("Prior Sale History: Effective date of data source(s)") or eff_date or ""
 
         as_is_prior_sale_history = {
@@ -1470,7 +1479,7 @@ def extract_as_is_grid_and_reconciliations(
 
             c_ps_date = c_val.get("Date of Prior Sale/Transfer") or c_val.get("Prior Sale History: Date of Prior Sale/Transfer") or ""
             c_ps_price = c_val.get("Price of Prior Sale/Transfer") or c_val.get("Prior Sale History: Price of Prior Sale/Transfer") or ""
-            c_ps_src = c_val.get("Data Source(s) for prior sale") or c_val.get("Prior Sale History: Data source(s) for prior sale") or c_val.get("Data Source(s)") or comp_src or "Realcomp / Public Records"
+            c_ps_src = c_val.get("Data Source(s) for prior sale") or c_val.get("Prior Sale History: Data source(s) for prior sale") or c_val.get("Data Source(s)") or comp_src or ""
             c_ps_eff = c_val.get("Effective Date of Data Source(s) for prior sale") or c_val.get("Prior Sale History: Effective date of data source(s)") or eff_date or ""
 
             comp_ps_entry = {

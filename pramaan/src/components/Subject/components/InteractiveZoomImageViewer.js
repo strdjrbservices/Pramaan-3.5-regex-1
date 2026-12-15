@@ -12,10 +12,7 @@ import UndoIcon from '@mui/icons-material/Undo';
 import DeleteSweepIcon from '@mui/icons-material/DeleteSweep';
 import CloseIcon from '@mui/icons-material/Close';
 
-/**
- * Moveable Red Marker Sub-component
- * Renders a draggable pin with number/label and target pulse at the pin tip.
- */
+
 const MoveableMarker = ({
   marker,
   index,
@@ -45,7 +42,6 @@ const MoveableMarker = ({
         },
       }}
     >
-      {/* Delete button on hover */}
       {hovered && (
         <IconButton
           size="small"
@@ -73,7 +69,6 @@ const MoveableMarker = ({
         </IconButton>
       )}
 
-      {/* Red Marker Teardrop Pin */}
       <Box sx={{ position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
         <Box
           sx={{
@@ -106,7 +101,6 @@ const MoveableMarker = ({
           </Typography>
         </Box>
 
-        {/* Pulsing Target Dot / Pointer Ring at the pinpoint tip */}
         <Box
           sx={{
             width: 8,
@@ -122,16 +116,7 @@ const MoveableMarker = ({
   );
 };
 
-/**
- * DraggableDialogPaper
- * Makes any MUI Dialog window/frame draggable by its title bar (#draggable-dialog-title or .MuiDialogTitle-root).
- * Features:
- * - Smooth 60fps direct transform
- * - Header grab/grabbing cursor
- * - Double-click title bar to reset to center
- * - Safe bounds (cannot lose window off-screen)
- * - Ignores button/input clicks inside the header
- */
+
 export const DraggableDialogPaper = React.forwardRef((props, ref) => {
   const paperRef = useRef(null);
   const posRef = useRef({ x: 0, y: 0 });
@@ -158,7 +143,6 @@ export const DraggableDialogPaper = React.forwardRef((props, ref) => {
     handle.style.userSelect = 'none';
 
     const onMouseDown = (e) => {
-      // Don't drag if clicking buttons, links, or inputs in the header
       if (e.target.closest('button, a, input, select, textarea, .no-drag')) {
         return;
       }
@@ -223,11 +207,7 @@ export const DraggableDialogPaper = React.forwardRef((props, ref) => {
 
 DraggableDialogPaper.displayName = 'DraggableDialogPaper';
 
-/**
- * InteractiveZoomImageViewer
- * Provides pan-and-zoom capabilities, freehand red pen drawing,
- * and moveable red markers/pins for extracted photos, maps, and sketch exhibits.
- */
+
 export const InteractiveZoomImageViewer = ({
   src,
   alt = 'Image Preview',
@@ -236,32 +216,28 @@ export const InteractiveZoomImageViewer = ({
   allowRotate = true,
   initialRotation = 0,
 }) => {
-  // Navigation State
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(initialRotation);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const dragStartRef = useRef({ x: 0, y: 0 });
 
-  // Tool Modes: 'pan' | 'pen' | 'marker'
+
   const [toolMode, setToolMode] = useState('pan');
 
-  // Red Pen Drawing State
+
   const [strokes, setStrokes] = useState([]);
   const isDrawingRef = useRef(false);
   const currentStrokeRef = useRef([]);
 
-  // Moveable Red Markers State
-  // Array of { id, x (0-100%), y (0-100%), number }
+
   const [markers, setMarkers] = useState([]);
 
-  // Element Refs
   const containerRef = useRef(null);
   const imageContainerRef = useRef(null);
   const imgRef = useRef(null);
   const canvasRef = useRef(null);
 
-  // Reset zoom, position, and annotations whenever src changes
   useEffect(() => {
     setZoom(1);
     setPosition({ x: 0, y: 0 });
@@ -293,7 +269,6 @@ export const InteractiveZoomImageViewer = ({
     setRotation(prev => (prev + 90) % 360);
   }, []);
 
-  // Double-click to toggle zoom between 1x and 2.2x in Pan mode
   const handleDoubleClick = (e) => {
     if (toolMode !== 'pan') return;
     e.preventDefault();
@@ -305,7 +280,6 @@ export const InteractiveZoomImageViewer = ({
     }
   };
 
-  // Mouse wheel to zoom in/out smoothly
   const handleWheel = useCallback((e) => {
     e.preventDefault();
     const delta = e.deltaY < 0 ? 0.25 : -0.25;
@@ -316,7 +290,6 @@ export const InteractiveZoomImageViewer = ({
     });
   }, []);
 
-  // Attach wheel listener with passive: false so preventDefault works cleanly
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -326,7 +299,6 @@ export const InteractiveZoomImageViewer = ({
     };
   }, [handleWheel]);
 
-  // Drag to pan when in Pan mode
   const handleMouseDown = (e) => {
     if (e.button !== 0 || toolMode !== 'pan') return;
     setIsDragging(true);
@@ -348,9 +320,6 @@ export const InteractiveZoomImageViewer = ({
     setIsDragging(false);
   };
 
-  // -------------------------------------------------------------
-  // Red Pen Canvas Drawing
-  // -------------------------------------------------------------
   const redrawCanvas = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -375,7 +344,6 @@ export const InteractiveZoomImageViewer = ({
     });
   }, [strokes]);
 
-  // Sync canvas size with rendered image size
   const syncCanvasDimensions = useCallback(() => {
     const canvas = canvasRef.current;
     const img = imgRef.current;
@@ -459,9 +427,7 @@ export const InteractiveZoomImageViewer = ({
     }
   };
 
-  // -------------------------------------------------------------
-  // Moveable Red Marker Placement & Dragging
-  // -------------------------------------------------------------
+
   const handleCanvasClick = (e) => {
     if (toolMode !== 'marker') return;
     e.preventDefault();
@@ -516,7 +482,7 @@ export const InteractiveZoomImageViewer = ({
       const dx = moveEvent.clientX - startX;
       const dy = moveEvent.clientY - startY;
 
-      // Compensate for rotation and zoom accurately
+
       const rad = (-rotation * Math.PI) / 180;
       const unrotatedDx = (dx * Math.cos(rad) - dy * Math.sin(rad)) / zoom;
       const unrotatedDy = (dx * Math.sin(rad) + dy * Math.cos(rad)) / zoom;
@@ -565,7 +531,7 @@ export const InteractiveZoomImageViewer = ({
     }
   }, []);
 
-  // Keyboard navigation & Shortcuts
+
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
@@ -606,7 +572,6 @@ export const InteractiveZoomImageViewer = ({
         userSelect: 'none',
       }}
     >
-      {/* Floating Toolbar Controls */}
       <Stack
         direction="row"
         spacing={0.75}
@@ -625,7 +590,6 @@ export const InteractiveZoomImageViewer = ({
           flexWrap: 'wrap',
         }}
       >
-        {/* Tool Mode: Pan & Zoom */}
         <Tooltip title="Pan & Zoom Mode (Key 'V')">
           <IconButton
             size="small"
@@ -641,7 +605,6 @@ export const InteractiveZoomImageViewer = ({
           </IconButton>
         </Tooltip>
 
-        {/* Tool Mode: Red Pen (Freehand Draw) */}
         <Tooltip title="Red Pen (Draw on image • Key 'P')">
           <IconButton
             size="small"
@@ -658,7 +621,6 @@ export const InteractiveZoomImageViewer = ({
           </IconButton>
         </Tooltip>
 
-        {/* Tool Mode: Red Marker Placement */}
         <Tooltip title="Red Marker Mode (Click image to drop pin • Key 'M')">
           <IconButton
             size="small"
@@ -675,7 +637,6 @@ export const InteractiveZoomImageViewer = ({
           </IconButton>
         </Tooltip>
 
-        {/* Quick Add Marker Button */}
         <Tooltip title="Add Moveable Red Marker (+ Pin)">
           <IconButton
             size="small"
@@ -690,7 +651,6 @@ export const InteractiveZoomImageViewer = ({
           </IconButton>
         </Tooltip>
 
-        {/* Undo Red Pen Drawing */}
         <Tooltip title="Undo Last Drawing Stroke (Ctrl+Z)">
           <span>
             <IconButton
@@ -708,7 +668,6 @@ export const InteractiveZoomImageViewer = ({
           </span>
         </Tooltip>
 
-        {/* Clear All Drawings & Markers */}
         <Tooltip title="Clear All Drawings & Markers">
           <span>
             <IconButton
@@ -728,7 +687,6 @@ export const InteractiveZoomImageViewer = ({
 
         <Divider orientation="vertical" flexItem sx={{ borderColor: 'rgba(255, 255, 255, 0.2)', mx: 0.5 }} />
 
-        {/* Zoom Level Indicator */}
         <Chip
           label={`${Math.round(zoom * 100)}%`}
           size="small"
@@ -742,7 +700,6 @@ export const InteractiveZoomImageViewer = ({
           }}
         />
 
-        {/* Zoom In */}
         <Tooltip title="Zoom In (+ / Wheel Up)">
           <span>
             <IconButton
@@ -756,7 +713,6 @@ export const InteractiveZoomImageViewer = ({
           </span>
         </Tooltip>
 
-        {/* Zoom Out */}
         <Tooltip title="Zoom Out (- / Wheel Down)">
           <span>
             <IconButton
@@ -770,7 +726,6 @@ export const InteractiveZoomImageViewer = ({
           </span>
         </Tooltip>
 
-        {/* Reset Zoom & Position */}
         <Tooltip title="Reset Zoom (100% / Key '0')">
           <IconButton
             size="small"
@@ -781,7 +736,6 @@ export const InteractiveZoomImageViewer = ({
           </IconButton>
         </Tooltip>
 
-        {/* 90-Degree Rotation */}
         {allowRotate && (
           <Tooltip title="Rotate 90° Clockwise (Key 'R')">
             <IconButton
@@ -795,7 +749,6 @@ export const InteractiveZoomImageViewer = ({
         )}
       </Stack>
 
-      {/* Main Interactive Image Viewport */}
       <Box
         ref={containerRef}
         onMouseDown={handleMouseDown}
@@ -831,7 +784,6 @@ export const InteractiveZoomImageViewer = ({
               overflow: 'visible',
             }}
           >
-            {/* The Exhibit / Floorplan / Photo Image */}
             <Box
               ref={imgRef}
               component="img"
@@ -849,7 +801,6 @@ export const InteractiveZoomImageViewer = ({
               }}
             />
 
-            {/* Red Pen Drawing Canvas Layer */}
             <canvas
               ref={canvasRef}
               onMouseDown={handleCanvasMouseDown}
@@ -870,7 +821,6 @@ export const InteractiveZoomImageViewer = ({
               }}
             />
 
-            {/* Moveable Red Markers Layer */}
             {markers.map((marker, idx) => (
               <MoveableMarker
                 key={marker.id}
@@ -888,7 +838,6 @@ export const InteractiveZoomImageViewer = ({
         )}
       </Box>
 
-      {/* Interactive Guidance Footer with Active Annotation Badges */}
       <Box
         sx={{
           py: 0.8,
@@ -911,8 +860,8 @@ export const InteractiveZoomImageViewer = ({
             {toolMode === 'pen'
               ? '🖊️ Red Pen (Click & drag to draw on image)'
               : toolMode === 'marker'
-              ? '📍 Red Marker Mode (Click image to drop pin • Drag to move anywhere)'
-              : '✋ Pan & Zoom (Drag to pan • Wheel to zoom)'}
+                ? '📍 Red Marker Mode (Click image to drop pin • Drag to move anywhere)'
+                : '✋ Pan & Zoom (Drag to pan • Wheel to zoom)'}
           </Typography>
           {markers.length > 0 && (
             <Chip

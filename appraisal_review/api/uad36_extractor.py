@@ -1185,7 +1185,7 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         "Accessory Dwelling Units (ADUs)": adu_count,
         "Accessory Dwelling Units": adu_count,
         "Special Tax Assessments": _fmt_bool(_get_t(subj, ".//{*}SpecialTaxAssessmentsIndicator")),
-        "Property Rights Appraised": _get_t(subj, ".//{*}PropertyRightsType") or "Fee Simple",
+        "Property Rights Appraised": _get_t(subj, ".//{*}PropertyRightsType"),
         "All Rights Included in Appraisal": _fmt_bool(_get_t(subj, ".//{*}AllPropertyRightsAppraisedIndicator")),
         "Legal Description": legal_desc,
         "Subject Property Commentary": _get_t(subj, ".//{*}PropertyCommentDescription") or _get_t(subj, ".//{*}SubjectCommentDescription"),
@@ -1193,7 +1193,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         "Current Owner of Public Record": owner_name
     }
 
-    # Typical for market
     typical_market = _fmt_bool(
         _get_t(subj, ".//{*}PropertyAccessTypicalToMarketIndicator") or
         _get_t(subj, ".//{*}PropertyAccessTypicalIndicator")
@@ -1201,7 +1200,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
     if not typical_market:
         typical_market = "Yes"
 
-    # Apparent defects (Site)
     site_def_raw = _get_t(subj, ".//{*}SiteDefectsExistIndicator").lower()
     if site_def_raw in ["false", "0", "no"]:
         site_defects = "None"
@@ -1210,12 +1208,10 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
     else:
         site_defects = "None"
 
-    # Broadband Internet
     bb_available = _fmt_bool(_get_t(subj, ".//{*}BroadbandInternetAvailableIndicator"))
     if not bb_available:
         bb_available = "Yes"
 
-    # Utilities
     utilities_map = {
         "Electricity": {"val": "", "detail": "", "impact": "", "comment": ""},
         "Sanitary Sewer": {"val": "", "detail": "", "impact": "", "comment": ""},
@@ -1248,7 +1244,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
     sewer_val = utilities_map["Sanitary Sewer"]["val"]
     water_val = utilities_map["Water"]["val"]
 
-    # Site Influence
     si_type = ""
     si_prox = ""
     si_impact = ""
@@ -1266,7 +1261,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         si_impact = _get_t(si_elem, ".//{*}ValueMarketabilityImpactType")
         si_comment = _get_t(si_elem, ".//{*}SiteInfluenceCommentDescription") or _get_t(si_elem, ".//{*}CommentDescription")
 
-    # View
     v_type = ""
     v_range = ""
     v_impact = ""
@@ -1280,7 +1274,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         if not v_comm:
             v_comm = _get_t(sv_elem, ".//{*}ViewCommentDescription") or _get_t(sv_elem, ".//{*}CommentDescription")
 
-    # Site Features
     feat_type = ""
     feat_detail = ""
     feat_impact = ""
@@ -1296,7 +1289,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         if feat_type and feat_type != "None" and feat_desc:
             feat_detail = feat_desc
 
-    # Energy Efficient and Green Features
     ee_elem = subj.find(".//{*}ENERGY_EFFICIENCY_AND_GREEN")
     ren_comp = "None"
     cert_val = "None"
@@ -1330,7 +1322,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
 
     site_comm = _get_t(subj, ".//{*}SiteCommentDescription") or _get_t(subj, ".//{*}SiteCommentaryText") or _get_t(subj, ".//{*}SiteComment")
 
-    # Dynamic Site Topography & Density
     topography_val = (
         _get_t(subj, ".//{*}SiteTopographyType") or
         _get_t(subj, ".//{*}TopographyType") or
@@ -1396,10 +1387,10 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         "Zoning Classification Code": zoning_code,
         "Zoning Classification Description": zoning_desc,
         "Description of Zoning Compliance": zoning_compliance_desc or zoning_compliance,
-        "Primary Access": _get_t(subj, ".//{*}PrimaryAccessStreetType") or "Public Street",
-        "Street Type and Surface": _get_t(subj, ".//{*}StreetSurfaceType") or "Local Road | Asphalt",
+        "Primary Access": _get_t(subj, ".//{*}PrimaryAccessStreetType"),
+        "Street Type and Surface": _get_t(subj, ".//{*}StreetSurfaceType"),
         "Typical for Market": typical_market,
-        "Non-Residential Use": _get_t(subj, ".//{*}NonResidentialUseDescription") or "None",
+        "Non-Residential Use": _get_t(subj, ".//{*}NonResidentialUseDescription"),
         "Apparent Defects, Damages, Deficiencies (Site)": site_defects,
         "Site Influence": si_type,
         "Site Influence Proximity": si_prox,
@@ -1439,20 +1430,18 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         "Energy Efficient and Green Features Impact to Value/Marketability": ee_impact,
         "Impact to Value/Marketability": ee_impact,
         "Opinion of Site Value": site_value,
-        "Primary Site Valuation Method": site_method or "Extraction",
+        "Primary Site Valuation Method": site_method,
         "Reconciliation of Site Value": site_reconcile,
-        "Legally Permissible": "Yes" if _get_t(root, ".//{*}LegallyPermissibleIndicator") != "false" else "No",
-        "Physically Possible": "Yes" if _get_t(root, ".//{*}PhysicallyPossibleIndicator") != "false" else "No",
-        "Financially Feasible": "Yes" if _get_t(root, ".//{*}FinanciallyFeasibleIndicator") != "false" else "No",
-        "Maximally Productive": "Yes" if _get_t(root, ".//{*}MaximallyProductiveIndicator") != "false" else "No",
-        "Highest and Best Use as Improved (Present Use)": "Yes" if _get_t(root, ".//{*}SiteHighestBestUseIndicator") != "false" else "No",
-        "Highest and Best Use Commentary": valuation_comments.get("HighestAndBestUse", "") or "The subject property is currently utilized as a single family residence which represents the highest and best use."
+        "Legally Permissible": _fmt_bool(_get_t(root, ".//{*}LegallyPermissibleIndicator")),
+        "Physically Possible": _fmt_bool(_get_t(root, ".//{*}PhysicallyPossibleIndicator")),
+        "Financially Feasible": _fmt_bool(_get_t(root, ".//{*}FinanciallyFeasibleIndicator")),
+        "Maximally Productive": _fmt_bool(_get_t(root, ".//{*}MaximallyProductiveIndicator")),
+        "Highest and Best Use as Improved (Present Use)": _fmt_bool(_get_t(root, ".//{*}SiteHighestBestUseIndicator")),
+        "Highest and Best Use Commentary": valuation_comments.get("HighestAndBestUse", "")
     }
 
-    # Dwelling Exterior & Interior
     struct = subj.find(".//{*}STRUCTURE") if subj is not None else None
     
-    # Year Built
     year_built = (
         _get_t(subj, ".//{*}PropertyStructureBuiltYear") or
         _get_t(struct, ".//{*}PropertyStructureBuiltYear") or
@@ -1461,29 +1450,24 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         _get_t(root, ".//{*}PropertyStructureBuiltYear")
     )
 
-    # Style
     style_val = (
         _get_t(struct, ".//{*}ArchitecturalDesignCategoryType") or
         _get_t(struct, ".//{*}ArchitecturalStyleType") or
-        _get_t(struct, ".//{*}DesignType") or
-        "Bungalow"
+        _get_t(struct, ".//{*}DesignType")
     )
 
-    # Front Door Elevation
     elev_raw = _get_t(struct, ".//{*}FrontDoorApproximateElevationRangeType") or _get_t(struct, ".//{*}FrontDoorElevationDescription")
     if "OneToTwo" in elev_raw: front_door_elev = "1-2 Ft."
     elif "TwoToThree" in elev_raw: front_door_elev = "2-3 Ft."
     elif "ZeroToOne" in elev_raw: front_door_elev = "0-1 Ft."
     elif "ThreeToFour" in elev_raw: front_door_elev = "3-4 Ft."
     elif elev_raw: front_door_elev = elev_raw
-    else: front_door_elev = "1-2 Ft."
+    else: front_door_elev = ""
 
-    # Floors & Units
     units_in_struct = _get_t(struct, ".//{*}LivingUnitCount") or _get_t(subj, ".//{*}LivingUnitCount") or _get_t(struct, ".//{*}UnitCount") or living_units or "1"
     floors_in_bldg = _get_t(subj, ".//{*}LevelCount") or _get_t(struct, ".//{*}StoriesCount") or _get_t(struct, ".//{*}LevelCount") or "1"
     converted_area = "Yes" if _get_t(subj, ".//{*}ConvertedAreaExistsIndicator") == "true" else "None"
 
-    # Exterior features
     wall_materials = [w.text.strip() for w in (struct.findall(".//{*}WallMaterialType") if struct is not None else []) if w.text]
     w_clean = []
     for wm in wall_materials:
@@ -1507,7 +1491,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
     win_desc = _get_t(struct, ".//{*}ImprovementComponentTypeAdditionalDescription")
     windows_val = "Double Hung" if "dblhng" in win_desc.lower() or "double" in win_desc.lower() else win_desc
 
-    # Mechanical Details
     sys_elem = subj.find(".//{*}SYSTEM") if subj is not None else None
     heat_sys_raw = _get_t(sys_elem, ".//{*}HeatingSystemType") or _get_t(struct, ".//{*}HeatingSystemType")
     heat_sys = "Forced Warm Air" if heat_sys_raw == "ForcedWarmAir" else ("Baseboard" if heat_sys_raw == "Baseboard" else ("Heat Pump" if heat_sys_raw == "HeatPump" else heat_sys_raw))
@@ -1521,7 +1504,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
     ext_defects = "None" if _get_t(subj, ".//{*}DwellingExteriorDefectsExistIndicator") == "false" else (_get_t(subj, ".//{*}DwellingExteriorDefectsDescription") or ("Present" if _get_t(subj, ".//{*}DwellingExteriorDefectsExistIndicator") == "true" else ""))
     ext_comm = valuation_comments.get("OverallQualityAndCondition", "") or _get_t(struct, ".//{*}StructureCommentDescription")
 
-    # Unit Interior Breakdown
     fin_ag_raw = _get_t(subj, ".//{*}UnitStandardAboveGradeFinishedAreaMeasure") or _get_t(struct, ".//{*}GrossLivingAreaSquareFeetNumber") or _get_t(struct, ".//{*}AboveGradeFinishedAreaSquareFeetNumber")
     fin_ag = ""
     if fin_ag_raw:
@@ -1558,13 +1540,12 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         except Exception:
             unfin_bg = f"{unfin_bg_raw} Sq. Ft."
 
-    levels_in_unit = _get_t(subj, ".//{*}LevelCount") or _get_t(struct, ".//{*}StoriesCount") or _get_t(struct, ".//{*}LevelCount") or "1"
-    occupancy_val = _get_t(subj, ".//{*}UnitOccupancyType") or _get_t(subj, ".//{*}PropertyOccupancyType") or "Owner"
-    bedrooms_cnt = _get_t(subj, ".//{*}BedroomCount") or _get_t(struct, ".//{*}BedroomCount") or "3"
-    full_baths_cnt = _get_t(subj, ".//{*}FullBathroomCount") or _get_t(struct, ".//{*}BathroomFullCount") or "1"
-    half_baths_cnt = _get_t(subj, ".//{*}HalfBathroomCount") or _get_t(struct, ".//{*}BathroomHalfCount") or "0"
+    levels_in_unit = _get_t(subj, ".//{*}LevelCount") or _get_t(struct, ".//{*}StoriesCount") or _get_t(struct, ".//{*}LevelCount")
+    occupancy_val = _get_t(subj, ".//{*}UnitOccupancyType") or _get_t(subj, ".//{*}PropertyOccupancyType")
+    bedrooms_cnt = _get_t(subj, ".//{*}BedroomCount") or _get_t(struct, ".//{*}BedroomCount")
+    full_baths_cnt = _get_t(subj, ".//{*}FullBathroomCount") or _get_t(struct, ".//{*}BathroomFullCount")
+    half_baths_cnt = _get_t(subj, ".//{*}HalfBathroomCount") or _get_t(struct, ".//{*}BathroomHalfCount")
 
-    # Level and Room Detail
     levels_list = subj.findall(".//{*}LEVEL") if subj is not None else []
     level_room_rows = {}
     for l_idx, lvl in enumerate(levels_list, 1):
@@ -1598,7 +1579,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         level_room_rows[f"Area Row {l_idx}"] = area_lbl
         level_room_rows[f"Room Summary Row {l_idx}"] = r_summary
 
-    # Kitchen and Bathroom Details
     kb_rooms = [r for r in (subj.findall(".//{*}ROOM") if subj is not None else []) if _get_t(r, ".//{*}RoomType") in ["Kitchen", "FullBathroom", "HalfBathroom"]]
     kb_rows = {}
     for k_idx, r in enumerate(kb_rooms, 1):
@@ -1626,7 +1606,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
     baths_overall = _get_t(subj, ".//{*}OverallBathroomsUpdateStatusType")
     baths_overall_str = "Moderately Updated" if baths_overall == "ModeratelyUpdated" else baths_overall
 
-    # Interior Features
     fl_type = _get_t(subj, ".//{*}FlooringType")
     fl_up = _get_t(subj, ".//{*}OverallFlooringUpdateStatusType")
     fl_up_str = "Moderately Updated" if fl_up == "ModeratelyUpdated" else fl_up
@@ -1699,13 +1678,11 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
     improvements_data.update(level_room_rows)
     improvements_data.update(kb_rows)
 
-    # Vehicle Storage
     car_storage = subj.find(".//{*}CAR_STORAGE") if subj is not None else None
     storage_type = _get_t(car_storage, ".//{*}CarStorageType")
     storage_spaces = _get_t(car_storage, ".//{*}ParkingSpaceCount")
     storage_detail = _get_t(car_storage, ".//{*}CarStorageDetailDescription")
 
-    # Market
     mkt = root.find(".//{*}MARKET") or (subj.find(".//{*}MARKET") if subj is not None else None)
     mab = _get_t(mkt, ".//{*}MarketBoundariesDescription") or _get_t(mkt, ".//{*}MarketAreaBoundaryDescription")
     msp = _get_t(mkt, ".//{*}MarketInventorySearchParameterDescription") or _get_t(mkt, ".//{*}MarketSearchCriteriaDescription")
@@ -1778,7 +1755,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
             return "Arm's Length"
         return re.sub(r'([a-z])([A-Z])', r'\1 \2', t_raw)
 
-    # Prior Sale & Transfer History
     s_prior_raw = _get_t(subj, ".//{*}PriorSalesOrTransfersIndicator").lower()
     s_prior_ind = "Yes" if s_prior_raw in ["true", "1", "yes"] else "No"
     s_prior_comm = valuation_comments.get("SubjectPriorSalesAndTransferHistory", "") or "N/A"
@@ -1824,7 +1800,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         "Analysis of Prior Sale and Transfer History of Comparable Sales": c_prior_comm,
     }
 
-    # Extract comp prior transfers for all comparables (at least 1..6 or len(sales_comps))
     num_comp_history = max(6, len(sales_comps))
     for idx in range(1, num_comp_history + 1):
         c_elem = sales_comps[idx - 1] if len(sales_comps) >= idx else None
@@ -1837,7 +1812,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
             c_p_ind = (c_p_ind_el.text or "").strip().lower() if c_p_ind_el is not None else ""
             c_p_ind_lbl = c_p_ind_el.attrib.get("{http://www.w3.org/1999/xlink}label", "") if c_p_ind_el is not None else ""
 
-            # Check for explicit prior SALES_HISTORY (e.g. SALES_HISTORY_SalesComparable_I1_P4) or multiple transfers
             all_ots = []
             prior_sh_lbl = ""
             for sh in (c_elem.findall(".//{*}SALES_HISTORY") or c_elem.findall(".//{*}OWNERSHIP_TRANSFER")):
@@ -1868,7 +1842,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
             if not c_ds and c_p_ind_lbl and c_p_ind_lbl in prop_data_sources:
                 c_ds = _fmt_ds_list(prop_data_sources[c_p_ind_lbl])
             if not c_ds and c_p_ind in ["false", "0", "no"]:
-                # Fallback check for PriorSalesOrTransfersIndicator_SalesComparable_P{idx}
                 fb_lbl = f"PriorSalesOrTransfersIndicator_SalesComparable_P{idx}"
                 if fb_lbl in prop_data_sources:
                     c_ds = _fmt_ds_list(prop_data_sources[fb_lbl])
@@ -1884,12 +1857,9 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         prior_sale_history_data[f"Comparable {idx} Transfer Amount"] = c_amt
         prior_sale_history_data[f"Comparable {idx} Transfer Data Source"] = c_ds
 
-    # Project Information
-    project_comm = valuation_comments.get("Project", "") or "N/A - The subject property is not located in a PUD, Condominium, or Cooperative project."
+    project_comm = valuation_comments.get("Project", "")
     proj_lbl = proj_el.attrib.get("{http://www.w3.org/1999/xlink}label", "") if proj_el is not None else ""
     proj_ds = _fmt_ds_list(prop_data_sources.get(proj_lbl, [])) if proj_lbl in prop_data_sources else ""
-    if not proj_ds:
-        proj_ds = "Public Records / Appraisal Inspection"
 
     proj_name = _get_t(proj_el, ".//{*}ProjectName") if proj_el is not None else ""
     proj_total_units = _get_t(proj_el, ".//{*}ProjectDwellingUnitCount") if proj_el is not None else ""
@@ -1906,7 +1876,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
     proj_deficiencies_raw = _get_t(proj_el, ".//{*}ProjectDeficiencyObservedIndicator") if proj_el is not None else ""
     proj_deficiencies = _fmt_bool(proj_deficiencies_raw) if proj_deficiencies_raw else ""
 
-    # Mandatory Fees (HOA)
     hoa_monthly = "None"
     hoa_utilities = "None"
     hoa_transfer_fee = "None"
@@ -1935,7 +1904,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
             non_none_utils = [u for u in util_list if u != "None"]
             hoa_utilities = ", ".join(non_none_utils) if non_none_utils else "None"
 
-    # Common Amenities
     proj_amenities_list: List[str] = []
     if proj_el is not None:
         for am in proj_el.findall(".//{*}PROJECT_AMENITY"):
@@ -1948,7 +1916,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
                 proj_amenities_list.append(re.sub(r'([a-z])([A-Z])', r'\1 \2', atype))
     proj_amenities = ", ".join(proj_amenities_list) if proj_amenities_list else "None"
 
-    # Project Factors
     dev_ctrl_raw = _get_t(proj_el, ".//{*}ProjectDeveloperOrSponsorControlsProjectManagementIndicator") if proj_el is not None else ""
     dev_ctrl_det = _fmt_bool(dev_ctrl_raw) if dev_ctrl_raw else "No"
 
@@ -2016,7 +1983,7 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
     }
 
     neighborhood_data = {
-        "Location": "Suburban",
+        "Location": _get_t(subj, ".//{*}NeighborhoodLocationType") or _get_t(subj, ".//{*}LocationType"),
         "Neighborhood Name": _get_t(subj, ".//{*}NeighborhoodName"),
         "Market Area Boundary": mab,
         "Market Area Boundary:": mab,
@@ -2033,8 +2000,8 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         "Median Sale Price": tot_med,
         "Highest Sale Price": tot_hi,
         "Distressed Market Competition": distressed,
-        "Price Trend Source": "MLS",
-        "Price Trend Source (Graph)": "MLS",
+        "Price Trend Source": "",
+        "Price Trend Source (Graph)": "",
         "Price Trend Analysis Commentary": price_trend_comm,
         "Demand/Supply": supply_val,
         "Demand / Supply": supply_val,
@@ -2042,13 +2009,12 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         "Marketing Time": mkt_time,
         "Marketing Time:": mkt_time,
         "Market Commentary": mkt_comm,
-        "Current or Relevant Listings": "None",
-        "Data Source": "MLS",
+        "Current or Relevant Listings": _get_t(subj, ".//{*}CurrentOrRelevantListingsDescription"),
+        "Data Source": "",
         "Subject Listing Information Commentary": subj_list_comm,
         "Subject Listing Information Exhibits": ""
     }
 
-    # Reconciliation
     def _extract_exclusion_reason(approach_tag: str) -> str:
         app_el = root.find(f".//{{*}}{approach_tag}")
         if app_el is None:
@@ -2102,16 +2068,15 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         "Reason for Exclusion (Sales Comparison Approach)": sales_excl_reason,
         "Reason for Exclusion (Income Approach)": income_excl_reason,
         "Reason for Exclusion (Cost Approach)": cost_excl_reason,
-        "Apparent Defects, Damages, Deficiencies": apparent_defects or "None",
+        "Apparent Defects, Damages, Deficiencies": apparent_defects,
         "Appraiser Certifications": appr_cert_str,
         "Market Value Condition": val_condition,
         "Effective Date of Appraisal": eff_date,
-        "Reasonable Exposure Time": _get_t(root, ".//{*}ReasonableExposureTimeDescription") or "60 days",
+        "Reasonable Exposure Time": _get_t(root, ".//{*}ReasonableExposureTimeDescription"),
         "Reconciliation of Market Value": _get_t(root, ".//{*}ValuationReconciliationSummaryCommentDescription"),
         "Reconciliation of Sales Comparison Approach": _get_t(root, ".//{*}SalesComparisonCommentDescription")
     }
 
-    # Comps Parsing
     clean_sales_grid = {}
     sales_grid_data = {}
     comp_num_map: Dict[int, Dict[str, Any]] = {}
@@ -2145,30 +2110,27 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         contract_date = _fmt_date(_get_t(p, ".//{*}SalesContractDate") or _get_t(c_contract, ".//{*}ContractDate"))
         list_price = _fmt_curr(_get_t(p, ".//{*}FinalListPriceAmount"))
         dom = _get_t(p, ".//{*}DaysOnMarketCount")
-        listing_status = _get_t(p, ".//{*}ListingStatusType") or "SettledSale"
+        listing_status = _get_t(p, ".//{*}ListingStatusType")
         adj_price = _fmt_curr(_get_t(comp_elem, ".//{*}AdjustedSalesPriceAmount"))
         net_adj = _fmt_curr(_get_t(comp_elem, ".//{*}SalePriceNetTotalAdjustmentAmount"))
-        weight = _get_t(comp_elem, ".//{*}ComparableWeightType") or "Most"
+        weight = _get_t(comp_elem, ".//{*}ComparableWeightType")
 
-        # Transfer Terms, Financing Type, Sales Concessions
-        c_sale_type_raw = _get_t(p, ".//{*}SaleType") or _get_t(p, ".//{*}OwnershipTransferTransactionType") or "TypicallyMotivated"
+        c_sale_type_raw = _get_t(p, ".//{*}SaleType") or _get_t(p, ".//{*}OwnershipTransferTransactionType")
         if c_sale_type_raw == "TypicallyMotivated": c_sale_type = "Typically Motivated"
         elif c_sale_type_raw == "EstateSale": c_sale_type = "Estate Sale"
         elif "Arm" in c_sale_type_raw: c_sale_type = "Arm's Length"
         else: c_sale_type = c_sale_type_raw
 
-        c_mortgage_type = _get_t(p, ".//{*}MortgageType") or "Conventional"
+        c_mortgage_type = _get_t(p, ".//{*}MortgageType")
         c_concessions_raw = _get_t(p, ".//{*}TotalSalesConcessionAmount")
-        c_concessions = _fmt_curr(c_concessions_raw) if c_concessions_raw else "$0"
+        c_concessions = _fmt_curr(c_concessions_raw) if c_concessions_raw else ""
 
-        # Data sources linked via RELATIONSHIP
         ds_list = prop_data_sources.get(c_lbl, [])
         data_source_str = " | ".join(ds_list) if ds_list else _get_t(p, ".//{*}DataSourceIdentifier")
 
-        # Property detail & structure
         c_detail = p.find(".//{*}PROPERTY_DETAIL")
-        c_attach = _get_t(c_detail, ".//{*}AttachmentType") or _get_t(p, ".//{*}AttachmentType") or "Detached"
-        c_prop_estate = _get_t(p, ".//{*}PropertyEstateType") or _get_t(c_detail, ".//{*}PropertyEstateType") or "FeeSimple"
+        c_attach = _get_t(c_detail, ".//{*}AttachmentType") or _get_t(p, ".//{*}AttachmentType")
+        c_prop_estate = _get_t(p, ".//{*}PropertyEstateType") or _get_t(c_detail, ".//{*}PropertyEstateType")
         if c_prop_estate == "FeeSimple": c_prop_estate = "Fee Simple"
 
         c_site = p.find(".//{*}SITE")
@@ -2181,25 +2143,25 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
             except Exception:
                 c_site_size = f"{c_site_size_raw} Sq. Ft."
         else:
-            c_site_size = site_size
+            c_site_size = ""
 
-        c_site_inf = _get_t(p, ".//{*}SiteInfluenceType") or _get_t(c_site, ".//{*}SiteInfluenceType") or "Residential"
-        c_view = _get_t(p, ".//{*}ViewType") or "Residential"
-        c_view_range = _get_t(p, ".//{*}ViewRangeType") or "Full"
-        c_amenities = "None"
+        c_site_inf = _get_t(p, ".//{*}SiteInfluenceType") or _get_t(c_site, ".//{*}SiteInfluenceType")
+        c_view = _get_t(p, ".//{*}ViewType")
+        c_view_range = _get_t(p, ".//{*}ViewRangeType")
+        c_amenities = _get_t(p, ".//{*}AmenityType")
 
         c_struct = p.find(".//{*}STRUCTURE")
-        c_year_built = _get_t(p, ".//{*}PropertyStructureBuiltYear") or _get_t(c_struct, ".//{*}PropertyStructureBuiltYear") or _get_t(c_struct, ".//{*}YearBuiltDate") or _get_t(c_struct, ".//{*}YearBuiltNumber") or "1950"
-        c_cm_raw = _get_t(p, ".//{*}ConstructionMethodType") or _get_t(c_struct, ".//{*}ConstructionMethodType") or "SiteBuilt"
+        c_year_built = _get_t(p, ".//{*}PropertyStructureBuiltYear") or _get_t(c_struct, ".//{*}PropertyStructureBuiltYear") or _get_t(c_struct, ".//{*}YearBuiltDate") or _get_t(c_struct, ".//{*}YearBuiltNumber")
+        c_cm_raw = _get_t(p, ".//{*}ConstructionMethodType") or _get_t(c_struct, ".//{*}ConstructionMethodType")
         c_const_method = "Site Built" if "SiteBuilt" in c_cm_raw else c_cm_raw
 
         c_sys = p.find(".//{*}SYSTEM")
-        c_heat_raw = _get_t(p, ".//{*}HeatingSystemType") or _get_t(c_sys, ".//{*}HeatingSystemType") or "ForcedWarmAir"
+        c_heat_raw = _get_t(p, ".//{*}HeatingSystemType") or _get_t(c_sys, ".//{*}HeatingSystemType")
         c_heating = "Forced Warm Air" if c_heat_raw == "ForcedWarmAir" else ("Baseboard" if c_heat_raw == "Baseboard" else c_heat_raw)
 
-        c_bedrooms = _get_t(p, ".//{*}BedroomCount") or _get_t(c_struct, ".//{*}BedroomCount") or "3"
-        c_full_baths = _get_t(p, ".//{*}FullBathroomCount") or _get_t(c_struct, ".//{*}BathroomFullCount") or "1"
-        c_half_baths = _get_t(p, ".//{*}HalfBathroomCount") or _get_t(c_struct, ".//{*}BathroomHalfCount") or "0"
+        c_bedrooms = _get_t(p, ".//{*}BedroomCount") or _get_t(c_struct, ".//{*}BedroomCount")
+        c_full_baths = _get_t(p, ".//{*}FullBathroomCount") or _get_t(c_struct, ".//{*}BathroomFullCount")
+        c_half_baths = _get_t(p, ".//{*}HalfBathroomCount") or _get_t(c_struct, ".//{*}BathroomHalfCount")
 
         c_gla_raw = _get_t(p, ".//{*}UnitStandardAboveGradeFinishedAreaMeasure") or _get_t(c_struct, ".//{*}GrossLivingAreaSquareFeetNumber") or _get_t(c_struct, ".//{*}AboveGradeFinishedAreaSquareFeetNumber")
         c_gla = ""
@@ -2228,18 +2190,19 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
             except Exception:
                 c_unfin_bg = f"{c_unfin_bg_raw} Sq. Ft."
 
-        c_ext_qual = _get_t(p, ".//{*}ExteriorQualityRatingCode") or _get_t(p, ".//{*}OverallQualityRatingCode") or overall_qual
-        c_ext_cond = _get_t(p, ".//{*}ExteriorConditionRatingCode") or _get_t(p, ".//{*}OverallConditionRatingCode") or overall_cond
+        c_ext_qual = _get_t(p, ".//{*}ExteriorQualityRatingCode") or _get_t(p, ".//{*}OverallQualityRatingCode")
+        c_ext_cond = _get_t(p, ".//{*}ExteriorConditionRatingCode") or _get_t(p, ".//{*}OverallConditionRatingCode")
         c_int_qual = _get_t(p, ".//{*}InteriorQualityRatingCode") or c_ext_qual
         c_int_cond = _get_t(p, ".//{*}InteriorConditionRatingCode") or c_ext_cond
         c_overall_qual = _get_t(p, ".//{*}OverallQualityRatingCode") or c_ext_qual
         c_overall_cond = _get_t(p, ".//{*}OverallConditionRatingCode") or c_ext_cond
 
         c_car = p.find(".//{*}CAR_STORAGE")
-        c_storage_type = _get_t(p, ".//{*}CarStorageType") or _get_t(c_car, ".//{*}CarStorageType") or "Driveway"
-        c_storage_spaces = _get_t(p, ".//{*}ParkingSpacesCount") or _get_t(c_car, ".//{*}ParkingSpaceCount") or "1"
-        c_surface = _get_t(p, ".//{*}ImprovedSurfaceMaterialType") or "Gravel"
-        c_storage_detail = f"{c_storage_type} | {c_surface} | {c_storage_spaces}"
+        c_storage_type = _get_t(p, ".//{*}CarStorageType") or _get_t(c_car, ".//{*}CarStorageType")
+        c_storage_spaces = _get_t(p, ".//{*}ParkingSpacesCount") or _get_t(c_car, ".//{*}ParkingSpaceCount")
+        c_surface = _get_t(p, ".//{*}ImprovedSurfaceMaterialType")
+        c_storage_parts = [part for part in (c_storage_type, c_surface, c_storage_spaces) if part]
+        c_storage_detail = " | ".join(c_storage_parts)
 
         comp_dict = {
             "Comparable Number": str(c_num),
@@ -2301,7 +2264,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
             "Comparable Weight": weight,
         }
 
-        # Extract line item adjustments (supports PascalCase & ALL_CAPS MISMO 3.6 tags, child elements & attributes)
         adj_map = {
             "LivingUnitBedroomCount": "Bedrooms Adjustment",
             "BedroomCount": "Bedrooms Adjustment",
@@ -2425,7 +2387,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
                     if norm_key in adj_map_norm:
                         comp_dict[adj_map_norm[norm_key]] = adj_amt
 
-        # Duplicate GLA adjustment for UI
         if "Finished Area Above Grade Adjustment" in comp_dict:
             comp_dict["GLA / GBA Adjustment"] = comp_dict["Finished Area Above Grade Adjustment"]
 
@@ -2460,7 +2421,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         or _get_t(root, ".//{*}DaysOnMarketCount")
     )
 
-    # Ensure Subject in Sales Comparison Grid has all compared attributes
     subject_grid_fields = {
         "List Price": s_list_price,
         "Contract Price": s_contract_price,
@@ -2496,11 +2456,11 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         "Bathrooms - Half": half_baths_cnt,
         "Total Bathrooms - Half": half_baths_cnt,
         "Site Size": site_size,
-        "Site Influence (Location)": si_type or "Residential",
-        "Location": si_type or "Residential",
-        "View": v_type or "Residential",
-        "Range of View": v_range or "Full",
-        "Amenities": "None",
+        "Site Influence (Location)": si_type,
+        "Location": si_type,
+        "View": v_type,
+        "Range of View": v_range,
+        "Amenities": _get_t(subj, ".//{*}AmenityType"),
         "Design (Style)": style_val,
         "Vehicle Storage Type": storage_type,
         "Vehicle Storage Spaces": storage_spaces,
@@ -2508,23 +2468,20 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         "Subject Property Address": full_s_addr,
         "Comparable Property Address": full_s_addr,
         "Address": full_s_addr,
-        "Property Rights Appraised": _get_t(subj, ".//{*}PropertyRightsType") or "Fee Simple",
-        "Basement Area": unfin_bg_raw if unfin_bg_raw != "0" else (fin_bg_raw if fin_bg_raw != "0" else "0"),
-        "Basement Area sq.ft.": unfin_bg_raw if unfin_bg_raw != "0" else (fin_bg_raw if fin_bg_raw != "0" else "0"),
-        "Basement Finish %": "0%",
-        "Listing Status": _get_t(subj, ".//{*}ListingStatusType") or "Pending",
+        "Property Rights Appraised": _get_t(subj, ".//{*}PropertyRightsType"),
+        "Basement Area": unfin_bg_raw if unfin_bg_raw not in ("", "0") else fin_bg_raw,
+        "Basement Area sq.ft.": unfin_bg_raw if unfin_bg_raw not in ("", "0") else fin_bg_raw,
+        "Basement Finish %": _get_t(subj, ".//{*}BelowGradeFinishedPercent") or _get_t(struct, ".//{*}BelowGradeFinishedPercent"),
+        "Listing Status": _get_t(subj, ".//{*}ListingStatusType"),
     }
     subject_data.update(subject_grid_fields)
     clean_sales_grid["Subject"] = subject_data
     sales_grid_data["Subject"] = subject_data
 
-    # -------------------------------------------------------------
-    # Rental Comparables & Rent Schedule Parsing (UAD 3.6)
-    # -------------------------------------------------------------
+
     comparable_rent_schedule: Dict[str, Any] = {}
     single_family_rent_schedule: Dict[str, Any] = {}
 
-    # Extract Subject Rent Schedule details if present
     s_urs = subj.find(".//{*}UNIT_RENT_SCHEDULE") if subj is not None else None
     s_actual_rent = _fmt_curr(_get_t(s_urs, ".//{*}UnitMonthlyActualRentAmount")) if s_urs is not None else ""
     s_mkt_rent = _fmt_curr(_get_t(s_urs, ".//{*}UnitMonthlyMarketRentAmount")) if s_urs is not None else ""
@@ -2690,7 +2647,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
             "Data Source": data_source_str,
         }
 
-        # Multi-alias dictionary mapping for all frontend consumers
         for prefix in [
             f"COMPARABLE NO. {r_num}",
             f"Comparable Rent #{r_num}",
@@ -2705,7 +2661,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         ]:
             comparable_rent_schedule[prefix] = comp_dict
 
-    # Ensure Certification has Appraiser credentials & info
     reconciliation_data.update({
         "Appraiser Name": appr_name,
         "Appraiser Credential Level": appr_lic_type,
@@ -2718,7 +2673,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         "Appraiser Company Address": full_appr_addr,
     })
 
-    # Ensure Summary has all key fields
     summary_data.update({
         "Contract Price": s_contract_price,
         "Appraiser Name": appr_name,
@@ -2732,12 +2686,11 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         "Overall Quality": overall_qual,
         "Overall Condition": overall_cond,
         "Zoning Compliance": zoning_compliance,
-        "Highest and Best Use as Present Use": summary_data.get("Highest and Best Use as Present Use", "Yes"),
+        "Highest and Best Use as Present Use": summary_data.get("Highest and Best Use as Present Use", ""),
         "Year Built": year_built,
-        "Property Rights Appraised": _get_t(subj, ".//{*}PropertyRightsType") or "Fee Simple",
+        "Property Rights Appraised": _get_t(subj, ".//{*}PropertyRightsType"),
     })
 
-    # Ensure Improvements has quality, condition, attachment type & foundation type
     improvements_data.update({
         "Attachment Type": attach_type,
         "Attached / Detached": attach_type,
@@ -2757,9 +2710,9 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         "Partial Basement": "No",
         "Concrete Slab": "Yes" if "Slab" in foundation_val else "No",
         "Crawl Space": "Yes" if "Crawl" in foundation_val else "No",
-        "Basement Area": unfin_bg_raw if unfin_bg_raw != "0" else (fin_bg_raw if fin_bg_raw != "0" else "0"),
-        "Basement Area sq.ft.": unfin_bg_raw if unfin_bg_raw != "0" else (fin_bg_raw if fin_bg_raw != "0" else "0"),
-        "Basement Finish %": "0%",
+        "Basement Area": unfin_bg_raw if unfin_bg_raw not in ("", "0") else fin_bg_raw,
+        "Basement Area sq.ft.": unfin_bg_raw if unfin_bg_raw not in ("", "0") else fin_bg_raw,
+        "Basement Finish %": _get_t(subj, ".//{*}BelowGradeFinishedPercent") or _get_t(struct, ".//{*}BelowGradeFinishedPercent"),
         "Year Built": year_built,
         "Finished Above Grade": fin_ag,
         "Above Grade Finished Area": fin_ag,
@@ -2767,10 +2720,9 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         "Unfinished Above Grade": unfin_ag,
         "Finished Below Grade": fin_bg,
         "Unfinished Below Grade": unfin_bg,
-        "Area Data Source": "Appraiser Measurement",
+        "Area Data Source": _get_t(subj, ".//{*}AreaDataSourceDescription") or _get_t(struct, ".//{*}AreaDataSourceDescription"),
     })
 
-    # Clean combined fields
     combined_fields = {}
     combined_fields.update(summary_data)
     combined_fields.update(assignment_data)
@@ -2783,14 +2735,12 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
     combined_fields.update(project_info_data)
     combined_fields.update(sales_grid_data)
 
-    # Assign individual comps
     for c_num, c_data in comp_num_map.items():
         combined_fields[f"COMPARABLE SALE #{c_num}"] = c_data
         combined_fields[f"COMPARABLE SALE # {c_num}"] = c_data
         combined_fields[f"Comparable Sale #{c_num}"] = c_data
         combined_fields[f"Comp {c_num}"] = c_data
 
-    # Assign individual rental comps
     for r_num_i in range(1, len(rent_comps) + 1):
         c_d = comparable_rent_schedule.get(f"Rental {r_num_i}") or comparable_rent_schedule.get(f"COMPARABLE NO. {r_num_i}")
         if c_d:
@@ -2862,7 +2812,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
     combined_fields["SIZE"] = site_size
     combined_fields["DENSITY"] = density_val
 
-    # Additional Appraisal Version #1 fields
     combined_fields["Vehicle Storage"] = storage_type
     combined_fields["Number of Parking Spaces"] = storage_spaces
     combined_fields["Detail"] = storage_detail
@@ -2876,26 +2825,30 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
     combined_fields["Sales Comparison Approach Indicated Value"] = sales_ind_val
     combined_fields["Reconciliation of Sales Comparison Approach"] = reconciliation_data.get("Reconciliation of Sales Comparison Approach", "")
 
-    # Form 1073 Unit Descriptions (Condo)
     unit_tot_rooms = 0
     try:
-        unit_tot_rooms = int(bedrooms_cnt or 0) + int(full_baths_cnt or 0) + int(half_baths_cnt or 0) + 2
+        if bedrooms_cnt or full_baths_cnt or half_baths_cnt:
+            unit_tot_rooms = int(bedrooms_cnt or 0) + int(full_baths_cnt or 0) + int(half_baths_cnt or 0) + 2
     except Exception:
-        unit_tot_rooms = 5
-    unit_rooms_str = str(unit_tot_rooms) if unit_tot_rooms > 0 else "5"
-    unit_baths_display = f"{full_baths_cnt}.{half_baths_cnt}" if (full_baths_cnt or half_baths_cnt) else "2.0"
-    unit_desc_finished_summary = f"{unit_rooms_str} Rooms, {bedrooms_cnt or '3'} Bedrooms, {unit_baths_display} Bath(s)"
+        unit_tot_rooms = 0
+    unit_rooms_str = str(unit_tot_rooms) if unit_tot_rooms > 0 else ""
+    unit_baths_display = f"{full_baths_cnt}.{half_baths_cnt or '0'}" if (full_baths_cnt or half_baths_cnt) else ""
+    unit_desc_finished_summary = (
+        f"{unit_rooms_str} Rooms, {bedrooms_cnt} Bedrooms, {unit_baths_display} Bath(s)"
+        if (unit_rooms_str and bedrooms_cnt and unit_baths_display)
+        else ""
+    )
 
     unit_descriptions_data = {
-        "Unit Charge$": project_info_data.get("Monthly Amount") if project_info_data.get("Monthly Amount") != "None" else "None",
-        "per month X 12 = $": "None",
-        "per year": "None",
-        "Annual assessment charge per year per square feet of gross living area = $": "None",
-        "Utilities included in the unit monthly assessment [None/Heat/Air/Conditioning/Electricity/Gas/Water/Sewer/Cable/Other (describe)]": project_info_data.get("Utilities Included", "None"),
-        "Floor #": s_unit_id or "1",
-        "# of Levels": levels_in_unit or "1",
-        "Heating Type/Fuel": f"{heat_sys} / {heat_fuel}" if heat_sys and heat_fuel else (heat_sys or heat_fuel or "Central / Gas"),
-        "Central AC/Individual AC/Other (describe)": cool_sys or "Central AC",
+        "Unit Charge$": project_info_data.get("Monthly Amount", ""),
+        "per month X 12 = $": "",
+        "per year": "",
+        "Annual assessment charge per year per square feet of gross living area = $": "",
+        "Utilities included in the unit monthly assessment [None/Heat/Air/Conditioning/Electricity/Gas/Water/Sewer/Cable/Other (describe)]": project_info_data.get("Utilities Included", ""),
+        "Floor #": s_unit_id,
+        "# of Levels": levels_in_unit,
+        "Heating Type/Fuel": f"{heat_sys} / {heat_fuel}" if heat_sys and heat_fuel else (heat_sys or heat_fuel),
+        "Central AC/Individual AC/Other (describe)": cool_sys,
         "Fireplace(s) #/Woodstove(s) #/Deck/Patio/Porch/Balcony/Other": _get_t(subj, ".//{*}AmenityType"),
         "Refrigerator/Range/Oven/Disp Microwave/Dishwasher/Washer/Dryer": _get_t(subj, ".//{*}ApplianceType"),
         "Floors": fl_type,
@@ -2909,15 +2862,15 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         "Parking Space #": s_unit_id,
         "Finished area above grade contains:": unit_desc_finished_summary,
         "Rooms": unit_rooms_str,
-        "Bedrooms": bedrooms_cnt or "3",
+        "Bedrooms": bedrooms_cnt,
         "Bath(s)": unit_baths_display,
-        "Square Feet of Gross Living Area Above Grade": fin_ag or "1200",
-        "Are the heating and cooling for the individual units separately metered?": "Yes",
-        "If No, describe and comment on compatibility to other projects in the market area.": "N/A",
-        "Additional features (special energy efficient items, etc.)": "Energy efficient windows, programmable thermostat",
-        "Describe the condition of the property (including needed repairs, deterioration, renovations, remodeling, etc.)": "At the time of inspection the subject was found to be in typical market condition for the area. No repairs needed.",
-        "Are there any physical deficiencies or adverse conditions that affect the livability, soundness, or structural integrity of the property?": "No",
-        "Are there any physical deficiencies or adverse conditions that affect the livability, soundness, or structural integrity of the property? ": "No",
+        "Square Feet of Gross Living Area Above Grade": fin_ag,
+        "Are the heating and cooling for the individual units separately metered?": _fmt_bool(_get_t(subj, ".//{*}IndividualUnitUtilitiesSeparatelyMeteredIndicator")),
+        "If No, describe and comment on compatibility to other projects in the market area.": _get_t(subj, ".//{*}SeparatelyMeteredCommentDescription"),
+        "Additional features (special energy efficient items, etc.)": _get_t(subj, ".//{*}EnergyEfficientFeatureDescription"),
+        "Describe the condition of the property (including needed repairs, deterioration, renovations, remodeling, etc.)": _get_t(subj, ".//{*}PropertyConditionDescription"),
+        "Are there any physical deficiencies or adverse conditions that affect the livability, soundness, or structural integrity of the property?": _fmt_bool(_get_t(subj, ".//{*}PhysicalDeficiencyIndicator")),
+        "Are there any physical deficiencies or adverse conditions that affect the livability, soundness, or structural integrity of the property? ": _fmt_bool(_get_t(subj, ".//{*}PhysicalDeficiencyIndicator")),
         "If Yes, describe": "N/A",
         "Does the property generally conform to the neighborhood (functional utility, style, condition, use, construction, etc.)?": "Yes",
         "If No, describe": "N/A"
@@ -2975,9 +2928,7 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         clean_section_data["Subject Rent Schedule"] = single_family_rent_schedule
         clean_section_data["SUBJECT_RENT_SCHEDULE"] = single_family_rent_schedule
 
-    # -------------------------------------------------------------
-    # Visual Photos & Exhibits Extraction (UAD 3.6)
-    # -------------------------------------------------------------
+
     extracted_photos: List[Dict[str, Any]] = []
     mandatory_subject_photos: Dict[str, Any] = {}
     photo_room_counts: Dict[str, Any] = {}
@@ -2992,7 +2943,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
             print(f"[uad36_extractor] Photo extraction notice: {e}")
 
         if extracted_photos:
-            # 1. Compile Mandatory Subject Photos summary
             mand_groups = {
                 "Subject Front View": [],
                 "Subject Rear View": [],
@@ -3037,7 +2987,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
                 "photos": mand_groups
             }
 
-            # 2. Compile Photo Room Counts
             _VIEW_QUAL_RE = re.compile(
                 r'\(\s*(?:\d+|alt(?:ernate)?\.?|cont\.?|continued)\s*\)'
                 r'|\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+(?:view|angle|photo|shot)\b'
@@ -3125,7 +3074,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
                 "total_room_display": str(total_rooms) if total_rooms > 0 else "—",
             }
 
-            # 3. Water Heater & Smoke Detector photo comments if missing
             for p in extracted_photos:
                 cap_l = (p.get("caption") or "").lower()
                 if ("water heater" in cap_l or "waterheater" in cap_l or "hwh" in cap_l) and not subject_data.get("Water heater double-strapped comment"):
@@ -3138,10 +3086,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
                     subject_data["Smoke detector comment"] = smk_comm
                     improvements_data["Smoke detector comment"] = smk_comm
 
-    # -------------------------------------------------------------
-    # UAD 3.6 Validation Checks (ANSI, Exposure, Prior Service, E&O, Invoice)
-    # -------------------------------------------------------------
-    # 1. ANSI Measurement Standard
     meas_std = ""
     for el in root.iter():
         if _local_tag(el) == "MeasurementStandardPublisherType" and el.text:
@@ -3153,7 +3097,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         subject_data["ANSI"] = ansi_val
         improvements_data["ANSI"] = ansi_val
 
-    # 2. Exposure Comment
     exp_low = ""
     exp_high = ""
     exp_type = ""
@@ -3173,7 +3116,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         subject_data["Exposure Comment"] = exp_val
         reconciliation_data["Reasonable Exposure Time"] = range_str
 
-    # 3. Prior Service Comment (3-Year Disclosure)
     prior_ind = ""
     for el in root.iter():
         if _local_tag(el) == "AppraiserPriorServicesPerformedIndicator" and el.text:
@@ -3191,7 +3133,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         subject_data["Prior Service Comment"] = prior_val
         reconciliation_data["Prior Service Comment"] = prior_val
 
-    # 4. E&O Insurance & Invoice detection from extracted_photos, XML tags, or companion PDF text
     eo_photo = next(
         (
             p for p in (extracted_photos or [])
@@ -3250,7 +3191,6 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         reconciliation_data["E&O Attached"] = "Yes"
         reconciliation_data["has_eo"] = True
 
-        # Extract structured E&O policy metadata from companion PDF page via OCR
         if companion_pdf_path and os.path.exists(companion_pdf_path) and eo_page:
             try:
                 import fitz as _fitz_eo2
@@ -3309,9 +3249,7 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
     clean_section_data["MANDATORY_SUBJECT_PHOTOS"] = mandatory_subject_photos
     clean_section_data["PHOTO_ROOM_COUNTS"] = photo_room_counts
 
-    # -------------------------------------------------------------
-    # Map & Sketch Exhibits Analysis (UAD 3.6)
-    # -------------------------------------------------------------
+
     file_path_str = str(xml_path_or_bytes) if isinstance(xml_path_or_bytes, (str, os.PathLike)) else ""
     map_exhibits_analysis = build_map_exhibits_analysis_from_uad36(
         clean_section_data,
@@ -3378,7 +3316,6 @@ def build_map_exhibits_analysis_from_uad36(
     zp = subj_clean.get("Zip Code") or subj_clean.get("Zip") or ""
     fa = subj_clean.get("Physical Address") or subj_clean.get("Property Address") or subj_clean.get("Full Address") or f"{st}, {ci}, {sa} {zp}".strip(", ")
 
-    # Parse clean street if it contains comma
     clean_st = st
     if "," in clean_st and not ci:
         parts = [p.strip() for p in clean_st.split(",")]
@@ -3400,7 +3337,6 @@ def build_map_exhibits_analysis_from_uad36(
         "address": fa or f"{clean_st}, {ci}, {sa} {zp}".strip(", ")
     }
 
-    # Reference grid sales comps
     sales_grid = clean_section_data.get("Sales Grid", {}) or combined_fields.get("Sales Grid", {}) or {}
     sales_comps: List[Dict[str, Any]] = []
 
@@ -3443,7 +3379,7 @@ def build_map_exhibits_analysis_from_uad36(
         })
     sales_comps.sort(key=lambda x: x["comp_num"])
 
-    # Reference records rental comps if any
+
     rental_grid = (
         clean_section_data.get("Comparable Rent Schedule") or
         clean_section_data.get("Rental Grid") or
@@ -3484,10 +3420,8 @@ def build_map_exhibits_analysis_from_uad36(
             })
     rental_comps.sort(key=lambda x: x["comp_num"])
 
-    # Locate map exhibits in extracted_photos
     photos = extracted_photos or []
 
-    # 1. Location Map
     loc_photo = next((p for p in photos if p.get("category") == "Maps & Aerials" and (
         re.search(r'\b(?:sales|location|vicinity|neighborhood)\b', p.get("label", "") or "", re.I) or
         re.search(r'\b(?:sales|location|vicinity|neighborhood)\b', p.get("caption", "") or "", re.I) or
@@ -3496,22 +3430,18 @@ def build_map_exhibits_analysis_from_uad36(
     if not loc_photo:
         loc_photo = next((p for p in photos if p.get("category") == "Maps & Aerials" and not re.search(r'aerial|ariel|satellite|flood|plat', (p.get("label") or "") + " " + (p.get("caption") or ""), re.I)), None)
 
-    # 2. Aerial Map
     aerial_photo = next((p for p in photos if p.get("category") == "Maps & Aerials" and (
         re.search(r'aerial|ariel|satellite', (p.get("label") or "") + " " + (p.get("caption") or ""), re.I) or
         p.get("cat_type") == "AerialMap"
     )), None)
 
-    # 3. Sketch Photo
     sketch_photo = next((p for p in photos if p.get("category") == "Building Sketch" or (
         re.search(r'sketch|floor\s*plan', (p.get("label") or "") + " " + (p.get("caption") or ""), re.I) or
         p.get("cat_type") == "SubjectPropertyImprovementSketch"
     )), None)
 
-    # 4. Other maps (Rentals, Flood, Plat, Site)
     other_map_photos = [p for p in photos if p.get("category") == "Maps & Aerials" and p != loc_photo and p != aerial_photo]
 
-    # Comparable photos
     comp_photos: List[Dict[str, Any]] = []
     c_photos_raw = [p for p in photos if p.get("category") in ["Comparable property", "Comparable", "Rental property"] or p.get("comp_num")]
     for cp in c_photos_raw:
@@ -3601,7 +3531,6 @@ def build_map_exhibits_analysis_from_uad36(
         }
         comp_pins.append(pin)
 
-    # Location Map Image Preview
     loc_b64 = loc_photo.get("base64_preview") or loc_photo.get("image_base64") if loc_photo else ""
     if not loc_b64:
         loc_b64 = _generate_map_svg_preview(
@@ -3649,7 +3578,6 @@ def build_map_exhibits_analysis_from_uad36(
         maps_data.append(loc_map_item)
         all_pins.extend([sub_pin, *comp_pins, *loc_r_pins])
 
-    # Aerial Map
     if process_aerial:
         aer_page = aerial_photo.get("page", 2) if aerial_photo else 2
         aer_b64 = aerial_photo.get("base64_preview") or aerial_photo.get("image_base64") if aerial_photo else ""
@@ -3675,7 +3603,6 @@ def build_map_exhibits_analysis_from_uad36(
         })
         all_pins.append(aer_sub_pin)
 
-    # Rentals and Other Maps
     if process_rentals:
         for omp in other_map_photos:
             om_lbl = omp.get("label") or omp.get("caption") or "Exhibits Map"
@@ -3722,7 +3649,6 @@ def build_map_exhibits_analysis_from_uad36(
             all_pins.extend([om_sub_pin, *r_pins])
 
         if len(rental_comps) > 0 and not any(m.get("has_rentals") and m.get("map_type") != "Location Map" for m in maps_data):
-            # Synthesize rental map entry from rental_comps if not already created
             r_pins = []
             for rc in rental_comps:
                 r_pins.append({
@@ -3757,13 +3683,11 @@ def build_map_exhibits_analysis_from_uad36(
             })
             all_pins.extend([rent_sub_pin, *r_pins])
 
-    # Sketches Data
     sketches_data: List[Dict[str, Any]] = []
     if process_sketches:
         imp = clean_section_data.get("Improvements", {}) or combined_fields.get("Improvements", {}) or {}
         gla_val = imp.get("Above Grade Finished Area") or imp.get("GLA / GBA") or imp.get("Square Feet of Gross Living Area Above Grade") or ""
 
-        # Build areas from level rows
         areas = []
         for r_idx in range(1, 10):
             lvl = imp.get(f"Level in Unit Row {r_idx}")
@@ -3783,7 +3707,6 @@ def build_map_exhibits_analysis_from_uad36(
                 "finish": fin
             })
 
-        # Room summary & room labels
         tot_beds = 0
         try: tot_beds = int(imp.get("Total Bedrooms") or imp.get("Bedrooms") or 0)
         except Exception: pass

@@ -443,48 +443,40 @@ def locate_appraisal_pages(doc):
         t_lower = t.lower()
         t_upper = t.upper()
 
-        # Track Invoice pages
         if ("INVOICE" in t_upper) and not ("PAGE 1 OF 6" in t_upper or "PAGE 2 OF 6" in t_upper or "PAGE 3 OF 6" in t_upper or "PAGE 1 OF 5" in t_upper):
             if page_map["invoice"] is None:
                 page_map["invoice"] = idx
             page_map["invoice_pages"].append(idx)
 
-        # Skip Cover / Invoice / Letter of Transmittal / Title pages
         is_cover_or_invoice = ("INVOICE" in t_upper or "LETTER OF TRANSMITTAL" in t_upper or "APPRAISAL OF REAL PROPERTY LOCATED AT" in t_upper or "SUMMARY OF SALIENT FEATURES" in t_upper or "TABLE OF CONTENTS" in t_upper) and not ("PAGE 1 OF 6" in t_upper or "PAGE 2 OF 6" in t_upper or "PAGE 3 OF 6" in t_upper)
 
         if not is_cover_or_invoice:
-            # Form 1004 Page 1 (Subject, Contract, Neighborhood, Site, Improvements)
             if page_map["form_p1"] is None:
                 if ("page 1 of 6" in t_lower or "page 1 of 5" in t_lower) and ("subject" in t_lower and "improvements" in t_lower):
                     page_map["form_p1"] = idx
                 elif ("uniform residential appraisal report" in t_lower or "form 1004" in t_lower) and ("improvements" in t_lower and "neighborhood" in t_lower) and not ("reconciliation" in t_lower or "comparable sale" in t_lower or "cost approach" in t_lower):
                     page_map["form_p1"] = idx
 
-            # Form 1004 Page 2 (Sales Comparison Approach Comps 1-3 & Reconciliation)
             if page_map["form_p2"] is None:
                 if ("page 2 of 6" in t_lower or "page 2 of 5" in t_lower) and "reconciliation" in t_lower:
                     page_map["form_p2"] = idx
                 elif ("sales comparison approach" in t_lower or "comparable sale" in t_lower) and "reconciliation" in t_lower:
                     page_map["form_p2"] = idx
 
-            # Extra Comps (Comps 4-6)
             if page_map["comps_4_6"] is None and idx != page_map["form_p2"]:
                 if ("comparable sale # 4" in t_lower or "comparable sale #4" in t_lower or "comparable sale no. 4" in t_lower or "comparable 4" in t_lower) and not "reconciliation" in t_lower:
                     page_map["comps_4_6"] = idx
 
-            # Form 1004 Page 3 (Cost Approach, Income Approach, PUD Information)
             if page_map["form_p3"] is None and idx != page_map["form_p1"] and idx != page_map["form_p2"]:
                 if ("page 3 of 6" in t_lower or "page 3 of 5" in t_lower) and ("cost approach" in t_lower or "income approach" in t_lower or "pud" in t_lower):
                     page_map["form_p3"] = idx
                 elif ("cost approach to value" in t_lower or "replicate the below cost" in t_lower or "indicated value by cost approach" in t_lower) and ("pud" in t_lower or "project information" in t_lower or "income approach" in t_lower):
                     page_map["form_p3"] = idx
 
-            # Form 1004MC (Market Conditions Addendum)
             if page_map["1004mc"] is None and "table of contents" not in t_lower:
                 if "1004mc" in t_lower or "market conditions addendum" in t_lower or ("inventory analysis" in t_lower and ("prior 7-12" in t_lower or "prior 7–12" in t_lower or "absorption rate" in t_lower)):
                     page_map["1004mc"] = idx
 
-            # USPAP / Appraisal and Report Identification
             if page_map.get("uspap_identification") is None and "table of contents" not in t_lower:
                 if (
                     "appraisal and report identification" in t_lower
@@ -497,7 +489,6 @@ def locate_appraisal_pages(doc):
                 ):
                     page_map["uspap_identification"] = idx
 
-            # Certifications (Page 6 of 6 / Appraiser Certification)
             if page_map["certifications"] is None:
                 if ("page 6 of 6" in t_lower or "page 5 of 5" in t_lower) or ("supervisory appraiser" in t_lower and "appraiser's certification" in t_lower):
                     page_map["certifications"] = idx
@@ -570,13 +561,10 @@ def is_glyph_check(text):
     t = text.strip()
     if not t or t in {"□", "▣", "0", "O", "o", "[]", "[ ]", "()", "[  ]", "--", "N/A", "NA"}:
         return False
-    # Exact single-character or standard enclosed check glyphs
     if t in {"X", "x", "8", "4", "☒", "☑", "✓", "✔", "[X]", "[x]", "(X)", "(x)", "[8]", "[4]", "ý", "ü", "■", "•"}:
         return True
-    # Unicode glyph check marks (Wingdings / Dingbats / Miscellaneous symbols)
     if any(ord(c) in [0x2611, 0x2612, 0x2713, 0x2714, 0x274c, 0x25a0, 0xf078, 0xf0fc, 0xf0fe, 0xf0fd] for c in t):
         return True
-    # Attached prefixes like "[X]Owner", "☒Owner", "XOwner", "8Owner" (followed by letters, never numbers)
     if re.match(r'^(?:\[[Xx8]\]|[\u2611\u2612\u2713\u2714\u25a0\uf078\uf0fc\uf0fe]|[Xx8])(?=[A-Za-z])', t):
         return True
 
@@ -686,11 +674,9 @@ def check_box_diagonal_cross(fitz_page, bx0, by0, bx1, by1):
             if not r or not target_rect.intersects(r):
                 continue
 
-            # Check for non-white solid fill inside the checkbox core
             fill_c = d.get("fill")
             if fill_c is not None and fill_c not in [(1, 1, 1), (1.0, 1.0, 1.0), 1, 1.0, [1, 1, 1]]:
                 if r.width <= (bx1 - bx0 + 6) and r.height <= (by1 - by0 + 6):
-                    # Check if fill is not the huge outer background
                     if r.width >= 2.0 and r.height >= 2.0:
                         return True
 
@@ -713,12 +699,10 @@ def check_box_diagonal_cross(fitz_page, bx0, by0, bx1, by1):
                             if line_count >= 2:
                                 return True
                 elif it[0] == 'c':
-                    # Bézier curve check mark or cross stroke
                     p1, p2, p3, p4 = it[1], it[2], it[3], it[4]
                     if target_rect.contains(p1) or target_rect.contains(p4):
                         return True
                 elif it[0] == 're':
-                    # Small filled vector rectangle mark
                     re_r = fitz.Rect(it[1])
                     if target_rect.intersects(re_r) and 2.0 <= re_r.width <= (bx1 - bx0) and 2.0 <= re_r.height <= (by1 - by0):
                         if d.get("fill") is not None and d.get("fill") not in [(1, 1, 1), 1, 1.0]:
@@ -768,7 +752,6 @@ def check_box_morphological_analysis(fitz_page, bx0, by0, bx1, by1):
         if not inner_vals:
             return False
 
-        # Compute Otsu's adaptive threshold
         threshold = compute_otsu_threshold(inner_vals, default=180)
         sorted_v = sorted(inner_vals)
         bg_level = sorted_v[int(len(sorted_v) * 0.85)]
@@ -777,7 +760,6 @@ def check_box_morphological_analysis(fitz_page, bx0, by0, bx1, by1):
         dark_pixels = sum(1 for v in inner_vals if v <= threshold)
         fill_ratio = dark_pixels / len(inner_vals)
 
-        # Check for diagonal continuity in grid
         gh = len(inner_grid)
         gw = len(inner_grid[0]) if gh > 0 else 0
         if gh >= 4 and gw >= 4:
@@ -797,7 +779,6 @@ def check_box_morphological_analysis(fitz_page, bx0, by0, bx1, by1):
             if (diag1_count >= steps * 0.45 or diag2_count >= steps * 0.45) and fill_ratio >= 0.07:
                 return True
 
-            # Center-cross verification: center 30% has dark ink
             cy_start = int(gh * 0.35)
             cy_end = int(gh * 0.65)
             cx_start = int(gw * 0.35)
@@ -886,7 +867,6 @@ def check_box_vector_graphics(page, fitz_page, x0, top, x1, bottom):
     Layer 3: Checks if there are vector line drawings forming a checkmark or 'X' inside a box.
     Carefully distinguishes between the axis-aligned boundary of an empty checkbox and an actual diagonal check/X mark.
     """
-    # 1. pdfplumber page.lines
     if page:
         try:
             lines = getattr(page, 'lines', [])
@@ -899,7 +879,6 @@ def check_box_vector_graphics(page, fitz_page, x0, top, x1, bottom):
         except Exception:
             pass
 
-    # 2. PyMuPDF fitz_page.get_drawings() with diagonal cross check
     if fitz_page:
         if check_box_diagonal_cross(fitz_page, x0, top, x1, bottom):
             return True
@@ -991,7 +970,6 @@ def find_label_word_anchor(words, kw_list_or_str, by0, by1, bx0=0, bx1=600):
             if first_tok in w_text_lower:
                 if len(tokens) == 1:
                     return w
-                # Check if second token follows on the same line
                 if len(tokens) > 1 and len(candidates) > idx + 1:
                     next_w = candidates[idx + 1]
                     if tokens[1] in next_w['text'].lower() and abs(next_w['top'] - w['top']) <= 4.0:
@@ -1083,7 +1061,6 @@ def extract_choice_from_row(words, y_target, options, x_min=0, x_max=600, defaul
     y_min_chk = (y_band[0] - 3.5) if y_band else (y_target - 6.5)
     y_max_chk = (y_band[1] + 3.5) if y_band else (y_target + 8.5)
 
-    # 1. Attached checkmark prefix check (e.g. "[X]No", "☒Public", "XOwner", "8Yes")
     for w in words:
         if not (y_min_chk <= w['top'] <= y_max_chk and x_min - 25 <= w['x0'] <= x_max + 25):
             continue
@@ -1096,7 +1073,6 @@ def extract_choice_from_row(words, y_target, options, x_min=0, x_max=600, defaul
                     if tokens and tokens[0] in w_lower:
                         return val
 
-    # 2. Check for an isolated check glyph preceding an option label keyword
     for val, kw_list, (bx0, bx1) in options:
         anchor_w = find_label_word_anchor(words, kw_list, y_min_chk, y_max_chk, x_min, x_max)
         if anchor_w:
@@ -1105,7 +1081,6 @@ def extract_choice_from_row(words, y_target, options, x_min=0, x_max=600, defaul
                     if is_glyph_check(cw['text']):
                         return val
 
-    # 2.5 Pure physical checkbox vector drawings matching across options on the row
     if fitz_page:
         try:
             drawings = fitz_page.get_drawings()
@@ -1136,7 +1111,6 @@ def extract_choice_from_row(words, y_target, options, x_min=0, x_max=600, defaul
         except Exception:
             pass
 
-    # 3. Native AcroForm widgets in isolated checkbox square
     if fitz_page:
         for val, kw_list, (bx0, bx1) in options:
             anchor_w = find_label_word_anchor(words, kw_list, y_min_chk, y_max_chk, bx0, bx1)
@@ -1151,7 +1125,6 @@ def extract_choice_from_row(words, y_target, options, x_min=0, x_max=600, defaul
             if w_val is True:
                 return val
 
-    # 4. Rawdict font inspection in isolated square (Wingdings / Dingbats)
     if fitz_page:
         for val, kw_list, (bx0, bx1) in options:
             anchor_w = find_label_word_anchor(words, kw_list, y_min_chk, y_max_chk, bx0, bx1)
@@ -1165,7 +1138,6 @@ def extract_choice_from_row(words, y_target, options, x_min=0, x_max=600, defaul
             if check_box_font_rawdict(fitz_page, sq_x0, sq_y0, sq_x1, sq_y1):
                 return val
 
-    # 5. Vector graphics in isolated square preceding the label word
     if page or fitz_page:
         for val, kw_list, (bx0, bx1) in options:
             anchor_w = find_label_word_anchor(words, kw_list, y_min_chk, y_max_chk, bx0, bx1)
@@ -1186,7 +1158,6 @@ def extract_choice_from_row(words, y_target, options, x_min=0, x_max=600, defaul
             if check_box_vector_graphics(page, fitz_page, sq_x0, sq_y0, sq_x1, sq_y1):
                 return val
 
-    # 6. Computer Vision Comparative Ink Density across all options on the row
     if fitz_page:
         option_scores = []
         for val, kw_list, (bx0, bx1) in options:
@@ -1214,7 +1185,6 @@ def extract_choice_from_row(words, y_target, options, x_min=0, x_max=600, defaul
             if top_score >= 0.10 and (top_score >= second_score + 0.03 or second_score < 0.04):
                 return top_val
 
-    # 7. Check if any isolated check glyph exists on row and find closest option
     row_checks = [
         w for w in words
         if is_glyph_check(w['text'])
@@ -1295,7 +1265,6 @@ def extract_exposure_comment_from_doc(doc=None, full_doc_text=""):
                 blocks = page.get_text("blocks")
                 words = page.get_text("words")
 
-                # Check for explicit prompt 'My opinion of a reasonable exposure time... is:'
                 for b in blocks:
                     b_text = b[4].strip()
                     if "my opinion of a reasonable exposure time" in b_text.lower():
@@ -1303,7 +1272,6 @@ def extract_exposure_comment_from_doc(doc=None, full_doc_text=""):
                         cand_vals = [w[4] for w in words if w[0] >= prompt_bbox[2] - 15 and abs(w[1] - prompt_bbox[1]) < 25 and w[4].lower() not in ["is:", "is", "the", ":"]]
                         if cand_vals:
                             val = " ".join(cand_vals).strip()
-                            # Check for explanatory commentary on this USPAP page
                             for b2 in blocks:
                                 b2_t = " ".join(b2[4].split()).strip()
                                 if "reasonable exposure time" in b2_t.lower() and ("estimated to be" in b2_t.lower() or "typical exposure" in b2_t.lower() or "opinion of value" in b2_t.lower()):
@@ -1312,7 +1280,6 @@ def extract_exposure_comment_from_doc(doc=None, full_doc_text=""):
                             if val:
                                 return val
 
-                # Check for FIRREA / USPAP table/block with 'Exposure Time'
                 for b in blocks:
                     b_text = " ".join(b[4].split()).strip()
                     if re.search(r'\b(?:reflects\s+an\s+exposure\s+time\s+of|reasonable\s+exposure\s+time\s+is|exposure\s+time\s+for\s+the\s+subject\s+property\s+is)\b', b_text, re.IGNORECASE):
@@ -1320,7 +1287,6 @@ def extract_exposure_comment_from_doc(doc=None, full_doc_text=""):
                         if m:
                             return m.group(1).strip()
 
-    # Fallback to narrative scan across whole document
     texts_to_check = []
     if doc is not None:
         for page in doc:
@@ -1523,7 +1489,6 @@ def extract_prior_service_comment_from_doc(doc=None, full_doc_text=""):
                             elif opt_have_bbox and abs(w[1] - opt_have_bbox[1]) < 30:
                                 return "I HAVE performed services, as an appraiser or in another capacity, regarding the property that is the subject of this report within the three-year period immediately preceding acceptance of this assignment."
 
-    # Fallback narrative scan across document
     prior_patterns = [
         re.compile(r'([^.?!;\n]*\b(?:performed\s+no\s+services|have\s+not\s+performed\s+(?:any\s+)?services|no\s+prior\s+services\s+performed)\b[^.?!;\n]*[.?!]?)', re.IGNORECASE),
         re.compile(r'([^.?!;\n]*\b(?:prior\s+services?)\s*[:\-]\s*[^.?!;\n]+[.?!]?)', re.IGNORECASE),
@@ -1647,7 +1612,6 @@ def extract_uspap_reporting_option_and_comment(doc=None, uspap_page_idx=None, fu
                         found_option = True
                         break
 
-            # Vector checkbox fallback
             if not found_option and fitz is not None:
                 try:
                     for b_box, b_label in [(rep_appr_bbox, "Appraisal Report"), (rep_restr_bbox, "Restricted Appraisal Report")]:
@@ -1666,7 +1630,6 @@ def extract_uspap_reporting_option_and_comment(doc=None, uspap_page_idx=None, fu
                 except Exception:
                     pass
 
-        # Also extract comment on the USPAP page if present
         comments_start_y = None
         appraiser_sig_y = None
         for b in blocks:
@@ -1708,7 +1671,6 @@ def extract_uspap_reporting_option_and_comment(doc=None, uspap_page_idx=None, fu
         if found_option:
             break
 
-    # If comment not yet found, check document narrative for Restricted Appraisal Report comments
     if not comment and full_doc_text and reporting_option == "Restricted Appraisal Report":
         m_comm = re.search(
             r'(?:Comments\s+on\s+Appraisal\s+and\s+Report\s+Identification|Restricted\s+Appraisal\s+Report(?:\s+Comments)?)\s*[:\n]\s*([^\n]+(?:\n[^\n]+){1,8})',
@@ -1769,7 +1731,6 @@ def extract_uspap_identification_details(doc=None, uspap_page_idx=None, full_doc
         ptxt = uspap_page.get_text()
         blocks = uspap_page.get_text("blocks")
 
-        # Extract words across PyMuPDF or pdfplumber
         words = []
         if hasattr(uspap_page, "get_text"):
             try:
@@ -1783,7 +1744,6 @@ def extract_uspap_identification_details(doc=None, uspap_page_idx=None, full_doc
             except Exception:
                 words = []
 
-        # 1. Exposure time extraction
         for b in blocks:
             bt = " ".join(b[4].split()).strip()
             m = re.search(r'reasonable\s+exposure\s+time[^\n:]*:\s*(.*)', bt, re.I)
@@ -1806,7 +1766,6 @@ def extract_uspap_identification_details(doc=None, uspap_page_idx=None, full_doc
                         exposure_time = m.group(1).strip()
                         break
         if not exposure_time:
-            # Check for Form ID20EC pattern (e.g. 90-220 day(s))
             m_exp_narr = re.search(r'\b(\d+[\s\-to]+\d+\s*(?:day\(s\)|days?|months?))\b', ptxt, re.I)
             if m_exp_narr:
                 exposure_time = m_exp_narr.group(1).strip()
@@ -1819,14 +1778,12 @@ def extract_uspap_identification_details(doc=None, uspap_page_idx=None, full_doc
         if exposure_time:
             exposure_time = re.sub(r'^(?:is:?|:)\s*', '', exposure_time, flags=re.I).strip()
 
-        # Exposure explanation comment
         for b in blocks:
             bt = " ".join(b[4].split()).strip()
             if "opinion of reasonable exposure time is based on" in bt.lower() or ("reasonable exposure time" in bt.lower() and len(bt) > 60):
                 if not bt.lower().startswith("uspap defines") and "my opinion of a reasonable exposure" not in bt.lower():
                     exposure_comment = bt
 
-        # 2. Prior service disclosure (check checkboxes first)
         cross_rects_ps = []
         if hasattr(uspap_page, "get_drawings"):
             try:
@@ -1878,7 +1835,6 @@ def extract_uspap_identification_details(doc=None, uspap_page_idx=None, full_doc
             if m_ps:
                 prior_service = " ".join(m_ps.group(1).split()).strip(" -•*")
 
-        # 3. Dynamic Column Separation for Appraiser vs Supervisory Appraiser
         sup_header_x = None
         appr_header_y = 600.0
         for w in words:
@@ -1951,7 +1907,6 @@ def extract_uspap_identification_details(doc=None, uspap_page_idx=None, full_doc
             cleaned_lines = [l for l in lines_text_list if not re.search(r'Form\s+ID|by\s+a\s+la\s+mode|1-800-ALAMODE|Produced\s+using\s+ACI|USPAP_14', l, re.I)]
             full_col_text = "\n".join(cleaned_lines)
 
-            # 1. Name
             m = re.search(r'\bName\s*:?\s*(.*?)(?=\n|$)', full_col_text, re.IGNORECASE)
             if m:
                 val = m.group(1).strip()
@@ -1959,11 +1914,9 @@ def extract_uspap_identification_details(doc=None, uspap_page_idx=None, full_doc
                 if not _is_garbled_uspap_value(val):
                     res["Name"] = val
 
-            # If supervisory and Name is blank, everything for supervisory is blank!
             if is_supervisory and not res["Name"].strip():
                 return res
 
-            # 2. State Certification #
             m = re.search(r'State\s+Certification\s*#\s*:?\s*(.*?)(?=\n|$)', full_col_text, re.IGNORECASE)
             if m:
                 val = m.group(1).strip()
@@ -1971,7 +1924,6 @@ def extract_uspap_identification_details(doc=None, uspap_page_idx=None, full_doc
                 if not _is_garbled_uspap_value(val):
                     res["State Certification #"] = val
 
-            # 3. or State License #
             m = re.search(r'or\s+State\s+License\s*#\s*:?\s*(.*?)(?=\n|$)', full_col_text, re.IGNORECASE)
             if m:
                 val = m.group(1).strip()
@@ -1979,7 +1931,6 @@ def extract_uspap_identification_details(doc=None, uspap_page_idx=None, full_doc
                 if not _is_garbled_uspap_value(val) and val.lower() not in ["or", "license"]:
                     res["or State License #"] = val
 
-            # 4. State & Expiration Date
             m = re.search(r'State\s*:?\s*([A-Za-z]{2})\b', full_col_text, re.IGNORECASE)
             if m and not _is_garbled_uspap_value(m.group(1)):
                 res["State"] = m.group(1).strip()
@@ -1988,17 +1939,14 @@ def extract_uspap_identification_details(doc=None, uspap_page_idx=None, full_doc
             if m_exp and not _is_garbled_uspap_value(m_exp.group(1)):
                 res["Expiration Date of Certification or License"] = m_exp.group(1).strip()
 
-            # 5. Date of Signature and Report / Date Signed
             m_sig_date = re.search(r'Date\s+(?:of\s+Signature(?:\s+and\s+Report)?|Signed)\s*:?\s*(\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2})', full_col_text, re.IGNORECASE)
             if m_sig_date:
                 res["Date Signed"] = m_sig_date.group(1).strip()
 
-            # 6. Effective Date of Appraisal
             m_eff = re.search(r'Effective\s+Date\s+(?:of\s+Appraisal\s*)?:?\s*(\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2})', full_col_text, re.IGNORECASE)
             if m_eff:
                 res["Effective Date of Appraisal"] = m_eff.group(1).strip()
 
-            # 7. Date of Inspection
             m_insp_date = re.search(r'Date\s+of\s+Inspection(?:\s*\(if\s+applicable\))?\s*:?\s*(\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2})', full_col_text, re.IGNORECASE)
             if m_insp_date:
                 res["Date of Inspection"] = m_insp_date.group(1).strip()
@@ -2011,7 +1959,6 @@ def extract_uspap_identification_details(doc=None, uspap_page_idx=None, full_doc
         appr_name = appr_fields.get("Name", "")
         sup_name = sup_fields.get("Name", "")
 
-        # 4. Signature Images (Raster + Vector Fallback)
         if doc is not None:
             try:
                 for img_info in uspap_page.get_image_info(xrefs=True):
@@ -2048,7 +1995,6 @@ def extract_uspap_identification_details(doc=None, uspap_page_idx=None, full_doc
             except Exception:
                 pass
 
-        # 5. Dynamic Inspection Checkbox Detection
         cross_rects_insp = []
         if hasattr(uspap_page, "get_drawings"):
             try:
@@ -2120,7 +2066,6 @@ def extract_uspap_identification_details(doc=None, uspap_page_idx=None, full_doc
         "Reasonable Exposure Time Comment": exposure_comment,
         "Prior Service Statement": prior_service,
         "Comments on Appraisal and Report Identification": comment,
-        # Distinct Appraiser Fields for USPAP
         "Signature": appr_name,
         "Signature Image": appraiser_sig_b64,
         "Appraiser Signature Image": appraiser_sig_b64,
@@ -2149,7 +2094,6 @@ def extract_uspap_identification_details(doc=None, uspap_page_idx=None, full_doc
         "Appraiser Did inspect interior and exterior of subject property": appr_int_ext,
         "Did inspect interior and exterior of subject property (Appraiser)": appr_int_ext,
         "Appraiser Did Inspect Interior and Exterior": appr_int_ext,
-        # Distinct Supervisory Appraiser Fields for USPAP
         "Supervisory Signature": sup_name,
         "Supervisory Signature Image": supervisory_sig_b64 if sup_name else "",
         "Supervisory Name": sup_name,
@@ -2183,7 +2127,6 @@ def extract_appraiser_fee_from_doc(doc=None, full_doc_text=""):
         candidate_texts.append(full_doc_text)
 
     fee_patterns = [
-        # Compensation agreement sentences (e.g. 'Fastapp has agreed to compensate the appraiser $350 for this appraisal assignment.')
         re.compile(
             r'(?:(?:has\s+|have\s+)?agreed\s+to\s+)?(?:compensate|pay)\s+(?:the\s+|an?\s+)?(?:independent\s+)?appraiser'
             r'(?:\s+(?:a\s+fee\s+of|in\s+the\s+amount\s+of|with\s+a\s+fee\s+of))?'
@@ -2354,7 +2297,6 @@ def extract_smoke_and_carbon_comments_from_doc(doc=None, full_doc_text="", extra
     carbon_co_pat = re.compile(r'\b(?:carbon\s*monoxide|co|carbon)\b', re.IGNORECASE)
     detector_pat = re.compile(r'\b(?:detector|detectors|alarm|alarms|device|devices|operable|installed|present|equipped|observed)\b', re.IGNORECASE)
     
-    # Water heater & strapping terms (supporting words like water, heater, DOUBLE-STRAPPED, sinngle trapped, single strapped, strapped, brace, etc.)
     wh_term = r'(?:(?:hot\s+)?water\s*heater|waterheater|(?:hot\s+)?water\s*tank)'
     strap_term = (
         r'(?:'
@@ -2396,7 +2338,6 @@ def extract_smoke_and_carbon_comments_from_doc(doc=None, full_doc_text="", extra
 
             s_clean_narr = re.sub(r'^(?:ADDITIONAL\s+COMMENTS|COMMENTS|NOTE|APPRAISAL\s+COMMENTS|SCOPE\s+OF\s+WORK|SUBJECT\s+PROPERTY\s+OBSERVATIONS?|IMPROVEMENTS?\s+COMMENTS?)\s*[:\-]\s*', '', s_clean, flags=re.IGNORECASE).strip()
 
-            # 1. Combined Smoke and CO detector mentions
             if smoke_co_combined_pat.search(s_clean_narr):
                 if s_clean_narr not in smoke_sentences:
                     smoke_sentences.append(s_clean_narr)
@@ -2404,17 +2345,14 @@ def extract_smoke_and_carbon_comments_from_doc(doc=None, full_doc_text="", extra
                     co_sentences.append(s_clean_narr)
                 continue
 
-            # 2. Smoke detector mentions
             if smoke_pat.search(s_clean_narr) and (detector_pat.search(s_clean_narr) or 'smoke' in s_clean_narr.lower()):
                 if s_clean_narr not in smoke_sentences:
                     smoke_sentences.append(s_clean_narr)
 
-            # 3. Carbon / CO detector mentions
             if carbon_co_pat.search(s_clean_narr) and (detector_pat.search(s_clean_narr) or 'monoxide' in s_clean_narr.lower() or 'co detector' in s_clean_narr.lower()):
                 if s_clean_narr not in co_sentences:
                     co_sentences.append(s_clean_narr)
 
-            # 4. Water heater strapping & observations (Tier 1: with strapping/trapping/bracing, Tier 2: general comment)
             if wh_with_strap_pat.search(s_clean_narr):
                 if s_clean_narr not in wh_sentences:
                     wh_sentences.append(s_clean_narr)
@@ -2430,7 +2368,6 @@ def extract_smoke_and_carbon_comments_from_doc(doc=None, full_doc_text="", extra
     if wh_sentences:
         wh_comment = " ".join(wh_sentences)
 
-    # If comments not found in text narrative, check extracted photo captions
     if extracted_photos:
         for photo in extracted_photos:
             caption = (photo.get("caption") or "").strip()
@@ -2531,7 +2468,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
 
     subject["Full Address"] = f"{subject['Property Address']}, {subject['City']}, {subject['State']} {subject['Zip Code']}".strip(", ")
 
-    # FHA Case Number
     m_fha = re.search(r'(?:FHA(?:\s*\/[A-Za-z]+)?\s*Case\s*(?:No\.?|Number|#)?\s*[:\-]?\s*)(\d{3}-\d{7})', txt, re.IGNORECASE)
     if not m_fha and full_doc_text:
         m_fha = re.search(r'(?:FHA(?:\s*\/[A-Za-z]+)?\s*Case\s*(?:No\.?|Number|#)?\s*[:\-]?\s*)(\d{3}-\d{7})', full_doc_text, re.IGNORECASE)
@@ -2584,7 +2520,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     val_census = get_val(450, y_neigh - 4, 580, y_neigh + 10)
     subject["Census Tract"] = re.sub(r'^(?:Census\s*Tract\s*[:\-]*\s*)', '', val_census, flags=re.IGNORECASE).strip()
 
-    # Occupant with strict vertical band + vector graphics & text fallback
     band_occ = ((y_neigh + y_occ) / 2.0, (y_occ + y_pr) / 2.0)
     occ_opts = [
         ("Owner", ["Owner"], (75, 95)),
@@ -2603,18 +2538,15 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
             occ_val = "Owner"
     subject["Occupant"] = occ_val or ""
 
-    # Occupant Comment
     occ_comm_m = re.search(r'([^.?!;\n]*\b(?:occupied|owner[\s\-]occupied|tenant[\s\-]occupied|vacant|stages\s+of\s+construction|rent[\s\-]ready|uninhabitable)\b[^.?!;\n]*[.?!]?)', full_doc_text, re.IGNORECASE)
     subject["Occupant Comment"] = occ_comm_m.group(1).strip() if occ_comm_m else ""
 
     val_sa = get_val(285, y_occ - 4, 385, y_occ + 10)
     subject["Special Assessments $"] = re.sub(r'^(?:Special\s*Assessments\s*\$?\s*[:\-]*\s*)', '', val_sa, flags=re.IGNORECASE).strip()
 
-    # Special Assessments Comment
     sa_comm_m = re.search(r'([^.?!;\n]*\b(?:special\s*assessments?|assessments?)\b[^.?!;\n]*[.?!]?)', full_doc_text, re.IGNORECASE)
     subject["Special Assessments Comment"] = sa_comm_m.group(1).strip() if sa_comm_m else ""
 
-    # PUD Yes/No checkboxes and text fallback
     pud_yes = is_box_checked(385, y_occ - 4, 405, y_occ + 6, "PUD Yes")
     pud_no = is_box_checked(405, y_occ - 4, 428, y_occ + 6, "PUD No")
     if pud_yes:
@@ -2633,7 +2565,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     val_hoa = get_val(435, y_occ - 4, 510, y_occ + 10)
     subject["HOA $"] = re.sub(r'^(?:HOA\s*\$?\s*[:\-]*\s*)', '', val_hoa, flags=re.IGNORECASE).strip()
 
-    # HOA payment frequency: per year and per month
     per_yr_chk = is_box_checked(505, y_occ - 4, 545, y_occ + 6, "per year")
     per_mo_chk = is_box_checked(545, y_occ - 4, 585, y_occ + 6, "per month")
     freq_txt = get_words_in_box(words, 500, y_occ - 6, 585, y_occ + 8, strip_labels=False)
@@ -2654,7 +2585,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
         subject["HOA(per year)"] = ""
         subject["HOA (per year)"] = ""
 
-    # Property Rights with strict vertical band + vector graphics & text fallback
     band_pr = ((y_occ + y_pr) / 2.0, (y_pr + y_asgn) / 2.0)
     pr_opts = [
         ("Fee Simple", ["Fee Simple", "Fee", "Simple"], (135, 155)),
@@ -2664,7 +2594,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     pr_val = extract_choice_from_row(words, y_pr, pr_opts, 120, 400, default_val="", y_band=band_pr, page=page, fitz_page=fitz_page)
     subject["Property Rights Appraised"] = pr_val or ""
 
-    # Assignment Type with strict vertical band + vector graphics & text fallback
     band_asgn = ((y_pr + y_asgn) / 2.0, (y_asgn + y_lender) / 2.0)
     asgn_opts = [
         ("Purchase Transaction", ["Purchase"], (95, 115)),
@@ -2686,7 +2615,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     val_lca = re.sub(r'^(?:Address\s*[:\-]*\s*)', '', val_lca, flags=re.IGNORECASE).strip()
     subject["Address (Lender/Client)"] = val_lca
 
-    # Offered for Sale with strict vertical band + vector graphics & text fallback
     band_offered = ((y_lender + y_offered) / 2.0, (y_offered + y_ds_offered) / 2.0)
     offered_opts = [
         ("Yes", ["Yes"], (480, 520)),
@@ -2722,33 +2650,28 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     subject["ANSI Standards"] = ansi_val
     subject["ANSI Comment"] = ansi_val
 
-    # Detectors & Water Heater initial scan
     initial_det = extract_smoke_and_carbon_comments_from_doc(doc=None, full_doc_text=full_doc_text)
     subject["Smoke detector comment"] = initial_det.get("smoke_comment", "")
     subject["CO detector comment"] = initial_det.get("co_comment", "")
     subject["Water heater double-strapped comment"] = initial_det.get("water_heater_comment", "")
 
-    # Appraiser's Fee & AMC Fee
     fee_val = extract_appraiser_fee_from_doc(doc=None, full_doc_text=full_doc_text)
     subject["Appraiser's Fee"] = fee_val
     subject["Appraiser Fee"] = fee_val
     amc_fee_val = extract_amc_fee_from_doc(doc=None, full_doc_text=full_doc_text)
     subject["AMC Fee"] = amc_fee_val
 
-    # CONTRACT
     y_contract = find_label_y(words, "Contract", max_x=120) or 210.0
     y_did = find_label_y(words, "analyze the contract", max_x=120) or find_label_y(words, "did not analyze", max_x=120) or (y_contract + 8.0)
     y_sp = find_label_y(words, "Contract Price", max_x=120) or find_label_y(words, "Contract Price $", max_x=120) or 245.0
     y_fa = find_label_y(words, "financial assistance", max_x=120) or (y_sp + 12.0)
     
-    # Dynamic discovery of If Yes row and bottom boundary (y_note / NEIGHBORHOOD)
     w_if_yes = [w for w in words if ('report' in w['text'].lower() or 'dollar' in w['text'].lower() or 'items' in w['text'].lower() or 'paid' in w['text'].lower()) and y_fa - 2.0 <= w['top'] <= y_fa + 35.0 and w['x0'] < 320]
     y_if_yes = w_if_yes[0]['top'] if w_if_yes else (y_fa + 11.5)
     
     w_note = [w for w in words if ('race' in w['text'].lower() or 'racial' in w['text'].lower() or 'neighborhood' in w['text'].lower() or 'characteristics' in w['text'].lower() or 'boundaries' in w['text'].lower()) and y_if_yes + 4.0 <= w['top'] <= y_if_yes + 60.0 and w['x0'] < 250]
     y_note = w_note[0]['top'] if w_note else (y_if_yes + 28.0)
 
-    # 1. Did / Did Not Analyze Choice & Narrative
     did_opts = [
         ("did", ["did"], (25, 55)),
         ("did not", ["did not", "not"], (55, 95))
@@ -2762,7 +2685,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
         elif re.search(r'(?:\[[Xx8]\]|[\u2611\u2612\u2713\u2714\u25a0\uf078\uf0fc\uf0fe]|[Xx8])\s*did\b', txt, re.IGNORECASE):
             did_choice = "did"
 
-    # Narrative: words between prompt row bottom (y_did + 7.5) and Contract Price row (y_sp - 2.5)
     narrative_words = [
         w for w in words
         if (y_did + 7.5 <= w['top'] <= y_sp - 2.5) and w['x0'] > 26.5
@@ -2771,7 +2693,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     narrative_words.sort(key=lambda w: (round(w['top'] / 4.0) * 4.0, w['x0']))
     narrative_text = " ".join(w['text'] for w in narrative_words).strip()
     
-    # Clean boilerplate trailing from prompt if any
     narrative_text = re.sub(r'^(?:I\s+(?:did|did\s+not)\s+analyze[^\.\n]+[\.\n]\s*)', '', narrative_text, flags=re.IGNORECASE).strip()
     narrative_text = re.sub(r'^(?:Explain\s+the\s+results[^\.\n]+(?:performed[\.\:]*|not\s+performed[\.\:]*)\s*)', '', narrative_text, flags=re.IGNORECASE).strip()
     narrative_text = re.sub(r'^(?:performed[\.\:]*\s*)', '', narrative_text, flags=re.IGNORECASE).strip()
@@ -2786,7 +2707,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
 
     contract["I did did not analyze the contract for sale for the subject purchase transaction. Explain the results of the analysis of the contract for sale or why the analysis was not performed."] = did_field_val
 
-    # 2. Contract Price
     w_doc = next((w for w in words if abs(w['top'] - y_sp) < 6.0 and w['text'].lower() == 'date' and 120 < w['x0'] < 180), None)
     x_doc_label = w_doc['x0'] if w_doc else 145.0
     
@@ -2803,7 +2723,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
         cp_val = m_num.group(1) if m_num else cp_val
     contract["Contract Price $"] = cp_val
 
-    # 3. Date of Contract
     w_seller = next((w for w in words if abs(w['top'] - y_sp) < 6.0 and 'seller' in w['text'].lower() and 240 < w['x0'] < 330), None)
     x_seller_label = w_seller['x0'] if w_seller else 255.0
     x_doc_start = (w_doc['x1'] + 2) if w_doc else 185.0
@@ -2819,7 +2738,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
             doc_val = m_doc.group(1).strip() if m_doc else ""
     contract["Date of Contract"] = doc_val
 
-    # 4. Is property seller owner of public record?
     seller_opts = [
         ("Yes", ["Yes"], (390, 420)),
         ("No", ["No"], (425, 460))
@@ -2837,7 +2755,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
                 seller_owner = "No"
     contract["Is property seller owner of public record?"] = seller_owner or ""
 
-    # 5. Data Source(s) (Contract)
     w_ds = next((w for w in words if abs(w['top'] - y_sp) < 6.0 and 'source' in w['text'].lower() and w['x0'] > 450), None)
     x_ds_start = (w_ds['x1'] + 2) if w_ds else 505.0
     
@@ -2851,7 +2768,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     contract["Data Source(s) (Contract)"] = val_ds
     contract["Data Source(s)"] = val_ds
 
-    # 6. Financial Assistance
     fa_opts = [
         ("Yes", ["Yes"], (475, 505)),
         ("No", ["No"], (505, 540))
@@ -2869,7 +2785,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
                 fin_asst = "No"
     contract["Is there any financial assistance (loan charges, sale concessions, gift or downpayment assistance, etc.) to be paid by any party on behalf of the borrower?"] = fin_asst or ""
 
-    # 7. Concessions / If Yes Details
     ifyes_words = [
         w for w in words
         if (y_if_yes - 3.0 <= w['top'] <= y_note - 2.0)
@@ -2908,7 +2823,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     contract["If Yes, report the total dollar amount and describe the items to be paid"] = ifyes_txt
     contract["If Yes, report the total dollar amount and describe the items to be paid."] = ifyes_txt
 
-    # 8. 1004C Manufacturer's Invoice Analysis & Retailer's Name
     w_mfg = next((w for w in words if ('manufacturer' in w['text'].lower() or 'invoice' in w['text'].lower()) and 310 < w['top'] < 360 and w['x0'] < 200), None)
     if w_mfg:
         y_mfg = w_mfg['top']
@@ -3039,7 +2953,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     y_mc = float(y_mc or (y_desc + 35.0))
     y_dim = float(y_dim or (y_mc + 35.0))
 
-    # Dynamic anchor search for Low, High, Pred in Neighborhood
     y_h_min = (n_top - 10) if n_top else 220
     y_h_max = (y_bound + 20) if y_bound else 420
 
@@ -3055,17 +2968,14 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
         matched = [w['text'] for w in words if x0 <= w['x0'] <= x1 and y0 <= w['top'] <= y1 and re.search(r'\d', w['text']) and w['text'] not in ['(000)', '(yrs)', '%', '$']]
         return matched[0] if matched else ''
 
-    # Price column is strictly bounded between x=408 and x=458
     p_low = get_num_in_box(408, y_low - 6, 458, y_low + 6)
     p_high = get_num_in_box(408, y_high - 6, 458, y_high + 6)
     p_pred = get_num_in_box(408, y_pred - 6, 458, y_pred + 6)
 
-    # Age column is strictly bounded between x=462 and x=508
     a_low = get_num_in_box(462, y_low - 6, 508, y_low + 6)
     a_high = get_num_in_box(462, y_high - 6, 508, y_high + 6)
     a_pred = get_num_in_box(462, y_pred - 6, 508, y_pred + 6)
 
-    # Fallback to regex on text stream if bounding box yielded empty
     if not (p_low and p_high and p_pred):
         m_price_row = re.search(r'PRICE\s*(?:\$\(000\))?\s*(\d[\d,]*)\s+(\d[\d,]*)\s+(\d[\d,]*)', txt, re.IGNORECASE)
         if m_price_row:
@@ -3152,7 +3062,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
             nb_desc_clean = ext_nb_desc
     neighborhood["Neighborhood Description"] = nb_desc_clean
 
-    # 1. Improvements Section Top Discovery (General Description header row)
     gen_words = [w for w in words if ('general' in w['text'].lower() or 'foundation' in w['text'].lower() or w['text'].lower() == 'units') and 400 <= w['top'] <= 700 and w['x0'] < 160]
     y_imp_top = gen_words[0]['top'] if gen_words else None
     if not y_imp_top:
@@ -3162,7 +3071,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
                 break
     y_imp_top = float(y_imp_top or 612.0)
 
-    # 2. Site Section Start Discovery (Dimensions label row)
     dim_words = [w for w in words if 'dimension' in w['text'].lower() and 250 <= w['top'] <= 560 and w['x0'] < 130]
     y_site_start = dim_words[0]['top'] if dim_words else None
     if not y_site_start:
@@ -3214,7 +3122,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     y_typ = find_site_y(["typical", "utilities"], 20, 200, y_fema + 4.0, y_fema + 22.0) or (y_fema + 11.4)
     y_adv = find_site_y(["adverse"], 20, 120, y_typ + 4.0, y_typ + 22.0) or (y_typ + 11.4)
 
-    # Dynamic Column Boundaries for Row 1 (Dimensions, Area, Shape, View)
     box_dim = find_site_box(["Dimensions"], 20, 100, y_dim - 6, y_dim + 8)
     box_area = find_site_box(["Area"], 220, 270, y_dim - 6, y_dim + 8)
     box_shape = find_site_box(["Shape"], 340, 390, y_dim - 6, y_dim + 8)
@@ -3233,7 +3140,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
             if not site["Shape"]: site["Shape"] = m_r1.group(3).strip()
             if not site["View"]: site["View"] = m_r1.group(4).strip()
 
-    # Specific Zoning Classification & Description
     box_zclass = find_site_box(["Classification"], 60, 130, y_zclass - 6, y_zclass + 8)
     box_zdesc = find_site_box(["Zoning", "Description"], 240, 310, y_zclass - 6, y_zclass + 8)
 
@@ -3253,7 +3159,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
             if not site["Specific Zoning Classification"]: site["Specific Zoning Classification"] = m_zc.group(1).strip()
             if not site["Zoning Description"]: site["Zoning Description"] = m_zc.group(2).strip()
 
-    # Zoning Compliance
     zcomp_opts = [
         ("Legal", ["Legal"], (85, 125)),
         ("Legal Nonconforming (Grandfathered Use)", ["Nonconforming", "Grandfathered"], (125, 265)),
@@ -3285,7 +3190,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
         if nz_comment:
             site["No Zoning comment"] = nz_comment
 
-    # Highest & Best Use
     hbu_opts = [("Yes", ["Yes"], (405, 445)), ("No", ["No"], (445, 485))]
     hbu_choice = extract_choice_from_row(words, y_hbu, hbu_opts, 400, 490, default_val="", page=page, fitz_page=fitz_page) or ""
     hbu_desc = get_val(485, y_hbu - 2, 588, y_hbu + 8, strip_labels=True)
@@ -3302,7 +3206,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
         site["Highest and Best Use Commentary"] = hbu_comment
         site["Highest & Best Use Comment"] = hbu_comment
 
-    # Utilities Row 1 (Electricity, Water, Street)
     elec_choice = extract_choice_from_row(words, y_util_r1, [("Public", ["Public"], (60, 130)), ("Other", ["Other"], (130, 175))], 50, 220, default_val="", page=page, fitz_page=fitz_page)
     elec_txt = get_val(135, y_util_r1 - 2, 205, y_util_r1 + 8, strip_labels=False)
     elec_txt = re.sub(r'^(?:Electricity\s*[:\-]*\s*|Public\s*|Other\s*)', '', elec_txt, flags=re.IGNORECASE).strip()
@@ -3339,7 +3242,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
         site["Street"] = street_mat if street_mat else ""
     site["Street comment"] = street_mat
 
-    # Utilities Row 2 (Gas, Sanitary Sewer, Alley)
     gas_choice = extract_choice_from_row(words, y_util_r2, [("Public", ["Public"], (60, 130)), ("Other", ["Other"], (130, 175))], 50, 220, default_val="", page=page, fitz_page=fitz_page)
     gas_txt = get_val(135, y_util_r2 - 2, 205, y_util_r2 + 8, strip_labels=False)
     gas_txt = re.sub(r'^(?:Gas\s*[:\-]*\s*|Public\s*|Other\s*)', '', gas_txt, flags=re.IGNORECASE).strip()
@@ -3383,7 +3285,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
         site["Alley"] = ""
     site["Alley comment"] = alley_mat
 
-    # FEMA Flood Info
     fema_choice = extract_choice_from_row(words, y_fema, [("Yes", ["Yes"], (130, 185)), ("No", ["No"], (185, 225))], 120, 230, default_val="", page=page, fitz_page=fitz_page) or ""
     site["FEMA Special Flood Hazard Area"] = fema_choice
 
@@ -3401,7 +3302,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     raw_date = get_val(box_fema_dt['x1'] + 2 if box_fema_dt else 520, y_fema - 4, 585, y_fema + 8)
     site["FEMA Map Date"] = re.sub(r'^(?:FEMA\s+Map\s+Date\s*[:\-]*\s*|Date\s*[:\-]*\s*)', '', raw_date, flags=re.IGNORECASE).strip()
 
-    # Fallback FEMA regex from text
     m_fema = re.search(r'FEMA\s+Flood\s+Zone\s+([A-Z0-9]+)\s+FEMA\s+Map\s+#\s+([A-Z0-9]+)\s+FEMA\s+Map\s+Date\s+([\d/]+)', txt, re.IGNORECASE)
     if m_fema:
         if not site["FEMA Flood Zone"] or site["FEMA Flood Zone"].lower() in ["map", "zone", ""]:
@@ -3416,12 +3316,10 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
             if not site["FEMA Map #"] or site["FEMA Map #"].lower() in ["map", "#", ""]: site["FEMA Map #"] = m_fema2.group(1)
             if not site["FEMA Map Date"]: site["FEMA Map Date"] = m_fema2.group(2)
 
-    # Utilities Typical for Market Area
     typ_choice = extract_choice_from_row(words, y_typ, [("Yes", ["Yes"], (245, 290)), ("No", ["No"], (290, 335))], 200, 350, default_val="", page=page, fitz_page=fitz_page) or ""
     site["Are the utilities and off-site improvements typical for the market area?"] = typ_choice
     site["Are the utilities and off-site improvements typical for the market area? If No, describe"] = typ_choice
 
-    # Adverse Site Conditions
     adv_choice = extract_choice_from_row(words, y_adv, [("Yes", ["Yes"], (410, 460)), ("No", ["No"], (460, 515))], 400, 550, default_val="", page=page, fitz_page=fitz_page) or ""
     raw_adv_desc = get_val(28, y_adv + 6, 588, y_imp_top - 2)
     raw_adv_desc = re.sub(r'^(?:If\s+Yes,?\s*describe\.?\s*)', '', raw_adv_desc, flags=re.IGNORECASE).strip()
@@ -3434,12 +3332,8 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     else:
         site["Are there any adverse site conditions or external factors (easements, encroachments, environmental conditions, land uses, etc.)? If Yes, describe"] = raw_adv_desc or ""
 
-    # =========================================================================
-    # IMPROVEMENTS SECTION (Form 1004 Page 1 - Precision Label-Anchored Grid)
-    # =========================================================================
     imp = {k: "" for k in IMPROVEMENTS_FIELDS}
 
-    # Discover GLA row dynamically relative to y_imp_top
     gla_words = [w for w in words if ('contains' in w['text'].lower() or 'gross' in w['text'].lower()) and y_imp_top + 80 <= w['top'] <= y_imp_top + 220 and w['x0'] < 160]
     y_gla = gla_words[0]['top'] if gla_words else (y_imp_top + 130.0)
 
@@ -3457,7 +3351,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
 
     y_grid_top = y_imp_top
 
-    # Dynamic Anchor Finding for All 12 Improvement Rows
     def find_imp_lbl(target, max_x=120, y_min=None, y_max=None):
         if y_min is None: y_min = (y_imp_top or 612.0) - 5.0
         if y_max is None: y_max = (y_gla or 742.0) + 5.0
@@ -3533,12 +3426,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
                 return f"{mat}/{cond}"
         return val
 
-    # -------------------------------------------------------------------------
-    # ROW 1: Units | Concrete Slab, Crawl Space | Foundation Walls | Floors
-    # -------------------------------------------------------------------------
-    # -------------------------------------------------------------------------
-    # ROW 1: Units | Concrete Slab, Crawl Space | Foundation Walls | Floors
-    # -------------------------------------------------------------------------
     r1_t, r1_b = row_box(y_r1)
     u_choice = extract_choice_from_row(words, y_r1, [("One", ["One"], (25, 60)), ("One with Accessory Unit", ["Accessory"], (60, 160))], 20, 165, default_val="", page=page, fitz_page=fitz_page)
     if u_choice == "One with Accessory Unit":
@@ -3560,9 +3447,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     imp["Foundation Walls (Material/Condition)"] = normalize_mat_cond(extract_cell_value(365, r1_t, 445, r1_b, ["Foundation", "Walls", "Foundation Walls", "materials/condition", "material", "condition"]))
     imp["Floors (Material/Condition)"] = normalize_mat_cond(extract_cell_value(500, r1_t, 588, r1_b, ["Floors", "materials/condition", "materials", "condition", "material"]))
 
-    # -------------------------------------------------------------------------
-    # ROW 2: # of Stories | Full Basement, Partial Basement | Exterior Walls | Walls
-    # -------------------------------------------------------------------------
     r2_t, r2_b = row_box(y_r2)
     st_val = extract_cell_value(80, r2_t, 165, r2_b, ["#", "of", "Stories", "Story", "# of Stories", "Unit", "Units"])
     m_st = re.search(r'(\d+(?:\.\d+)?)', st_val)
@@ -3584,9 +3468,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     imp["Exterior Walls (Material/Condition)"] = normalize_mat_cond(extract_cell_value(365, r2_t, 445, r2_b, ["Exterior", "Walls", "Exterior Walls", "materials/condition"]))
     imp["Walls (Material/Condition)"] = normalize_mat_cond(extract_cell_value(500, r2_t, 588, r2_b, ["Walls", "materials/condition"]))
 
-    # -------------------------------------------------------------------------
-    # ROW 3: Type | Basement Area | Roof Surface | Trim/Finish
-    # -------------------------------------------------------------------------
     r3_t, r3_b = row_box(y_r3)
     t_choice = extract_choice_from_row(words, y_r3, [("Detached", ["Det.", "Det", "Detached"], (25, 58)), ("Attached", ["Att.", "Att", "Attached"], (65, 98)), ("Semi-Det.", ["S-Det", "End Unit", "Semi-Det"], (105, 145))], 20, 160, default_val="", page=page, fitz_page=fitz_page)
     imp["Type"] = t_choice or ""
@@ -3602,9 +3483,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     imp["Roof Surface (Material/Condition)"] = normalize_mat_cond(extract_cell_value(365, r3_t, 445, r3_b, ["Roof", "Surface", "Roof Surface"]))
     imp["Trim/Finish (Material/Condition)"] = normalize_mat_cond(extract_cell_value(500, r3_t, 588, r3_b, ["Trim/Finish", "Trim", "Finish"]))
 
-    # -------------------------------------------------------------------------
-    # ROW 4: Status | Basement Finish % | Gutters & Downspouts | Bath Floor
-    # -------------------------------------------------------------------------
     r4_t, r4_b = row_box(y_r4)
     s_choice = extract_choice_from_row(words, y_r4, [("Existing", ["Existing"], (25, 58)), ("Proposed", ["Proposed"], (65, 98)), ("Under Const.", ["Under Const", "Under"], (105, 145))], 20, 160, default_val="", page=page, fitz_page=fitz_page)
     imp["Existing/Proposed/Under Const."] = s_choice or ""
@@ -3620,9 +3498,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     imp["Gutters & Downspouts (Material/Condition)"] = normalize_mat_cond(extract_cell_value(365, r4_t, 445, r4_b, ["Gutters", "&", "Downspouts", "Gutters & Downspouts"]))
     imp["Bath Floor (Material/Condition)"] = normalize_mat_cond(extract_cell_value(500, r4_t, 588, r4_b, ["Bath", "Floor", "Bath Floor"]))
 
-    # -------------------------------------------------------------------------
-    # ROW 5: Design (Style) | Outside Entry/Exit, Sump Pump | Window Type | Bath Wainscot
-    # -------------------------------------------------------------------------
     r5_t, r5_b = row_box(y_r5)
     imp["Design (Style)"] = extract_cell_value(85, r5_t, 170, r5_b, ["Design", "Style", "(Style)", "Design (Style)"])
 
@@ -3634,9 +3509,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     imp["Window Type (Material/Condition)"] = normalize_mat_cond(extract_cell_value(365, r5_t, 445, r5_b, ["Window", "Type", "Window Type"]))
     imp["Bath Wainscot (Material/Condition)"] = normalize_mat_cond(extract_cell_value(500, r5_t, 588, r5_b, ["Bath", "Wainscot", "Bath Wainscot"]))
 
-    # -------------------------------------------------------------------------
-    # ROW 6: Year Built | Evidence of Infestation | Storm Sash/Insulated | Car Storage None
-    # -------------------------------------------------------------------------
     r6_t, r6_b = row_box(y_r6)
     yb_val = extract_cell_value(58, r6_t, 170, r6_b, ["Year", "Built", "Year Built"])
     m_yb = re.search(r'(\d{4})', yb_val)
@@ -3649,9 +3521,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     imp["Storm Sash/Insulated"] = normalize_mat_cond(extract_cell_value(365, r6_t, 445, r6_b, ["Storm", "Sash/Insulated", "Sash", "Insulated"]))
     cs_none = is_box_checked(440, r6_t, 480, r6_b, "None") or is_box_checked(500, r6_t, 545, r6_b, "None")
 
-    # -------------------------------------------------------------------------
-    # ROW 7: Effective Age (Yrs) | Dampness, Settlement, None | Screens | Driveway # of Cars
-    # -------------------------------------------------------------------------
     r7_t, r7_b = row_box(y_r7)
     ea_val = extract_cell_value(75, r7_t, 170, r7_b, ["Effective", "Age", "(Yrs)", "Yrs", "Effective Age (Yrs)", "Effective Age"])
     m_ea = re.search(r'(\d+)', ea_val)
@@ -3675,9 +3544,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     m_dc = re.search(r'(\d+)', drive_cars)
     imp["Driveway # of Cars"] = m_dc.group(1) if m_dc else drive_cars
 
-    # -------------------------------------------------------------------------
-    # ROW 8: Attic None | Heating FWA, HWBB, Radiant | Woodstove | Driveway Surface
-    # -------------------------------------------------------------------------
     r8_t, r8_b = row_box(y_r8)
     attic_checked = []
     if is_box_checked(25, r8_t, 58, r8_b, "None") or is_box_checked(90, r8_t, 132, r8_b, "None"):
@@ -3694,9 +3560,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     drive_surf = normalize_mat_cond(extract_cell_value(500, r8_t, 588, r8_b, ["Driveway", "Surface", "Driveway Surface"]))
     imp["Driveway Surface"] = drive_surf
 
-    # -------------------------------------------------------------------------
-    # ROW 9: Attic Drop Stair, Stairs | Fuel Gas | Fireplace, Fence | Garage # of Cars
-    # -------------------------------------------------------------------------
     r9_t, r9_b = row_box(y_r9)
     if is_box_checked(25, r9_t, 58, r9_b, "Drop Stair"): attic_checked.append("Drop Stair")
     if is_box_checked(90, r9_t, 138, r9_b, "Stairs"): attic_checked.append("Stairs")
@@ -3721,9 +3584,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     m_gc = re.search(r'(\d+)', garage_cars)
     imp["Garage # of Cars"] = m_gc.group(1) if m_gc else garage_cars
 
-    # -------------------------------------------------------------------------
-    # ROW 10: Attic Floor, Scuttle | Cooling Central Air | Patio/Deck, Porch | Carport # of Cars
-    # -------------------------------------------------------------------------
     r10_t, r10_b = row_box(y_r10)
     if is_box_checked(25, r10_t, 58, r10_b, "Floor"): attic_checked.append("Floor")
     if is_box_checked(90, r10_t, 138, r10_b, "Scuttle"): attic_checked.append("Scuttle")
@@ -3741,9 +3601,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     m_cc = re.search(r'(\d+)', carport_cars)
     imp["Carport # of Cars"] = m_cc.group(1) if m_cc else carport_cars
 
-    # -------------------------------------------------------------------------
-    # ROW 11: Attic Finished, Heated | Cooling Individual/Other | Pool, Other | Att., Det., Built-in
-    # -------------------------------------------------------------------------
     r11_t, r11_b = row_box(y_r11)
     if is_box_checked(25, r11_t, 65, r11_b, "Finished"): attic_checked.append("Finished")
     if is_box_checked(90, r11_t, 138, r11_b, "Heated"): attic_checked.append("Heated")
@@ -3763,7 +3620,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     cs_att_det = extract_choice_from_row(words, y_r11, [("Attached", ["Att.", "Att"], (440, 480)), ("Detached", ["Det.", "Det"], (480, 525)), ("Built-in", ["Built-in", "Built"], (525, 570))], 430, 580, default_val="", page=page, fitz_page=fitz_page)
     att_det_str = cs_att_det or ""
 
-    # Checkmark anchor fallback for Att. / Det. / Built-in
     if not att_det_str:
         for w in words:
             if abs(w['top'] - y_r11) <= 7.0:
@@ -3776,7 +3632,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
                     elif 525 <= w['x0'] <= 575:
                         att_det_str = "Built-in"; break
 
-    # Sales grid and commentary fallback if garage exists
     if not att_det_str:
         m_gar_grid = re.search(r'\b(?:Subject|\b)\s*[:\-]?\s*(\d+)g(a|d|bi)\b', full_doc_text, re.IGNORECASE)
         if m_gar_grid:
@@ -3811,9 +3666,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
 
     imp["Car Storage"] = ", ".join(cs_items)
 
-    # -------------------------------------------------------------------------
-    # ROW 12: Appliances (Refrigerator, Range/Oven, Dishwasher, Disposal, Microwave, Washer/Dryer)
-    # -------------------------------------------------------------------------
     r12_t, r12_b = row_box(y_r12)
     app_checked = []
     if is_box_checked(30, r12_t, 90, r12_b, "Refrigerator") or is_box_checked(70, r12_t, 95, r12_b, "Refrigerator"): app_checked.append("Refrigerator")
@@ -3827,10 +3679,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
         app_checked.append(f"Other ({app_other_desc})" if app_other_desc else "Other (describe)")
     imp["Appliances"] = ", ".join(app_checked)
 
-    # -------------------------------------------------------------------------
-    # BOTTOM FULL-WIDTH ROWS
-    # -------------------------------------------------------------------------
-    # Finished area above grade
     rooms_val = get_val(155, y_gla - 3, 225, y_gla + 9, strip_labels=True)
     beds_val = get_val(225, y_gla - 3, 305, y_gla + 9, strip_labels=True)
     baths_val = get_val(305, y_gla - 3, 395, y_gla + 9, strip_labels=True)
@@ -3842,7 +3690,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     imp["Finished area above grade Bath(s)"] = m_baths.group(1) if m_baths else baths_val
     imp["Square Feet of Gross Living Area Above Grade"] = re.sub(r'[^\d\.]', '', gla_val) or gla_val
 
-    # Form 1025 per-unit Improvements breakdown: "Unit # 1 contains:" .. "Unit # 4 contains:"
     for u_idx in range(1, 5):
         y_u = None
         for idx_w, w in enumerate(words):
@@ -3860,17 +3707,14 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
             imp[f"Unit # {u_idx} Bath(s)"] = m_ub.group(1) if m_ub else ""
             imp[f"Unit # {u_idx} GLA"] = re.sub(r'[^\d\.,]', '', u_gla) or ""
 
-    # Additional features
     raw_feat = get_val(28, y_feat - 2, 588, y_cond - 2, strip_labels=False)
     raw_feat = re.sub(r'^(?:Additional\s+features[^\)]*\)\.?\s*)', '', raw_feat, flags=re.IGNORECASE).strip()
     imp["Additional features"] = raw_feat
 
-    # Describe the condition of the property
     raw_cond = get_val(28, y_cond - 2, 588, y_def - 2, strip_labels=False)
     raw_cond = re.sub(r'^(?:Describe\s+the\s+condition\s+of\s+the\s+property[^\)]*\)\.?\s*)', '', raw_cond, flags=re.IGNORECASE).strip()
     imp["Describe the condition of the property"] = raw_cond or ""
 
-    # Physical deficiencies (Yes/No + desc)
     def_choice = extract_choice_from_row(words, y_def, [("Yes", ["Yes"], (420, 480)), ("No", ["No"], (480, 535))], 410, 550, default_val="", page=page, fitz_page=fitz_page) or ""
     def_desc = get_val(28, y_def + 8, 588, y_conf - 2, strip_labels=False)
     if def_choice:
@@ -3878,7 +3722,6 @@ def extract_page_1_fields(page, full_doc_text="", fitz_page=None):
     else:
         imp["Are there any physical deficiencies or adverse conditions that affect the livability, soundness, or structural integrity of the property? If Yes, describe"] = def_desc or ""
 
-    # Conform to neighborhood (Yes/No + desc)
     conf_choice = extract_choice_from_row(words, y_conf, [("Yes", ["Yes"], (380, 435)), ("No", ["No"], (435, 490))], 370, 520, default_val="", page=page, fitz_page=fitz_page) or ""
     conf_desc = get_val(28, y_conf + 8, 588, min(y_conf + 45, 900), strip_labels=False)
     conf_desc = re.sub(r'(?:Freddie\s+Mac.*|Fannie\s+Mae.*|Form\s+1004.*|Page\s+\d+\s+of\s+\d+.*)', '', conf_desc, flags=re.IGNORECASE).strip()
@@ -3933,7 +3776,6 @@ def extract_page_2_sales_grid_and_reconciliation(page_p2, page_extra_comps=None,
     y_porch = find_y("Porch", 395, 432) or 426.0
     y_net = find_y("Adjustment", 440, 478) or 471.1
 
-    # Find custom feature row labels between Porch and Net Adjustment (e.g. Fireplace (s), etc., Fence, Pool, etc., Other, ADU, Woodstove)
     custom_rows_p2 = []
     candidate_labels = [
         ("Fireplace (s), etc.", ["fireplace", "fireplaces"]),
@@ -4085,7 +3927,6 @@ def extract_page_2_sales_grid_and_reconciliation(page_p2, page_extra_comps=None,
                     col_data[f"{row_label} Adjustment"] = ""
 
         col_data["Adjusted Sale Price of Comparable"] = col_data.get("Adjusted Sale Price of Comparables", "")
-        # Split "Basement & Finished Rooms Below Grade" into two clean fields + adjustments
         bsmt_line1 = col_data.get("Basement & Finished Rooms Below Grade", "")
         y_bsmt_row = next((ry for rl, ry in row_anchors if rl == "Basement & Finished Rooms Below Grade"), None)
         if y_bsmt_row is not None:
@@ -4119,7 +3960,6 @@ def extract_page_2_sales_grid_and_reconciliation(page_p2, page_extra_comps=None,
             for r in custom_rows_p2
         ]
 
-    # Resolve Bedrooms and Baths adjustments for Comps 1-3
     s_bed_val = grid.get("Subject", {}).get("Bedrooms", "")
     s_bath_val = grid.get("Subject", {}).get("Baths", "")
     for col_key, col_data in grid.items():
@@ -4183,7 +4023,6 @@ def extract_page_2_sales_grid_and_reconciliation(page_p2, page_extra_comps=None,
         col_data["Above Grade Room Count Adjustment"] = rc_adj_val or bed_adj or bath_adj
         col_data["Room Count Adjustment"] = col_data["Above Grade Room Count Adjustment"]
 
-    # Prior Sales for Subject & Comps 1-3
     y_item_p2 = next((w['top'] for w in words if w['text'].upper() == 'ITEM' and w['top'] > 500), None)
     y_date_p2 = next((w['top'] for w in words if w['text'].lower() == 'date' and w['x0'] < 60 and w['top'] > 500), None)
     if not y_date_p2 and y_item_p2 is not None:
@@ -4220,7 +4059,6 @@ def extract_page_2_sales_grid_and_reconciliation(page_p2, page_extra_comps=None,
             grid[col_key]["Data Source(s) for prior sale"] = s_val
             grid[col_key]["Effective Date of Data Source(s) for prior sale"] = e_val
 
-    # Extra Comps (Pages 4-6, 7-9, 10-12, etc.)
     if page_extra_comps:
         extra_pages = []
         if isinstance(page_extra_comps, list):
@@ -4242,10 +4080,8 @@ def extract_page_2_sales_grid_and_reconciliation(page_p2, page_extra_comps=None,
             if not words_ex:
                 continue
 
-            # Check if page has a SUBJECT column (ACI / TOTAL 1004-46 style)
             has_subj = any("SUBJECT" in w['text'].upper() for w in words_ex if w['top'] < 150 and 60 <= w['x0'] <= 180)
 
-            # Determine comp numbers on this page
             found_comp_nums = []
             header_words = [w for w in words_ex if w['top'] < 130]
             header_txt = " ".join(w['text'] for w in header_words)
@@ -4260,7 +4096,6 @@ def extract_page_2_sales_grid_and_reconciliation(page_p2, page_extra_comps=None,
                     if n not in found_comp_nums and n not in [1, 2, 3]:
                         found_comp_nums.append(n)
 
-            # Check for standalone numbers (4, 5, 6) in the header region
             if not found_comp_nums:
                 col_nums = [int(w['text']) for w in words_ex if w['top'] < 120 and w['text'] in ["4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"]]
                 if col_nums:
@@ -4268,7 +4103,6 @@ def extract_page_2_sales_grid_and_reconciliation(page_p2, page_extra_comps=None,
                         if n not in found_comp_nums:
                             found_comp_nums.append(n)
 
-            # Fallback if numbers not in header: check highest comp number in grid so far
             if not found_comp_nums:
                 existing_nums = [int(m.group(1)) for k in grid.keys() for m in [re.search(r'#\s*(\d+)', k)] if m]
                 start_num = (max(existing_nums) + 1) if existing_nums else 4
@@ -4295,12 +4129,10 @@ def extract_page_2_sales_grid_and_reconciliation(page_p2, page_extra_comps=None,
                 cols_ex[comp_k] = {"desc": slot["desc"], "adj": slot["adj"]}
                 prior_cols_ex[comp_k] = slot["prior"]
 
-            # Dynamic anchor detection on extra comp page
             def find_word_y(kw_list, y_min, y_max):
                 matches = [w['top'] for w in words_ex if any(k.lower() in w['text'].lower() for k in kw_list) and w['x1'] <= 125 and y_min <= w['top'] <= y_max]
                 return matches[0] if matches else None
 
-            # Find Proximity first as baseline
             y_prox_ex = find_word_y(["proximity"], 70, 150) or 110.0
             y_addr_ex = find_word_y(["address"], max(40, y_prox_ex - 35), y_prox_ex - 5) or (y_prox_ex - 22.0)
             y_price_ex = find_word_y(["price"], y_prox_ex + 5, y_prox_ex + 25) or (y_prox_ex + 12.0)
@@ -4438,7 +4270,6 @@ def extract_page_2_sales_grid_and_reconciliation(page_p2, page_extra_comps=None,
                             col_data[f"{row_label} Adjustment"] = ""
 
                 col_data["Adjusted Sale Price of Comparable"] = col_data.get("Adjusted Sale Price of Comparables", "")
-                # Split "Basement & Finished Rooms Below Grade" into two clean fields + adjustments
                 bsmt_line1 = col_data.get("Basement & Finished Rooms Below Grade", "")
                 y_bsmt_row_ex = next((ry for rl, ry in row_anchors_ex if rl == "Basement & Finished Rooms Below Grade"), None)
                 if y_bsmt_row_ex is not None:
@@ -4464,7 +4295,6 @@ def extract_page_2_sales_grid_and_reconciliation(page_p2, page_extra_comps=None,
                     col_data["Basement Finished Rooms"] = _clean_basement_rooms(raw_rooms)
                     col_data["Basement Description Adjustment"] = adj_line1 or col_data.get("Basement & Finished Rooms Below Grade Adjustment", "")
                     col_data["Basement Finished Rooms Adjustment"] = adj_line2
-                # Only save non-empty comparables
                 if col_data.get("Address") or col_data.get("Sale Price") or col_data.get("Date of Sale/Time") or col_data.get("Gross Living Area"):
                     grid[col_key] = col_data
 
@@ -4491,7 +4321,6 @@ def extract_page_2_sales_grid_and_reconciliation(page_p2, page_extra_comps=None,
                         grid[col_key]["Data Source(s) for prior sale"] = s_val
                         grid[col_key]["Effective Date of Data Source(s) for prior sale"] = e_val
 
-    # Aliases for all comps in grid
     for comp_k in list(grid.keys()):
         if not isinstance(grid[comp_k], dict):
             continue
@@ -4520,10 +4349,8 @@ def extract_page_2_sales_grid_and_reconciliation(page_p2, page_extra_comps=None,
             if fld not in grid[col_key]:
                 grid[col_key][fld] = ""
 
-    # Reconciliation
     recon = {k: "" for k in RECONCILIATION_FIELDS}
     
-    # Reconciliation Indicated Values Row Anchor Discovery
     w_cost_lbl = [w for w in words if 'cost' in w['text'].lower() and 600 <= w['top'] <= 880 and 240 <= w['x0'] <= 330]
     w_sc_lbl = [w for w in words if 'sales' in w['text'].lower() and 600 <= w['top'] <= 880 and w['x0'] < 160]
     w_ind_lbl = [w for w in words if 'indicated' in w['text'].lower() and 600 <= w['top'] <= 880 and w['x0'] < 100]
@@ -4532,7 +4359,6 @@ def extract_page_2_sales_grid_and_reconciliation(page_p2, page_extra_comps=None,
     y_cost_row = w_cost_lbl[0]['top'] if w_cost_lbl else y_sc_row
     y_ind = y_sc_row
 
-    # Indicated Value by: Sales Comparison Approach
     w_sc = [w['text'] for w in words if 160 <= w['x0'] <= 270 and abs(w['top'] - y_sc_row) <= 10.0 and re.search(r'\d{3,}', w['text'])]
     v_sc = w_sc[0] if w_sc else ""
     if not v_sc:
@@ -4542,7 +4368,6 @@ def extract_page_2_sales_grid_and_reconciliation(page_p2, page_extra_comps=None,
     recon['Indicated Value by: Sales Comparison Approach $'] = v_sc_clean or v_sc
     recon['Indicated Value by: Sales Comparison Approach'] = v_sc_clean or v_sc
 
-    # Cost Approach Indicated Value
     w_ca = [w['text'] for w in words if 330 <= w['x0'] <= 430 and abs(w['top'] - y_cost_row) <= 10.0 and re.search(r'\d{3,}', w['text'])]
     v_cost = w_ca[0] if w_ca else ""
     if not v_cost:
@@ -4553,7 +4378,6 @@ def extract_page_2_sales_grid_and_reconciliation(page_p2, page_extra_comps=None,
     recon['Cost Approach (if developed) $'] = v_cost_clean or v_cost
     recon['Cost Approach'] = v_cost_clean or v_cost
 
-    # Income Approach Indicated Value
     w_inc_lbl = [w for w in words if 'income' in w['text'].lower() and 600 <= w['top'] <= 880 and 400 <= w['x0'] <= 500]
     y_inc_row = w_inc_lbl[0]['top'] if w_inc_lbl else y_sc_row
     w_ia = [w['text'] for w in words if 500 <= w['x0'] <= 585 and abs(w['top'] - y_inc_row) <= 10.0 and re.search(r'\d{3,}', w['text'])]
@@ -4566,7 +4390,6 @@ def extract_page_2_sales_grid_and_reconciliation(page_p2, page_extra_comps=None,
     recon['Income Approach (if developed)'] = v_inc_clean or v_inc
     recon['Income Approach (if developed) $ Comment'] = ""
 
-    # As is / conditions
     recon_box_text = get_cell(60, y_ind + 35, 565, y_ind + 75)
     recon_choice = ""
     if is_box_checked(60, y_ind + 35, 90, y_ind + 55, "as is") or ("[x] \"as is\"" in recon_box_text.lower() or "x \"as is\"" in recon_box_text.lower() or "[x] as is" in recon_box_text.lower() or "☒" in recon_box_text):
@@ -4583,11 +4406,9 @@ def extract_page_2_sales_grid_and_reconciliation(page_p2, page_extra_comps=None,
         recon_choice = ""
     recon['This appraisal is made "as is", subject to completion per plans and specifications on the basis of a hypothetical condition that the improvements have been completed, subject to the following repairs or alterations on the basis of a hypothetical condition that the repairs or alterations have been completed, or subject to the following required inspection based on the extraordinary assumption that the condition or deficiency does not require alteration or repair:'] = recon_choice
 
-    # Market Value Opinion & As-of Date
     y_op_words = [w for w in words if 'opinion' in w['text'].lower() and w['top'] > y_ind + 30.0]
     y_op = y_op_words[0]['top'] if y_op_words else (y_ind + 90.0)
 
-    # Conditions / Subject To Comment extraction
     y_base_words = [w for w in words if 'based' in w['text'].lower() and (y_ind + 30.0) < w['top'] <= (y_op + 5.0)]
     y_comment_limit = y_base_words[0]['top'] if y_base_words else (y_op - 8.0 if y_op else y_ind + 80.0)
 
@@ -4645,7 +4466,6 @@ def extract_cost_approach_section(page_p3, full_doc_text="", fitz_page=None):
         words = []
         txt = full_doc_text or ""
 
-    # Locate section headers / anchors dynamically
     y_cost_start = 35.0
     if fitz_page is not None:
         rects = fitz_page.search_for("COST APPROACH") or fitz_page.search_for("COST APPROACH TO VALUE")
@@ -4670,7 +4490,6 @@ def extract_cost_approach_section(page_p3, full_doc_text="", fitz_page=None):
         if inc_words:
             y_income_start = inc_words[0]['top']
 
-    # Locate row labels inside Cost Approach (y between y_cost_start and y_income_start)
     def find_label_y(kw_list, y_fallback, x_max=150.0):
         if fitz_page is not None:
             for kw in kw_list:
@@ -4692,7 +4511,6 @@ def extract_cost_approach_section(page_p3, full_doc_text="", fitz_page=None):
     y_comm_lbl = find_label_y(["Comments on Cost Approach", "Comments on", "Comments"], y_qual_lbl + 14.0)
     y_life_lbl = find_label_y(["Remaining Economic Life", "Economic Life", "Remaining"], y_income_start - 25.0, x_max=250.0)
 
-    # 1. Support for opinion of site value
     supp_words = [
         w['text'] for w in words
         if (y_supp_lbl + 5.0 <= w['top'] <= y_est_lbl - 2.0) and 25.0 <= w['x0'] <= 585.0
@@ -4709,7 +4527,6 @@ def extract_cost_approach_section(page_p3, full_doc_text="", fitz_page=None):
         if m_supp:
             supp_val = " ".join(m_supp.group(1).split()).strip()
 
-    # 2. Reproduction vs Replacement
     est_choice = ""
     repro_checked = False
     repl_checked = False
@@ -4787,7 +4604,6 @@ def extract_cost_approach_section(page_p3, full_doc_text="", fitz_page=None):
         elif "reproduction" not in cost_subtext.lower() and ("cost-new" in cost_subtext.lower() or "cost new" in cost_subtext.lower()):
             est_choice = "REPLACEMENT"
 
-    # 3. Source of cost data
     src_words = [
         w['text'] for w in words
         if abs(w['top'] - y_src_lbl) <= 7.0 and 75.0 <= w['x0'] <= 295.0
@@ -4799,7 +4615,6 @@ def extract_cost_approach_section(page_p3, full_doc_text="", fitz_page=None):
         if m_src:
             src_val = m_src.group(1).split("Dwelling")[0].split("=")[0].split("Quality")[0].strip()
 
-    # 4. Quality Rating & Effective Date
     eff_anchors = [w for w in words if 'effective' in w['text'].lower() and abs(w['top'] - y_qual_lbl) <= 8.0]
     x_eff_start = eff_anchors[0]['x0'] if eff_anchors else 170.0
     x_eff_end = (eff_anchors[0]['x1'] + 2.0) if eff_anchors else 240.0
@@ -4838,7 +4653,6 @@ def extract_cost_approach_section(page_p3, full_doc_text="", fitz_page=None):
         if m_comm:
             comm_val = " ".join(m_comm.group(1).split()).strip()
 
-    # 6. Remaining Economic Life
     life_words = [
         w['text'] for w in words
         if abs(w['top'] - y_life_lbl) <= 8.0 and 150.0 <= w['x0'] <= 295.0
@@ -4850,7 +4664,6 @@ def extract_cost_approach_section(page_p3, full_doc_text="", fitz_page=None):
         if m_life and m_life.group(1) not in ["1004", "70", "2005", "2006", "3", "6"]:
             life_val = f"{m_life.group(1)} Years"
 
-    # 7. Right Column Cost Calculation Lines
     def clean_num(val_str):
         if not val_str: return ""
         m = re.findall(r'[\d,]+(?:\.\d{2})?', str(val_str))
@@ -4878,7 +4691,6 @@ def extract_cost_approach_section(page_p3, full_doc_text="", fitz_page=None):
                 anchor_y = anchor_words[0]['top']
 
         if anchor_y is not None:
-            # 1. Primary: rightmost total amount (x0 >= 500.0) with tight y-tolerance (<= 4.5)
             val_words_right = [
                 w['text'] for w in words
                 if abs(w['top'] - anchor_y) <= 4.5 and w['x0'] >= 500.0
@@ -4888,7 +4700,6 @@ def extract_cost_approach_section(page_p3, full_doc_text="", fitz_page=None):
             if res_right:
                 return res_right
 
-            # 2. Secondary: numbers placed around x0 >= 440.0 with tight y-tolerance (<= 4.5)
             val_words = [
                 w['text'] for w in words
                 if abs(w['top'] - anchor_y) <= 4.5 and w['x0'] >= 440.0
@@ -4898,7 +4709,6 @@ def extract_cost_approach_section(page_p3, full_doc_text="", fitz_page=None):
             if res:
                 return res
 
-            # 3. Fallback: slightly wider y-tolerance (<= 5.5) strictly at x0 >= 500.0
             val_words_wide = [
                 w['text'] for w in words
                 if abs(w['top'] - anchor_y) <= 5.5 and w['x0'] >= 500.0
@@ -5073,7 +4883,6 @@ def extract_income_approach_section(page_p3, full_doc_text="", fitz_page=None):
     ind_inc_words = [w['text'] for w in words if abs(w['top'] - y_inc_row) <= 7.0 and 315.0 <= w['x0'] <= 585.0 and w['text'] not in ["=", "$", "Indicated", "Value", "by", "Income", "Approach"]]
     ind_inc_val = clean_num(" ".join(ind_inc_words))
 
-    # Safe Regex fallbacks restricted strictly to the Income Approach block
     inc_txt = ""
     if "INCOME APPROACH" in txt.upper():
         m_inc_block = re.search(r'INCOME\s+APPROACH\s+TO\s+VALUE.*?(?=PROJECT\s+INFORMATION|PUD\s+INFORMATION|COST\s+APPROACH|Page\s+3|\Z)', txt, re.DOTALL | re.IGNORECASE)
@@ -5090,12 +4899,10 @@ def extract_income_approach_section(page_p3, full_doc_text="", fitz_page=None):
         m_ind_inc = re.search(r'Indicated\s+Value\s+by\s+Income\s+Approach[^\$\n]*\$\s*([\d,]+)', inc_txt, re.IGNORECASE)
         if m_ind_inc: ind_inc_val = m_ind_inc.group(1)
 
-    # Mathematical calculation fallback if rent and grm are present
     if not ind_inc_val and rent_val and grm_val:
         try:
             r_num = float(re.sub(r'[^\d.]', '', rent_val))
             g_num = float(re.sub(r'[^\d.]', '', grm_val))
-            # pyrefly: ignore [unnecessary-type-conversion]
             calc_ind = int(round(r_num * g_num))
             ind_inc_val = f"{calc_ind:,}"
         except Exception:
@@ -5104,7 +4911,6 @@ def extract_income_approach_section(page_p3, full_doc_text="", fitz_page=None):
     w_sum_lbl = [w for w in words if 'summary' in w['text'].lower() and y_income_start <= w['top'] <= y_income_end]
     y_sum_start = w_sum_lbl[0]['top'] if w_sum_lbl else (y_inc_row + 10.0)
     
-    # Collect words between summary label and PUD header, stopping before any PUD questions
     sum_words = []
     pud_stop_words = {"project", "information", "puds", "pud", "homeowners", "association", "hoa", "developer", "builder"}
     for w in words:
@@ -5299,14 +5105,12 @@ def extract_certification_section(pdf_path, full_doc_text="", doc=None, pdf=None
             cert["Lender/Client Email Address"] = lc_email
             cert["LENDER/CLIENT Email Address"] = lc_email
 
-        # Extract Appraiser Fee across entire document / invoice
         fee_val = extract_appraiser_fee_from_doc(doc=doc, full_doc_text=full_doc_text)
         cert["Appraiser's Fee"] = fee_val
         cert["Appraiser Fee"] = fee_val
         amc_fee_val = extract_amc_fee_from_doc(doc=doc, full_doc_text=full_doc_text)
         cert["AMC Fee"] = amc_fee_val
 
-    # Extract E&O Insurance details (Policy Number, Policy Period From, Policy Period To, etc.)
     try:
         appr_name_hint = cert.get("APPRAISER Name") or cert.get("Appraiser Name") or cert.get("Name") or ""
         eo_details = extract_eo_insurance_from_doc(doc, use_ocr=True, appraiser_hint=appr_name_hint, pages_text=pages_text)
@@ -5335,7 +5139,6 @@ def extract_certification_section(pdf_path, full_doc_text="", doc=None, pdf=None
     except Exception as e:
         print(f"[pdf_extractor_offline] E&O extraction notice: {e}")
 
-    # Extract Invoice presence details (attached invoice copy, invoice total, invoice page)
     try:
         inv_details = extract_invoice_info_from_doc(doc, full_doc_text=full_doc_text)
         cert["Invoice Attached"] = inv_details.get("Invoice Attached", "No")
@@ -5355,15 +5158,12 @@ def extract_invoice_copy_data(page, p_no: int) -> Dict[str, Any]:
     Extracts structured invoice copy data and high-res image from an invoice page.
     Works for TOTAL Form NIV5D, ACI, ClickFORMS, Bradford, SFREP, and scanned invoices.
     """
-    # 1. Render high-res image preview of the invoice page
     pix = page.get_pixmap(dpi=150)
     b64_img = base64.b64encode(pix.tobytes("jpeg")).decode("utf-8")
     base64_preview = f"data:image/jpeg;base64,{b64_img}"
 
-    # 2. Extract words
     words = page.get_text("words") or []
 
-    # Left header (Appraiser / Payee info) vs Right header (Invoice #, Dates)
     left_hdr_words = [w for w in words if w[0] < 310 and w[1] < 160]
     right_hdr_words = [w for w in words if w[0] >= 300 and w[1] < 160]
     body_words = [w for w in words if w[1] >= 150]
@@ -5422,8 +5222,7 @@ def extract_invoice_copy_data(page, p_no: int) -> Dict[str, Any]:
         "base64_preview": base64_preview
     }
 
-    # --- Header Parsing (Left: Appraiser/Payee, Right: Inv#/Date) ---
-    # Appraiser Name from FROM: line or top left header
+
     m_from = re.search(r'FROM\s*:\s*\n?\s*([^\n\r|]+)', full_visual_text, re.I)
     if m_from and m_from.group(1).strip() and not any(k in m_from.group(1).upper() for k in ["INVOICE", "FORM", "TELEPHONE", "FAX"]):
         inv_data["Appraiser / Payee"] = m_from.group(1).strip()
@@ -5434,7 +5233,6 @@ def extract_invoice_copy_data(page, p_no: int) -> Dict[str, Any]:
                 inv_data["Appraiser / Payee"] = l_s
                 break
 
-    # Payee Address
     street_line = ""
     csz_line = ""
     for l in left_hdr_lines:
@@ -5457,7 +5255,6 @@ def extract_invoice_copy_data(page, p_no: int) -> Dict[str, Any]:
             inv_data["Payee Phone"] = m_ph.group(0).strip()
             break
 
-    # Invoice Number from Right Header or Full Text
     for l in right_hdr_lines:
         m_num = re.search(r'(?:Client\s*File\s*#|Main\s*File\s*#|Internal\s*Order\s*#|Invoice\s*(?:#|No|Number))\s*[:\-]?\s*([0-9][A-Za-z0-9\-]+)', l, re.I)
         if m_num:
@@ -5476,7 +5273,6 @@ def extract_invoice_copy_data(page, p_no: int) -> Dict[str, Any]:
             if m_num2:
                 inv_data["Invoice Number"] = m_num2.group(1).strip()
 
-    # Invoice Date from Right Header or Full Text
     for l in right_hdr_lines:
         m_d = re.search(r'(?:Invoice\s*Date|Date\s*of\s*Invoice|Date)\s*[:\-]?\s*([0-9]{1,2}[/-][0-9]{1,2}[/-][0-9]{2,4})', l, re.I)
         if m_d:
@@ -5491,7 +5287,6 @@ def extract_invoice_copy_data(page, p_no: int) -> Dict[str, Any]:
             if m_d2:
                 inv_data["Invoice Date"] = m_d2.group(1).strip()
 
-    # Due Date - only extract if actually present in document
     m_due = re.search(r'(?:Due\s*Date|Payment\s*Due|Terms)\s*[:\-]\s*([^\n\r|]+)', full_visual_text, re.I)
     if m_due and m_due.group(1).strip():
         val = m_due.group(1).strip()
@@ -5504,7 +5299,6 @@ def extract_invoice_copy_data(page, p_no: int) -> Dict[str, Any]:
                 inv_data["Due Date"] = m_dl.group(1).strip()
                 break
 
-    # Amounts & Total Due
     m_tot = re.search(r'(?:TOTAL\s*DUE(?:\s*\$)?|AMOUNT\s*DUE(?:\s*\$)?|INVOICE\s*TOTAL(?:\s*\$)?|TOTAL\s*FEE(?:\s*\$)?)[^\n\r0-9]{0,20}\n?\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.\d{2})?|\d+(?:\.\d{2})?)', full_visual_text, re.I)
     if m_tot:
         amt_str = f"${m_tot.group(1).strip()}"
@@ -5519,17 +5313,14 @@ def extract_invoice_copy_data(page, p_no: int) -> Dict[str, Any]:
             inv_data["Total Fee"] = amt_str
             inv_data["Fee Amount"] = amt_str
 
-    # Amount Paid - only extract if document explicitly lists payment amount
     m_paid = re.search(r'(?:Amount\s*Paid|Paid\s*Amount|Payments?\s*(?:Amount)?|Check\s*Amount)[^\n\r0-9]{0,20}\n?\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.\d{2})?|\d+(?:\.\d{2})?)', full_visual_text, re.I)
     if m_paid:
         inv_data["Amount Paid"] = f"${m_paid.group(1).strip()}"
 
-    # Balance Due - only extract if document lists balance
     m_bal = re.search(r'(?:Balance\s*Due|Amount\s*Due|Remaining\s*Balance)[^\n\r0-9]{0,20}\n?\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.\d{2})?|\d+(?:\.\d{2})?)', full_visual_text, re.I)
     if m_bal:
         inv_data["Balance Due"] = f"${m_bal.group(1).strip()}"
 
-    # Payment Status - only if document states it or explicitly marked
     if re.search(r'\bPAID\s+IN\s+FULL\b|\bSTATUS\s*:\s*PAID\b|\bPAID\s*\(X\)', full_visual_text, re.I):
         inv_data["Payment Status"] = "Paid"
     elif re.search(r'\bSTATUS\s*:\s*UNPAID\b|\bUNPAID\b', full_visual_text, re.I):
@@ -5541,12 +5332,10 @@ def extract_invoice_copy_data(page, p_no: int) -> Dict[str, Any]:
     else:
         inv_data["Payment Status"] = ""
 
-    # Client Email
     m_email = re.search(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', full_visual_text)
     if m_email:
         inv_data["Client Email"] = m_email.group(0).strip()
 
-    # Client / Billed To from Client: or TO: block
     m_cli = re.search(r'(?:Client|Billed\s*To|Bill\s*To)\s*:\s*([^\n\r|]+)', full_visual_text, re.I)
     if m_cli and m_cli.group(1).strip():
         inv_data["Client / Billed To"] = m_cli.group(1).strip()
@@ -5555,22 +5344,18 @@ def extract_invoice_copy_data(page, p_no: int) -> Dict[str, Any]:
         if m_to and m_to.group(1).strip():
             inv_data["Client / Billed To"] = m_to.group(1).strip()
 
-    # Lender
     m_lend = re.search(r'Lender\s*:\s*([^\n\r|]+?)(?:\s+Client:|\s*$)', full_visual_text, re.I)
     if m_lend:
         inv_data["Lender"] = m_lend.group(1).strip()
 
-    # Borrower
     m_borr = re.search(r'(?:Purchaser/Borrower|Borrower|Purchaser)\s*:\s*\n?\s*([^\n\r|]+)', full_visual_text, re.I)
     if m_borr:
         inv_data["Borrower"] = m_borr.group(1).strip()
 
-    # Property Address
     m_paddr = re.search(r'Property\s*Address\s*:\s*([^\n\r|]+)', full_visual_text, re.I)
     if m_paddr:
         inv_data["Property Address"] = m_paddr.group(1).strip()
 
-    # City State Zip
     m_city = re.search(r'City\s*:\s*([A-Za-z\s]+?)(?:\s+County|\s+State|\s*$)', full_visual_text, re.I | re.M)
     m_state = re.search(r'State\s*:\s*([A-Z]{2})', full_visual_text, re.I)
     m_zip = re.search(r'Zip\s*:\s*(\d{5}(?:-\d{4})?)', full_visual_text, re.I)
@@ -5579,7 +5364,6 @@ def extract_invoice_copy_data(page, p_no: int) -> Dict[str, Any]:
         if inv_data["Property Address"] and inv_data["City State Zip"] not in inv_data["Property Address"]:
             inv_data["Property Address"] = f"{inv_data['Property Address']}, {inv_data['City State Zip']}"
 
-    # Service Description - from invoice line items table
     m_svc_hdr = re.search(r'(?:FEES\s+AMOUNT|ITEM\s+DESCRIPTION|SERVICE\s+DESCRIPTION|SERVICES\s+RENDERED)\s*\n+([^\n\r]+)', full_visual_text, re.I)
     if m_svc_hdr:
         inv_data["Service Description"] = m_svc_hdr.group(1).strip()
@@ -5590,7 +5374,6 @@ def extract_invoice_copy_data(page, p_no: int) -> Dict[str, Any]:
             if not any(h in line_str.upper() for h in ["TOTAL", "SUBTOTAL", "BALANCE", "AMOUNT DUE", "FEE AMOUNT", "PAID"]):
                 inv_data["Service Description"] = line_str
 
-    # Legal Description
     m_leg = re.search(r'Legal\s*Description\s*:\s*([^\n\r]+)', full_visual_text, re.I)
     if m_leg:
         inv_data["Legal Description"] = m_leg.group(1).strip()
@@ -5619,7 +5402,6 @@ def extract_invoice_info_from_doc(doc: Any, full_doc_text: str = "") -> Dict[str
             raw_t = page.get_text("text") or ""
             t_upper = raw_t.upper()
 
-            # Skip standard Form 1004 / 1025 / 2055 primary body pages 1-3
             is_primary_form = (
                 ("PAGE 1 OF 6" in t_upper or "PAGE 2 OF 6" in t_upper or "PAGE 3 OF 6" in t_upper)
                 or ("PAGE 1 OF 5" in t_upper or "PAGE 2 OF 5" in t_upper or "PAGE 3 OF 5" in t_upper)
@@ -5645,7 +5427,6 @@ def extract_invoice_info_from_doc(doc: Any, full_doc_text: str = "") -> Dict[str
 
     has_inv = (inv_page_idx is not None)
 
-    # Secondary check in full document text if standalone page not matched
     if not has_inv and full_doc_text:
         doc_u = full_doc_text.upper()
         if re.search(r'INVOICE\s*(?:COPY\s*)?ATTACHED|COPY\s*OF\s*INVOICE\s*ATTACHED|INVOICE\s*ATTACHED\s*TO\s*REPORT|INVOICE\s*IS\s*ATTACHED', doc_u):
@@ -5686,7 +5467,6 @@ def extract_market_conditions_section(pdf_path, full_doc_text="", doc=None, pdf=
         is_aci = len(stable_words) > 0 and stable_words[0]['x0'] < 490
 
         def check_mark(x0, y0, x1, y1):
-            # 1. Check vector drawings for checkmarks / cross lines
             for d in drawings:
                 r = d['rect']
                 if r.x0 >= x0 - 4 and r.x1 <= x1 + 4 and r.y0 >= y0 - 4 and r.y1 <= y1 + 4:
@@ -5700,7 +5480,6 @@ def extract_market_conditions_section(pdf_path, full_doc_text="", doc=None, pdf=
                             return True
                     if d.get('fill') is not None:
                         return True
-            # 2. Check text words
             for w in words:
                 if w['x0'] >= x0 - 3 and w['x1'] <= x1 + 3 and w['top'] >= y0 - 3 and w['bottom'] <= y1 + 5:
                     if w['text'] in ["8", "X", "x", "☒", "☑", "✓", "[X]"]:
@@ -5742,7 +5521,6 @@ def extract_market_conditions_section(pdf_path, full_doc_text="", doc=None, pdf=
         
         mc = {k: "" for k in MARKET_CONDITIONS_FIELDS}
         
-        # Row 1
         t1 = get_trend(y_r1, False)
         mc["Inventory Analysis Total # of Comparable Sales (Settled) (Prior 7-12 Months)"] = get_cell(195, 260, y_r1)
         mc["Inventory Analysis Total # of Comparable Sales (Settled) (Prior 4-6 Months)"] = get_cell(265, 335, y_r1)
@@ -5750,7 +5528,6 @@ def extract_market_conditions_section(pdf_path, full_doc_text="", doc=None, pdf=
         mc["Inventory Analysis Total # of Comparable Sales (Settled) (Overall Trend)"] = t1
         mc["Total # of Comparable Sales (Settled) (Overall Trend)"] = t1
         
-        # Row 2
         t2 = get_trend(y_r2, False)
         mc["Inventory Analysis Absorption Rate (Total Sales/Months) (Prior 7-12 Months)"] = get_cell(195, 260, y_r2)
         mc["Inventory Analysis Absorption Rate (Total Sales/Months) (Prior 4-6 Months)"] = get_cell(265, 335, y_r2)
@@ -5758,7 +5535,6 @@ def extract_market_conditions_section(pdf_path, full_doc_text="", doc=None, pdf=
         mc["Inventory Analysis Absorption Rate (Total Sales/Months) (Overall Trend)"] = t2
         mc["Absorption Rate (Total Sales/Months) (Overall Trend)"] = t2
         
-        # Row 3 (Inverted: Left=Declining, Center=Stable, Right=Increasing)
         t3 = get_trend(y_r3, True)
         mc["Inventory Analysis Total # of Comparable Active Listings (Prior 7-12 Months)"] = get_cell(195, 260, y_r3)
         mc["Inventory Analysis Total # of Comparable Active Listings (Prior 4-6 Months)"] = get_cell(265, 335, y_r3)
@@ -5766,7 +5542,6 @@ def extract_market_conditions_section(pdf_path, full_doc_text="", doc=None, pdf=
         mc["Inventory Analysis Total # of Comparable Active Listings (Overall Trend)"] = t3
         mc["Total # of Comparable Active Listings (Overall Trend)"] = t3
         
-        # Row 4 (Inverted: Left=Declining, Center=Stable, Right=Increasing)
         t4 = get_trend(y_r4, True)
         mc["Inventory Analysis Months of Housing Supply (Total Listings/Ab.Rate) (Prior 7-12 Months)"] = get_cell(195, 260, y_r4)
         mc["Inventory Analysis Months of Housing Supply (Total Listings/Ab.Rate) (Prior 4-6 Months)"] = get_cell(265, 335, y_r4)
@@ -5774,7 +5549,6 @@ def extract_market_conditions_section(pdf_path, full_doc_text="", doc=None, pdf=
         mc["Inventory Analysis Months of Housing Supply (Total Listings/Ab.Rate) (Overall Trend)"] = t4
         mc["Months of Housing Supply (Total Listings/Ab.Rate) (Overall Trend)"] = t4
         
-        # Row 5
         t5 = get_trend(y_r5, False)
         mc["Median Sale & List Price, DOM, Sale/List % Median Comparable Sale Price (Prior 7-12 Months)"] = get_cell(195, 260, y_r5)
         mc["Median Sale & List Price, DOM, Sale/List % Median Comparable Sale Price (Prior 4-6 Months)"] = get_cell(265, 335, y_r5)
@@ -5782,7 +5556,6 @@ def extract_market_conditions_section(pdf_path, full_doc_text="", doc=None, pdf=
         mc["Median Sale & List Price, DOM, Sale/List % Median Comparable Sale Price (Overall Trend)"] = t5
         mc["Median Comparable Sale Price (Overall Trend)"] = t5
         
-        # Row 6 (Inverted: Left=Declining, Center=Stable, Right=Increasing)
         t6 = get_trend(y_r6, True)
         mc["Median Sale & List Price, DOM, Sale/List % Median Comparable Sales Days on Market (Prior 7-12 Months)"] = get_cell(195, 260, y_r6)
         mc["Median Sale & List Price, DOM, Sale/List % Median Comparable Sales Days on Market (Prior 4-6 Months)"] = get_cell(265, 335, y_r6)
@@ -5790,7 +5563,6 @@ def extract_market_conditions_section(pdf_path, full_doc_text="", doc=None, pdf=
         mc["Median Sale & List Price, DOM, Sale/List % Median Comparable Sales Days on Market (Overall Trend)"] = t6
         mc["Median Comparable Sales Days on Market (Overall Trend)"] = t6
         
-        # Row 7
         t7 = get_trend(y_r7, False)
         mc["Median Sale & List Price, DOM, Sale/List % Median Comparable List Price (Prior 7-12 Months)"] = get_cell(195, 260, y_r7)
         mc["Median Sale & List Price, DOM, Sale/List % Median Comparable List Price (Prior 4-6 Months)"] = get_cell(265, 335, y_r7)
@@ -5798,7 +5570,6 @@ def extract_market_conditions_section(pdf_path, full_doc_text="", doc=None, pdf=
         mc["Median Sale & List Price, DOM, Sale/List % Median Comparable List Price (Overall Trend)"] = t7
         mc["Median Comparable List Price (Overall Trend)"] = t7
         
-        # Row 8 (Inverted: Left=Declining, Center=Stable, Right=Increasing)
         t8 = get_trend(y_r8, True)
         mc["Median Sale & List Price, DOM, Sale/List % Median Comparable Listings Days on Market (Prior 7-12 Months)"] = get_cell(195, 260, y_r8)
         mc["Median Sale & List Price, DOM, Sale/List % Median Comparable Listings Days on Market (Prior 4-6 Months)"] = get_cell(265, 335, y_r8)
@@ -8603,14 +8374,16 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
                 p1_full = p1_mf.get_text("text") if p1_mf else ""
                 p2_full = p2_mf.get_text("text") if p2_mf else ""
 
+                hud_plate_attached = "Yes" if hud_loc else ""
+                hud_label_attached = "Yes" if label_num else ""
                 manufactured_home_section = {
-                    "Is the HUD Data Plate/Compliance Certificate attached to the dwelling?": "Yes" if hud_loc or "Data Plate" in p1_full else "Yes",
-                    "HUD Data Plate Attached": "Yes" if hud_loc or "Data Plate" in p1_full else "Yes",
-                    "HUD Data Plate": "Yes" if hud_loc or "Data Plate" in p1_full else "Yes",
+                    "Is the HUD Data Plate/Compliance Certificate attached to the dwelling?": hud_plate_attached,
+                    "HUD Data Plate Attached": hud_plate_attached,
+                    "HUD Data Plate": hud_plate_attached,
                     "If Yes, identify the location. If No, provide the data source(s) for the HUD Data Plate/Compliance Certificate information.": hud_loc,
                     "HUD Data Plate Location": hud_loc,
-                    "Is a HUD Certification Label attached to the exterior of each section of the dwelling?": "Yes" if label_num else "Yes",
-                    "HUD Certification Label Attached": "Yes" if label_num else "Yes",
+                    "Is a HUD Certification Label attached to the exterior of each section of the dwelling?": hud_label_attached,
+                    "HUD Certification Label Attached": hud_label_attached,
                     "HUD Certification Label #(s)": label_num,
                     "HUD Certification Label": label_num,
                     "Manufacturer’s Serial #(s)/VIN #(s)": serial_vin,
@@ -8623,21 +8396,21 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
                     "Model Name": model_name,
                     "Date of Manufacture": mdate,
                     "Manufacture Date": mdate,
-                    "Do the Wind, Roof Load, and Thermal Zones meet the minimum HUD requirements for the location of the subject property?": "Yes",
-                    "Meets HUD Requirements For Location": "Yes",
-                    "# of Sections": "2",
-                    "Number of Sections": "2",
-                    "Section Count": "2",
-                    "Is the manufactured home attached to a permanent foundation system?": "Yes" if "permanent foundation" in p2_full.lower() else "Yes",
-                    "Is the manufactured home attached to a permanent foundation system? Yes No If No, describe the foundation sytem and the manner of attachment.": "Yes" if "permanent foundation" in p2_full.lower() else "Yes",
-                    "Permanent Foundation": "Yes" if "permanent foundation" in p2_full.lower() else "Yes",
-                    "Have the towing hitch, wheels, and axles been removed?": "Yes" if "wheels" in p2_full.lower() and "axles" in p2_full.lower() else "Yes",
-                    "Have the towing hitch, wheels, and axles been removed? Yes No If No, explain": "Yes" if "wheels" in p2_full.lower() and "axles" in p2_full.lower() else "Yes",
-                    "Wheels/Axles Removed": "Yes" if "wheels" in p2_full.lower() and "axles" in p2_full.lower() else "Yes",
-                    "Is the manufactured home permanently connected to a septic tank or sewage system and other utilities? Yes No If No, explain": "Yes",
-                    "Is the manufactured home permanently connected to a septic tank or sewage system and other utilities?": "Yes",
-                    "Does the dwelling have sufficient gross living area and room dimensions to be acceptable to the market? Yes No If No, explain": "Yes",
-                    "Does the dwelling have sufficient gross living area and room dimensions to be acceptable to the market?": "Yes",
+                    "Do the Wind, Roof Load, and Thermal Zones meet the minimum HUD requirements for the location of the subject property?": "",
+                    "Meets HUD Requirements For Location": "",
+                    "# of Sections": "",
+                    "Number of Sections": "",
+                    "Section Count": "",
+                    "Is the manufactured home attached to a permanent foundation system?": "",
+                    "Is the manufactured home attached to a permanent foundation system? Yes No If No, describe the foundation sytem and the manner of attachment.": "",
+                    "Permanent Foundation": "",
+                    "Have the towing hitch, wheels, and axles been removed?": "",
+                    "Have the towing hitch, wheels, and axles been removed? Yes No If No, explain": "",
+                    "Wheels/Axles Removed": "",
+                    "Is the manufactured home permanently connected to a septic tank or sewage system and other utilities? Yes No If No, explain": "",
+                    "Is the manufactured home permanently connected to a septic tank or sewage system and other utilities?": "",
+                    "Does the dwelling have sufficient gross living area and room dimensions to be acceptable to the market? Yes No If No, explain": "",
+                    "Does the dwelling have sufficient gross living area and room dimensions to be acceptable to the market?": "",
                     "Describe any additions or modifications (decks, rooms, remodeling, etc.)": porch_mod_desc,
                     "Describe any additions or modifications (decks, rooms, remodeling, etc.": porch_mod_desc,
                     "Additions/Modifications Description": porch_mod_desc,
@@ -8792,9 +8565,9 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
                         cost_1004c_clean = {
                             "Provide adequate information for the lender/client to replicate the below cost figures and calculations.": sum_cost_val,
                             "Support for the opinion of site value (summary of comparable land sales or other methods for estimating site value)": site_supp_val,
-                            "ESTIMATED COST NEW TYPE": "REPLACEMENT",
-                            "Estimated": "REPLACEMENT",
-                            "ESTIMATED/REPRODUCTION / REPLACEMENT COST NEW": "REPLACEMENT",
+                            "ESTIMATED COST NEW TYPE": "",
+                            "Estimated": "",
+                            "ESTIMATED/REPRODUCTION / REPLACEMENT COST NEW": "",
                             "Source of Cost Data": src_val,
                             "Source of cost data": src_val,
                             "Effective date of cost data": date_val,
@@ -8841,11 +8614,11 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
                             "Size Width ft:": nada_w_val,
                             "Size Length ft:": nada_l_val,
                             "Size:": f"{nada_w_val} ft. x {nada_l_val} ft." if (nada_w_val or nada_l_val) else "",
-                            "Gray pg.": "Unk",
-                            "White pg.": "Unk",
-                            "Black SVS pg.": "Unk",
-                            "15 years and older Conversion Chart pg.": "Unk",
-                            "Yellow pg.": "Unk",
+                            "Gray pg.": "",
+                            "White pg.": "",
+                            "Black SVS pg.": "",
+                            "15 years and older Conversion Chart pg.": "",
+                            "Yellow pg.": "",
                             "Sub-total:": subtot_val,
                             "Sub-total": subtot_val,
                             "Cost Multiplier (if applicable):": mult_val,

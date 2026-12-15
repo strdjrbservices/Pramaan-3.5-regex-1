@@ -272,11 +272,9 @@ const ECR = ({
     addSectionFields('Description of Improvements', ecrImprovementsFields, file1Data?.IMPROVEMENTS || file1Data, file2Data?.IMPROVEMENTS || file2Data);
     addSectionFields('Market Trends Analysis', ecrMarketTrendsFields, file1Data?.MARKET_TRENDS || file1Data, file2Data?.MARKET_TRENDS || file2Data);
 
-    // Sales Comparison Grid Analysis (Subject + Comparable Sales #1 to #6 + Narrative)
     const salesComp1 = file1Data?.SALES_COMPARISON || file1Data?.SALES_GRID || file1Data || {};
     const salesComp2 = file2Data?.SALES_COMPARISON || file2Data?.SALES_GRID || file2Data || {};
 
-    // 1. Subject Grid Attributes
     addSectionFields(
       'Sales Comparison - Subject',
       ecrSalesGridAttributes,
@@ -284,12 +282,11 @@ const ECR = ({
       salesComp2?.Subject || salesComp2 || {}
     );
 
-    // 2. Comparable Sales #1 to #6 Grid Attributes
     ecrComparableSalesList.forEach((compKey, idx) => {
       const comp1 = salesComp1?.[compKey] || {};
       const comp2 = salesComp2?.[compKey] || {};
       const hasData = Object.values(comp1).some((v) => v && String(v).trim() !== '') ||
-                      Object.values(comp2).some((v) => v && String(v).trim() !== '');
+        Object.values(comp2).some((v) => v && String(v).trim() !== '');
       if (idx < 3 || hasData) {
         addSectionFields(
           `Sales Comparison - Comparable Sale #${idx + 1}`,
@@ -300,7 +297,6 @@ const ECR = ({
       }
     });
 
-    // 3. Narrative & Comments
     addSectionFields(
       'Sales Comparison - Narrative & Comments',
       ecrSalesGridNarrativeFields,
@@ -339,7 +335,6 @@ const ECR = ({
   };
 
   const handleComparisonFieldChange = (section, field, fileType, newValue) => {
-    // 1. Handle Sales Grid Subject
     if (section === 'Sales Comparison - Subject') {
       if (fileType === 1) {
         setFile1Data((prev) => {
@@ -378,7 +373,6 @@ const ECR = ({
       return;
     }
 
-    // 2. Handle Sales Grid Comparable Sales #1 to #6
     const compMatch = section.match(/Sales Comparison - Comparable Sale #(\d+)/i);
     if (compMatch) {
       const compNum = compMatch[1];
@@ -420,7 +414,6 @@ const ECR = ({
       return;
     }
 
-    // 3. Handle Sales Comparison Narrative & Comments
     if (section === 'Sales Comparison - Narrative & Comments' || section === 'Sales Comparison Analysis') {
       if (fileType === 1) {
         setFile1Data((prev) => {
@@ -455,7 +448,6 @@ const ECR = ({
       return;
     }
 
-    // 4. Standard Form Sections
     const cat = sectionCategoryMap[section];
     if (fileType === 1) {
       setFile1Data((prev) => {

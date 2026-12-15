@@ -88,7 +88,6 @@ export const AsIsSalesComparisonSection = ({
 
   const reconCommentary = allData?.AS_IS_RECONCILIATION?.['Weighting of As-Is Comparables & Analysis Commentary'] || allData?.ARV_AS_IS?.as_is_recon_commentary;
 
-  // Determine active comp keys in the As-Is grid
   const compKeys = useMemo(() => {
     const rawKeys = Object.keys(asIsGrid).filter(k =>
       (k.startsWith('Comparable Sale ') || k.startsWith('COMPARABLE SALE #') || k.startsWith('Comparable #')) &&
@@ -118,12 +117,10 @@ export const AsIsSalesComparisonSection = ({
     if (asIsCompsList && asIsCompsList.length > 0) {
       return asIsCompsList.map((_, idx) => `Comparable Sale ${idx + 1}`);
     }
-    // Also check allData?.clean_data?.AS_IS_SALES_GRID
     const cleanKeys = Object.keys(allData?.clean_data?.AS_IS_SALES_GRID || {}).filter(k => /^Comparable Sale \d+$/i.test(k));
     if (cleanKeys.length > 0) {
       return cleanKeys.sort((a, b) => (parseInt(a.replace(/\D/g, ''), 10) || 0) - (parseInt(b.replace(/\D/g, ''), 10) || 0));
     }
-    // Fallback to active comps from main sales grid
     const mainComps = Object.keys(allData?.SALES_GRID || data?.SALES_GRID || {}).filter(k =>
       /^Comparable (?:Sale )?#?\d+$/i.test(k)
     );
@@ -189,7 +186,6 @@ export const AsIsSalesComparisonSection = ({
     if (compObj && compObj[fieldKey] !== undefined && compObj[fieldKey] !== null && String(compObj[fieldKey]).trim() !== '') {
       return compObj[fieldKey];
     }
-    // Specific adjustments for As-Is schedule if not set
     if (fieldKey === 'Incomplete Construction Adjustment' || fieldKey === 'As-Is Value Adjustment') {
       const sp = Number(String(compObj['Sale Price'] || '').replace(/[^0-9.-]+/g, ''));
       if (sp && sp > 0) {
@@ -238,14 +234,12 @@ export const AsIsSalesComparisonSection = ({
   };
 
   const getSubjectField = (row) => {
-    // 1. Direct value from subjectData
     if (row.subjectValueKey && subjectData[row.subjectValueKey] !== undefined && String(subjectData[row.subjectValueKey]).trim() !== '') {
       return subjectData[row.subjectValueKey];
     }
     if (subjectData[row.valueKey] !== undefined && String(subjectData[row.valueKey]).trim() !== '') {
       return subjectData[row.valueKey];
     }
-    // 2. Direct value from allData / data Subject
     const mainSubj = allData?.Subject || allData?.SUBJECT || data?.Subject || data?.SUBJECT || {};
     if (row.subjectValueKey && mainSubj[row.subjectValueKey] !== undefined && String(mainSubj[row.subjectValueKey]).trim() !== '') {
       return mainSubj[row.subjectValueKey];
@@ -308,7 +302,6 @@ export const AsIsSalesComparisonSection = ({
     : defaultAdditionalQuestions;
 
   const getAsIsAdditionalField = (fieldKey) => {
-    // 1. Check dedicated AS_IS_SALES_COMPARISON_ADDITIONAL
     const asIsAdditional = allData?.AS_IS_SALES_COMPARISON_ADDITIONAL || data?.AS_IS_SALES_COMPARISON_ADDITIONAL || {};
     if (asIsAdditional[fieldKey] !== undefined && String(asIsAdditional[fieldKey]).trim() !== '') {
       return asIsAdditional[fieldKey];
@@ -322,7 +315,6 @@ export const AsIsSalesComparisonSection = ({
       return asIsPSH[cleanKey];
     }
 
-    // 2. Specialized fallbacks for As-Is context
     if (fieldKey === 'Indicated Value by Sales Comparison Approach $') {
       return allData?.ARV_AS_IS?.as_is_value_formatted ||
         allData?.AS_IS_RECONCILIATION?.['Indicated Value by: As-Is Sales Comparison Approach $'] ||
@@ -512,7 +504,6 @@ export const AsIsSalesComparisonSection = ({
           </Paper>
         )}
 
-        {/* Sales or Transfer History Questions Table for As-Is Comparable Sales (matches primary grid structure) */}
         <Paper elevation={3} sx={{ mt: 3, mb: 1, borderRadius: 2, overflow: 'hidden' }}>
           <Box sx={{ bgcolor: 'info.main', color: 'white', px: 2, py: 1.5, position: 'sticky', top: 0, zIndex: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <Typography variant="subtitle1" fontWeight="bold">Sales or Transfer History</Typography>
@@ -572,7 +563,6 @@ export const AsIsSalesHistorySection = ({
       null;
   }, [allData, data]);
 
-  // If dual prior sale history is not present in this file, keep it completely hidden
   const hasAsIsPriorSales = Boolean(
     asIsPriorSales &&
     typeof asIsPriorSales === 'object' &&
@@ -611,7 +601,6 @@ export const AsIsSalesHistorySection = ({
       });
       return uniqueKeys.sort((a, b) => (parseInt(a.replace(/\D/g, ''), 10) || 0) - (parseInt(b.replace(/\D/g, ''), 10) || 0));
     }
-    // Fallback to active comps from As-Is sales grid or primary grid
     const asIsGridComps = Object.keys(allData?.AS_IS_SALES_GRID || allData?.clean_data?.AS_IS_SALES_GRID || {}).filter(k => /^Comparable Sale \d+$/i.test(k));
     if (asIsGridComps.length > 0) {
       return asIsGridComps.sort((a, b) => (parseInt(a.replace(/\D/g, ''), 10) || 0) - (parseInt(b.replace(/\D/g, ''), 10) || 0));
@@ -731,7 +720,6 @@ export const AsIsSalesHistorySection = ({
       </Box>
 
       <CardContent sx={{ p: 2 }}>
-        {/* Research Statements Banner */}
         <Box
           sx={{
             display: 'flex',
@@ -1004,7 +992,6 @@ export const ARVAsIsSummaryCard = ({ data, allData }) => {
       </Box>
 
       <CardContent sx={{ p: 3 }}>
-        {/* Dual Value Cards */}
         <Grid container spacing={2.5} sx={{ mb: 3 }}>
           <Grid item xs={12} sm={6} md={3}>
             <Paper
@@ -1110,7 +1097,6 @@ export const ARVAsIsSummaryCard = ({ data, allData }) => {
           </Grid>
         </Grid>
 
-        {/* Status Indicators Bar */}
         <Paper
           variant="outlined"
           sx={{
@@ -1195,7 +1181,6 @@ export const ARVAsIsSummaryCard = ({ data, allData }) => {
           </Box>
         </Paper>
 
-        {/* As-Is Comparables Table (if extracted) */}
         {comps.length > 0 && (
           <Box sx={{ mb: 3 }}>
             <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1, color: '#333' }}>
@@ -1224,7 +1209,6 @@ export const ARVAsIsSummaryCard = ({ data, allData }) => {
           </Box>
         )}
 
-        {/* Underwriting & Rule Validation Section */}
         {checks.length > 0 && (
           <Accordion
             expanded={expanded}
@@ -1417,10 +1401,8 @@ const Form1004SubjectToARV = ({
         revisionHandlers={revisionHandlers}
       />
 
-      {/* Dedicated ARV & As-Is Executive Review Section */}
       <ARVAsIsSummaryCard data={data} allData={allData} />
 
-      {/* Form 1004 Sections */}
       <SubjectInfoCard
         id="subject-info"
         title="Subject Information"
@@ -1544,7 +1526,6 @@ const Form1004SubjectToARV = ({
         revisionHandlers={revisionHandlers}
       />
 
-      {/* Primary Sales Comparison Grid (Subject-To ARV / Completed Comps) */}
       <SalesComparisonSection
         data={data}
         extractionAttempted={extractionAttempted}
@@ -1564,7 +1545,6 @@ const Form1004SubjectToARV = ({
         revisionHandlers={revisionHandlers}
       />
 
-      {/* Dedicated As-Is Comparable Sales Grid (Current Physical Condition) */}
       <AsIsSalesComparisonSection
         id="as-is-sales-comparison"
         data={data}
@@ -1576,7 +1556,6 @@ const Form1004SubjectToARV = ({
         salesComparisonAdditionalInfoFields={salesComparisonAdditionalInfoFields}
       />
 
-      {/* Conditionally rendered As-Is Prior Sale / Transfer History (Dual Record) */}
       <AsIsSalesHistorySection
         id="as-is-sales-history"
         data={data}
@@ -1587,7 +1566,6 @@ const Form1004SubjectToARV = ({
         setEditingField={setEditingField}
       />
 
-      {/* Dual RECONCILIATION Section 1: Primary Reconciliation (Subject-To ARV Completed Value) */}
       <GridInfoCard
         id="reconciliation-section"
         title="RECONCILIATION - Subject-To ARV (Completed Value)"
@@ -1608,7 +1586,6 @@ const Form1004SubjectToARV = ({
         revisionHandlers={revisionHandlers}
       />
 
-      {/* Dual RECONCILIATION Section 2: As-Is Reconciliation (Current Market Value) */}
       <GridInfoCard
         id="as-is-reconciliation-section"
         title="AS-IS RECONCILIATION (Current Physical Condition)"

@@ -72,16 +72,13 @@ def classify_reports_table_links(table_locator):
         href_lower = href.lower()
         text_lower = text.lower()
 
-        # Skip utility / action links
         if any(kw in href_lower or kw in text_lower for kw in [
             "optype=extractpdf", "extractpdf", "realview", "crosscheck", "generateapo", "javascript:"
         ]):
             continue
 
-        # Check XML link
         if "reporttype=xml" in href_lower or text_lower.endswith(".xml"):
             xml_links.append((link, text, href))
-        # Check PDF link
         elif text_lower.endswith(".pdf") or ("openreport.aspx" in href_lower and "reporttype=xml" not in href_lower):
             pdf_links.append((link, text, href))
 
@@ -150,7 +147,6 @@ def download_pdfs_for_order(page, appr_id, mode='full_file', download_pref='appr
                 xml_links, pdf_links = classify_reports_table_links(reports_table)
                 logger.info(f"Found {len(xml_links)} revised XML link(s) and {len(pdf_links)} revised PDF link(s) for {name_id}")
 
-                # 1. Download revised XML reports
                 for i, (link, text, href) in enumerate(xml_links):
                     if not revised_base_name:
                         revised_base_name = text.lower().replace('.pdf', '').replace('.xml', '').strip()
@@ -172,7 +168,6 @@ def download_pdfs_for_order(page, appr_id, mode='full_file', download_pref='appr
                         logger.info(f"Saved revised XML report: {dest}")
                         count += 1
 
-                # 2. Download revised PDF reports
                 for i, (link, text, href) in enumerate(pdf_links):
                     if not revised_base_name:
                         revised_base_name = text.lower().replace('.pdf', '').replace('.xml', '').strip()
@@ -197,7 +192,6 @@ def download_pdfs_for_order(page, appr_id, mode='full_file', download_pref='appr
             except Exception as e:
                 logger.warning(f"Failed to get revised report for {appr_id}: {e}")
 
-            # 3. Download old report from Other Supporting Documents (grdDocs)
             try:
                 other_docs_table = page.locator("#ctl00_cphBody_grdDocs, table:has(th:has-text('Document Type')):visible").first
                 links = other_docs_table.locator("a").filter(has_text=re.compile(r'\.(xml|pdf)$', re.IGNORECASE))

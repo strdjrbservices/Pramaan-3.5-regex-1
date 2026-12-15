@@ -106,10 +106,16 @@ def mongo_get_report_file(report_id, file_kind):
         return None
     file_bytes = b"".join(bytes(c.get("data", b"")) for c in chunks)
     first = chunks[0]
+    default_ct = {
+        "xml": "application/xml",
+        "pdf": "application/pdf",
+        "html": "text/html",
+        "engagement_letter": "application/pdf",
+    }.get(kind, "application/octet-stream")
     return {
         "file_bytes": file_bytes,
         "file_name": first.get("file_name") or (f"report.{kind}"),
-        "content_type": first.get("content_type") or ("application/xml" if kind == "xml" else "application/pdf"),
+        "content_type": first.get("content_type") or default_ct,
     }
 
 _reports_indexes_ensured = False
@@ -153,6 +159,12 @@ def mongo_save_report(
     has_pdf_file=False,
     xml_file_name=None,
     pdf_file_name=None,
+    html_data=None,
+    engagement_letter_data=None,
+    has_html_file=False,
+    has_engagement_letter_file=False,
+    html_file_name=None,
+    engagement_letter_file_name=None,
 ):
     """
     Saves an appraisal report document into MongoDB (including clean JSON, raw/OCR text,
@@ -192,6 +204,12 @@ def mongo_save_report(
         "has_pdf_file": bool(has_pdf_file),
         "xml_file_name": xml_file_name,
         "pdf_file_name": pdf_file_name,
+        "html_data": html_data,
+        "engagement_letter_data": engagement_letter_data,
+        "has_html_file": bool(has_html_file),
+        "has_engagement_letter_file": bool(has_engagement_letter_file),
+        "html_file_name": html_file_name,
+        "engagement_letter_file_name": engagement_letter_file_name,
         "status": status or "Completed",
         "created_at": now,
         "updated_at": now,
@@ -345,6 +363,12 @@ def mongo_get_report_by_id(report_id):
         "has_pdf_file": bool(doc.get("has_pdf_file")),
         "xml_file_name": doc.get("xml_file_name"),
         "pdf_file_name": doc.get("pdf_file_name"),
+        "html_data": doc.get("html_data"),
+        "engagement_letter_data": doc.get("engagement_letter_data"),
+        "has_html_file": bool(doc.get("has_html_file")),
+        "has_engagement_letter_file": bool(doc.get("has_engagement_letter_file")),
+        "html_file_name": doc.get("html_file_name"),
+        "engagement_letter_file_name": doc.get("engagement_letter_file_name"),
         "created_at": created_at_str,
         "status": doc.get("status", "Completed")
     }

@@ -4227,21 +4227,33 @@ def compare_documents_offline(
 # Mode 5: Contract & Engagement Letter Checks (100% Offline)
 # -------------------------------------------------------------------------
 
-def compare_contract_offline(main_report_path: str, contract_path: str) -> List[Dict[str, Any]]:
+def compare_contract_offline(main_report_path: str, contract_path: str, rep_fields: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     """
     Compares Contract Price and Contract Date between appraisal report and contract copy offline.
     Uses production-grade deterministic ContractPdfExtractor and appraisal source reconciliation.
     """
-    if compare_contract_to_report is not None:
+    if compare_contract_to_report is not None and main_report_path and os.path.exists(main_report_path):
         try:
             return compare_contract_to_report(main_report_path, contract_path)
         except Exception:
             pass
 
-    rep = extract_report_data_offline(main_report_path)
+    extracted_fields: Dict[str, Any] = {}
+    if main_report_path and os.path.exists(main_report_path):
+        rep = extract_report_data_offline(main_report_path)
+        if isinstance(rep.get("fields"), dict):
+            extracted_fields = rep.get("fields", {})
+
     contract_rep = extract_report_data_offline(contract_path)
 
-    rep_fields = rep.get("fields", {})
+    if not extracted_fields and isinstance(rep_fields, dict):
+        merged_rep_fields = rep_fields
+    elif isinstance(rep_fields, dict) and extracted_fields:
+        merged_rep_fields = {**rep_fields, **extracted_fields}
+    else:
+        merged_rep_fields = extracted_fields
+
+    rep_fields = merged_rep_fields
     contract_fields = contract_rep.get("fields", {})
 
     rep_price = _clean_numeric(_get_field_val(rep_fields, "CONTRACT", "Contract Price $") or _get_field_val(rep_fields, "CONTRACT", "Contract Price"))
@@ -4308,20 +4320,38 @@ def _is_valid_lender_name(cand: str) -> bool:
     return True
 
 
-def compare_engagement_letter_offline(main_report_path: str, letter_path: str) -> Dict[str, Any]:
+def compare_engagement_letter_offline(main_report_path: str, letter_path: str, rep_fields: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """
     Compares Property Address, Vendor's Fee, Lender Name, and Lender Address
     between main report (hybrid PDF or XML) and engagement letter (PDF/DOC) offline.
     """
-    rep = extract_report_data_offline(main_report_path)
-    rep_fields = rep.get("fields", {})
+    rep: Dict[str, Any] = {}
+    extracted_fields: Dict[str, Any] = {}
+    if main_report_path and os.path.exists(main_report_path):
+        rep = extract_report_data_offline(main_report_path)
+        if isinstance(rep.get("fields"), dict):
+            extracted_fields = rep.get("fields", {})
+
+    if not extracted_fields and isinstance(rep_fields, dict):
+        rep_fields = rep_fields
+    elif isinstance(rep_fields, dict) and extracted_fields:
+        rep_fields = {**rep_fields, **extracted_fields}
+    else:
+        rep_fields = extracted_fields
 
     # Support UAD 3.6 XML: lender fields are in ASSIGNMENT/CONTACT, not SUBJECT
-    subj_fields = rep_fields.get("SUBJECT", rep_fields.get("Subject", {}))
-    summary_fields = rep_fields.get("SUMMARY", rep_fields.get("Summary", {}))
-    assignment_fields = rep_fields.get("ASSIGNMENT", rep_fields.get("Assignment",
-                        rep_fields.get("CONTRACT", rep_fields.get("Contract", {}))))
-    contact_fields = rep_fields.get("CONTACT", rep_fields.get("Contact Information", {}))
+    subj_fields = rep_fields.get("SUBJECT") or rep_fields.get("Subject") or {}
+    summary_fields = rep_fields.get("SUMMARY") or rep_fields.get("Summary") or {}
+    assignment_fields = (
+        rep_fields.get("ASSIGNMENT")
+        or rep_fields.get("Assignment")
+        or rep_fields.get("CONTRACT")
+        or rep_fields.get("Contract")
+        or {}
+    )
+    contact_fields = rep_fields.get("CONTACT") or rep_fields.get("Contact Information") or {}
+    contract_fields = rep_fields.get("CONTRACT") or rep_fields.get("Contract") or {}
+    invoice_fields = rep_fields.get("INVOICE") or rep_fields.get("Invoice") or {}
 
     def _first_nonempty(*vals):
         for v in vals:
@@ -4360,9 +4390,9 @@ def compare_engagement_letter_offline(main_report_path: str, letter_path: str) -
         or subj_fields.get("Appraiser Fee")
         or subj_fields.get("Appraiser's Fee")
         or rep_fields.get("Appraiser Fee")
-        or rep_fields.get("CONTRACT", {}).get("Fee")
-        or rep_fields.get("INVOICE", {}).get("Fee Amount")
-        or rep_fields.get("INVOICE", {}).get("Invoice Amount")
+        or (contract_fields.get("Fee") if isinstance(contract_fields, dict) else None)
+        or (invoice_fields.get("Fee Amount") if isinstance(invoice_fields, dict) else None)
+        or (invoice_fields.get("Invoice Amount") if isinstance(invoice_fields, dict) else None)
     )
     if rep_fee is None:
         fee_patterns = [

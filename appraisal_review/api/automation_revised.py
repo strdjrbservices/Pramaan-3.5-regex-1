@@ -81,7 +81,6 @@ async def process_revised_file_review(
         await check_pause_state()
         await page.wait_for_load_state("networkidle")
 
-        # Check if already on Revised File Review page
         is_on_revised = False
         try:
             if await page.query_selector("xpath=//h1[contains(text(), 'REVISED FILE REVIEW')]") or "/compare" in page.url:
@@ -93,7 +92,6 @@ async def process_revised_file_review(
             logger.info('Waiting for and clicking "Revised File Review"...')
             clicked = False
 
-            # 1. First attempt: JS document.querySelector
             try:
                 js_clicked = await page.evaluate(f'''() => {{
                     const el = document.querySelector("{REVISED_FILE_REVIEW_CSS_SELECTOR}");
@@ -109,7 +107,6 @@ async def process_revised_file_review(
             except Exception as e:
                 logger.debug(f"document.querySelector click failed: {e}")
 
-            # 2. Second attempt: XPath //p[normalize-space()='Revised File Review']
             if not clicked:
                 try:
                     p_el = await page.wait_for_selector("xpath=//p[normalize-space()='Revised File Review']", timeout=4000)
@@ -121,7 +118,6 @@ async def process_revised_file_review(
                 except Exception as e:
                     logger.debug(f"//p selector click failed: {e}")
 
-            # 3. Third attempt: REVISED_FILE_REVIEW_BUTTON_SELECTOR
             if not clicked:
                 try:
                     await wait_and_click(page, REVISED_FILE_REVIEW_BUTTON_SELECTOR, "Revised File Review", retries=1)
@@ -129,7 +125,7 @@ async def process_revised_file_review(
                 except Exception as e:
                     logger.warning(f"REVISED_FILE_REVIEW_BUTTON_SELECTOR failed: {e}")
 
-            # Verify navigation to Revised File Review page
+
             try:
                 await page.wait_for_selector("xpath=//h1[contains(text(), 'REVISED FILE REVIEW')]", timeout=8000)
                 logger.info("Revised File Review page heading verified.")

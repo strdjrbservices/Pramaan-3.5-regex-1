@@ -3252,7 +3252,12 @@ function Subject({ defaultFormType }) {
     setContractCompareResult(null);
 
     const formData = new FormData();
-    formData.append('main_report_file', reportFile);
+    if (reportFile instanceof File) {
+      formData.append('main_report_file', reportFile);
+    }
+    if (data && Object.keys(data).length > 0) {
+      formData.append('report_data', JSON.stringify(data));
+    }
     formData.append('contract_copy_file', targetContract);
 
     try {
@@ -3291,7 +3296,12 @@ function Subject({ defaultFormType }) {
     setEngagementLetterCompareResult(null);
 
     const formData = new FormData();
-    formData.append('main_report_file', reportFile);
+    if (reportFile instanceof File) {
+      formData.append('main_report_file', reportFile);
+    }
+    if (data && Object.keys(data).length > 0) {
+      formData.append('report_data', JSON.stringify(data));
+    }
     formData.append('engagement_letter_file', targetLetter);
 
     try {
@@ -6823,6 +6833,20 @@ function Subject({ defaultFormType }) {
       }
       if (xmlFile && xmlFile instanceof File) {
         formData.append('xml_file', xmlFile);
+      }
+      if (htmlFile && htmlFile instanceof File) {
+        formData.append('html_file', htmlFile);
+      }
+      if (engagementLetterFile && engagementLetterFile instanceof File) {
+        formData.append('engagement_letter_file', engagementLetterFile);
+      }
+      const htmlExtractedPayload = data?.HTML || data?.html_data || (comparisonData && !comparisonData.Subject && !comparisonData.SUBJECT && Object.keys(comparisonData).length > 0 ? comparisonData : null);
+      if (htmlExtractedPayload) {
+        formData.append('html_data', JSON.stringify(htmlExtractedPayload));
+      }
+      const engagementPayload = engagementLetterCompareResult || data?.['Engagement Letter'] || data?.engagement_letter_data || null;
+      if (engagementPayload) {
+        formData.append('engagement_letter_data', JSON.stringify(engagementPayload));
       }
 
       const response = await fetch(`${API_BASE_URL}/api/save-report/`, {

@@ -136,8 +136,43 @@ def _extract_full_text_with_pages(pdf_path: str) -> list[Dict[str, Any]]:
     return pages_text
 
 
+def _extract_whole_sentence(text: str, start_idx: int, end_idx: int) -> str:
+    """Expands a match span to the enclosing sentence/line boundaries without mid-word truncation."""
+    if not text:
+        return ""
+    n = len(text)
+    # Walk backward to sentence/line start (newline, or period/!/? followed by whitespace, not inside decimals like 4000.1)
+    s = start_idx
+    while s > 0:
+        ch = text[s - 1]
+        if ch in "\n\r":
+            break
+        if ch in "!?" and (s >= n or text[s].isspace()):
+            break
+        if ch == "." and (s >= n or text[s].isspace()) and not (s >= 2 and text[s - 2].isdigit() and s < n and text[s].isdigit()):
+            break
+        s -= 1
+
+    # Walk forward to sentence/line end
+    e = end_idx
+    while e < n:
+        ch = text[e]
+        if ch in "\n\r":
+            break
+        if ch in "!?":
+            e += 1
+            break
+        if ch == "." and not (e > 0 and text[e - 1].isdigit() and e + 1 < n and text[e + 1].isdigit()):
+            if e + 1 >= n or text[e + 1].isspace():
+                e += 1
+                break
+        e += 1
+
+    return re.sub(r"\s+", " ", text[s:e]).strip()
+
+
 def _find_keyword_in_pages(pages_text, patterns):
-    """Searches for regex patterns across pages and returns matching page and snippet or matched group."""
+    """Searches for regex patterns across pages and returns matching page and full comment or matched group."""
     if isinstance(patterns, str):
         patterns = [patterns]
     for page in pages_text:
@@ -147,9 +182,7 @@ def _find_keyword_in_pages(pages_text, patterns):
             if match:
                 if match.groups() and match.group(1):
                     return page["page_no"], match.group(1).strip()
-                start = max(0, match.start() - 20)
-                end = min(len(text), match.end() + 40)
-                snippet = text[start:end].replace("\n", " ").strip()
+                snippet = _extract_whole_sentence(text, match.start(), match.end())
                 return page["page_no"], snippet
     return None, None
 
@@ -8123,15 +8156,18 @@ def evaluate_fha_requirements(pdf_path: str, extracted_data: Optional[Dict[str, 
     """Evaluates the 9 core FHA-specific appraisal requirements offline using 100% pure regex and parsed data."""
     data = _normalize_extracted_data(pdf_path, extracted_data)
     pages_text = _extract_full_text_with_pages(pdf_path)
+    norm_pages_text = [{"page_no": p["page_no"], "text": re.sub(r"\s+", " ", p["text"])} for p in pages_text]
     full_text = "\n".join([p["text"] for p in pages_text])
 
     details = []
 
     # 1. FHA Case Number
     fha_case_val = (
-        _get_field_val(data, "Subject", "FHA Case #") or 
+        _get_field_val(data, "Subject", "FHA Case #") or
         _get_field_val(data, "Subject", "FHA Case No.") or
         _get_field_val(data, "Subject", "FHA Case Number") or
+        _get_field_val(data, "Subject", "FHA/VA Case #") or
+        _get_field_val(data, "Subject", "FHA/VA Case No.") or
         data.get("FHA Case No.") or
         data.get("FHA Case #") or
         data.get("FHA Case Number") or
@@ -8143,10 +8179,10 @@ def evaluate_fha_requirements(pdf_path: str, extracted_data: Optional[Dict[str, 
 
     fha_case_page = None
     if not fha_case_val or fha_case_val in ["000-0000000", "N/A", "NA", "None"]:
-        fha_case_page, fha_case_snip = _find_keyword_in_pages(pages_text, [
-            r"\bFHA\s+Case\s+(?:Number|No\.?|#)?\s*[:\-]?\s*([0-9]{3}[-\s][0-9]{7}(?:[-\s][0-9]{1,4})?)\b",
-            r"\bCase\s*#?\s*[:\-]?\s*([0-9]{3}-[0-9]{7})\b",
-            r"\bFHA\s+Case\s+(?:Number|No\.?|#)?\s*[:\-]?\s*([0-9A-Z\-]{9,15})\b"
+        fha_case_page, fha_case_snip = _find_keyword_in_pages(norm_pages_text, [
+            r"\bFHA(?:/VA)?\s+Case\s*(?:Number|No\.?|#)?\s*[:\-]?\s*([0-9]{3}[-\s][0-9]{7}(?:[-\s][0-9]{1,4})?)\b",
+            r"\bCase\s*(?:Number|No\.?|#)\s*[:\-]?\s*([0-9]{3}-[0-9]{7}(?:-[0-9]{1,4})?)\b",
+            r"\bFHA(?:/VA)?\s+Case\s*(?:Number|No\.?|#)?\s*[:\-]?\s*((?=[0-9A-Z\-]*\d)[0-9A-Z\-]{9,15})\b"
         ])
         if fha_case_snip and fha_case_snip not in ["000-0000000", "N/A", "NA"]:
             fha_case_val = fha_case_snip
@@ -8167,13 +8203,22 @@ def evaluate_fha_requirements(pdf_path: str, extracted_data: Optional[Dict[str, 
         })
 
     # 2. FHA as Intended User
-    intended_user_page, intended_user_snip = _find_keyword_in_pages(pages_text, [
-        r"\b(?:FHA|Federal\s+Housing\s+Administration|HUD)\b[^\n\r.?!;]{0,120}\b(?:intended\s+user|additional\s+intended\s+user)\b",
-        r"\b(?:intended\s+user|additional\s+intended\s+user)[^\n\r.?!;]{0,120}\b(?:FHA|Federal\s+Housing\s+Administration|HUD)\b",
-        r"\bintended\s+users?\s*(?:are|is|include|including)[^\n\r;]{0,150}\b(?:FHA|HUD|Federal\s+Housing\s+Administration)\b",
-        r"\bintended\s+user[^\n\r]{0,80}\bFHA/HUD\b",
-        r"\bHUD/FHA\s+is\s+an\s+intended\s+user\b"
+    intended_user_field = str(
+        _get_field_val(data, "Subject", "Intended User") or
+        _get_field_val(data, "USPAP_IDENTIFICATION", "Intended User") or
+        _get_field_val(data, "Certification", "Intended User") or
+        ""
+    ).strip()
+    intended_user_page, intended_user_snip = _find_keyword_in_pages(norm_pages_text, [
+        r"\b(?:FHA|Federal\s+Housing\s+Administration|HUD(?:/FHA)?)\b[^.?!;]{0,160}\b(?:intended\s+user|additional\s+intended\s+user)\b",
+        r"\b(?:intended\s+user|additional\s+intended\s+user)[^.?!;]{0,160}\b(?:FHA|Federal\s+Housing\s+Administration|HUD(?:/FHA)?)\b",
+        r"\bintended\s+users?\s*(?:are|is|include|including|:)[^;]{0,180}\b(?:FHA|HUD|Federal\s+Housing\s+Administration)\b",
+        r"\b(?:HUD/FHA|FHA/HUD|FHA|HUD|Federal\s+Housing\s+Administration)\s+is\s+(?:an\s+)?additional\s+(?:intended\s+)?user\b",
+        r"\b(?:HUD/FHA|FHA/HUD|FHA|HUD)\b[^.?!;]{0,160}\b(?:additional\s+user|intended\s+use\s+of\s+(?:the|this)\s+appraisal)\b"
     ])
+    if not intended_user_page and intended_user_field and re.search(r"\b(?:FHA|HUD|Federal\s+Housing\s+Administration)\b", intended_user_field, re.I):
+        intended_user_page = 1
+        intended_user_snip = intended_user_field
     if intended_user_page:
         details.append({
             "requirement": "FHA as Intended User",
@@ -8181,22 +8226,32 @@ def evaluate_fha_requirements(pdf_path: str, extracted_data: Optional[Dict[str, 
             "value_or_comment": f"FHA verified as intended user on Page {intended_user_page}: '{intended_user_snip}'."
         })
     else:
-        details.append({
-            "requirement": "FHA as Intended User",
-            "status": "Not Fulfilled",
-            "value_or_comment": "Per FHA guidelines, a statement identifying FHA/HUD as an additional intended user is required. Statement not found in Intended Use or Addenda."
-        })
+        gen_iu_page, gen_iu_snip = _find_keyword_in_pages(norm_pages_text, [
+            r"\b(?:The\s+)?Intended\s+User(?:\s+of\s+this\s+appraisal\s+report)?\s+(?:is|are)\b[^.?!]{0,160}",
+            r"\bNo\s+additional\s+Intended\s+Users?\s+(?:are|is)\s+identified\b[^.?!]{0,80}"
+        ])
+        if gen_iu_page:
+            details.append({
+                "requirement": "FHA as Intended User",
+                "status": "Not Fulfilled",
+                "value_or_comment": f"Per FHA guidelines, a statement identifying FHA/HUD as an additional intended user is required. Found on Page {gen_iu_page} ('{gen_iu_snip}'), which does not identify FHA/HUD."
+            })
+        else:
+            details.append({
+                "requirement": "FHA as Intended User",
+                "status": "Not Fulfilled",
+                "value_or_comment": "Per FHA guidelines, a statement identifying FHA/HUD as an additional intended user is required. Statement not found in Intended Use or Addenda."
+            })
 
     # 3. HUD Handbook 4000.1 Compliance
-    hud_page, hud_snip = _find_keyword_in_pages(pages_text, [
-        r"\b(?:HUD\s+(?:Handbook\s+)?4000\.1|Handbook\s+4000\.1|4000\.1)\b[^\n\r.?!;]{0,120}\b(?:meets|compliance|complies|guidelines|standards|minimum\s+property\s+requirements|MPR|MPS)\b",
-        r"\b(?:meets|complies\s+with|in\s+compliance\s+with)\s+(?:all\s+)?(?:applicable\s+)?(?:HUD|FHA|Handbook\s+4000\.1|4000\.1)\b",
-        r"\bHUD\s+(?:Handbook\s+)?4000\.1\b",
+    hud_page, hud_snip = _find_keyword_in_pages(norm_pages_text, [
+        r"\b(?:HUD|FHA|HUD/FHA|SF)?\s*(?:Handbook\s+)?4000\.1\b[^.?!;]{0,140}\b(?:meets|meet|compliance|complies|comply|guidelines|standards|minimum\s+property\s+requirements|MPR|MPS)\b",
+        r"\b(?:meets|meet|complies\s+with|in\s+compliance\s+with|conforms\s+to)\s+(?:all\s+)?(?:applicable\s+)?(?:HUD|FHA|HUD/FHA|Handbook\s+4000\.1|4000\.1)\b",
+        r"\b(?:HUD|FHA|HUD/FHA)\s+(?:Handbook\s+)?4000\.1\b",
         r"\bHandbook\s+4000\.1\b",
-        r"\bHUD\s+4000\.1\b",
-        r"\bMinimum\s+Property\s+Requirements\s*\(MPR\)\b",
-        r"\bmeets\s+FHA/HUD\s+guidelines\b",
-        r"\bmeets\s+HUD\s+guidelines\b"
+        r"\bSingle\s+Family\s+Housing\s+Policy\s+Handbook\b",
+        r"\bMinimum\s+Property\s+(?:Requirements|Standards)(?:\s*\((?:MPR|MPS)\))?\b",
+        r"\bmeets\s+(?:all\s+)?(?:FHA/HUD|HUD/FHA|HUD|FHA)\s+(?:MPR|MPS|guidelines|requirements)\b"
     ])
     if hud_page:
         details.append({
@@ -8212,20 +8267,20 @@ def evaluate_fha_requirements(pdf_path: str, extracted_data: Optional[Dict[str, 
         })
 
     # 4. Attic/Crawl Space Inspection
-    attic_page, attic_snip = _find_keyword_in_pages(pages_text, [
-        r"\b(?:attic|crawl\s*space|scuttle)\b[^\n\r.?!;]{0,120}\b(?:head\s+and\s+shoulders|inspected|observed|entered|viewed|visual\s+inspection)\b",
-        r"\b(?:head\s+and\s+shoulders|inspected|observed|entered|viewed)\b[^\n\r.?!;]{0,120}\b(?:attic|crawl\s*space|scuttle)\b",
+    attic_page, attic_snip = _find_keyword_in_pages(norm_pages_text, [
+        r"\b(?:attic|crawl\s*space|scuttle)\b[^.?!;]{0,150}\b(?:head\s+(?:and|&)\s+shoulders|inspected|observed|entered|viewed|visual(?:ly)?\s+inspection)\b",
+        r"\b(?:head\s+(?:and|&)\s+shoulders|inspected|observed|entered|viewed)\b[^.?!;]{0,150}\b(?:attic|crawl\s*space|scuttle)\b",
         r"\bhead\s+(?:and|&)\s+shoulders\s+(?:inspection|observation|view)\b",
-        r"\b(?:attic|crawl\s*space)\s+was\s+(?:visually\s+)?inspected\b",
-        r"\binspected\s+the\s+attic\b",
-        r"\binspected\s+the\s+crawl\s*space\b",
-        r"\b(?:no\s+access|inaccessible|unable\s+to\s+access|not\s+accessible|no\s+attic|no\s+crawl\s*space)\b[^\n\r.?!;]{0,80}\b(?:attic|crawl\s*space)?"
+        r"\b(?:attic|crawl\s*space)\s+(?:was|were)\s+(?:visually\s+)?(?:inspected|viewed|observed)\b",
+        r"\binspected\s+the\s+(?:attic|crawl\s*space)\b",
+        r"\b(?:no\s+access|inaccessible|unable\s+to\s+access|not\s+accessible|no\s+attic|no\s+crawl\s*space)\b[^.?!;]{0,80}\b(?:attic|crawl\s*space)?"
     ])
 
     attic_type = str(_get_field_val(data, "Improvements", "Attic") or "").lower()
     foundation_crawl = str(_get_field_val(data, "Improvements", "Crawl Space") or "").lower()
-    is_none_attic = "none" in attic_type
-    is_no_crawl = "none" in foundation_crawl or "slab" in str(_get_field_val(data, "Improvements", "Foundation") or "").lower()
+    foundation_str = str(_get_field_val(data, "Improvements", "Foundation") or "").lower()
+    is_none_attic = any(k in attic_type for k in ["none", "n/a", "no attic"])
+    is_no_crawl = any(k in foundation_crawl for k in ["none", "n/a"]) or "slab" in foundation_str
 
     if attic_page:
         details.append({
@@ -8248,18 +8303,42 @@ def evaluate_fha_requirements(pdf_path: str, extracted_data: Optional[Dict[str, 
 
     # 5. Amenities on Sketch
     amenity_str = str(_get_field_val(data, "Improvements", "Patio/Deck") or _get_field_val(data, "Subject", "Patio/Deck") or "").lower()
-    sketch_pages = [p for p in pages_text if any(sk in p["text"].upper() for sk in ["BUILDING SKETCH", "SKETCH ADDENDUM", "FLOOR PLAN", "INSTAPLAN"])]
-    sketch_text = "\n".join([p["text"].upper() for p in sketch_pages])
+    sketch_pages = [p for p in pages_text if any(sk in p["text"].upper() for sk in ["BUILDING SKETCH", "SKETCH ADDENDUM", "FLOOR PLAN", "INSTAPLAN", "AREA CALCULATIONS"])]
+    sketch_text_parts = [p["text"].upper() for p in sketch_pages]
 
     photos = data.get("EXTRACTED_PHOTOS", [])
-    sketch_in_photos = any(any(sk in str(ph.get("caption", "")).upper() for sk in ["SKETCH", "FLOOR PLAN"]) for ph in photos)
+    sketch_in_photos = False
+    for ph in photos:
+        cap_up = str(ph.get("caption", "")).upper()
+        cat_up = str(ph.get("category", "")).upper()
+        if any(sk in cap_up or sk in cat_up for sk in ["SKETCH", "FLOOR PLAN"]):
+            sketch_in_photos = True
+            for lbl in (ph.get("room_labels") or []):
+                sketch_text_parts.append(str(lbl).upper())
+            for ar in (ph.get("areas") or []):
+                if isinstance(ar, dict) and ar.get("name"):
+                    sketch_text_parts.append(str(ar["name"]).upper())
+            if ph.get("raw_text"):
+                sketch_text_parts.append(str(ph["raw_text"]).upper())
+
+    for sk in (data.get("sketches") or data.get("MAP_EXHIBITS_ANALYSIS", {}).get("sketches") or []):
+        sketch_in_photos = True
+        for lbl in (sk.get("room_labels") or []):
+            sketch_text_parts.append(str(lbl).upper())
+        for ar in (sk.get("areas") or []):
+            if isinstance(ar, dict) and ar.get("name"):
+                sketch_text_parts.append(str(ar["name"]).upper())
+        if sk.get("raw_text"):
+            sketch_text_parts.append(str(sk["raw_text"]).upper())
+
+    sketch_text = "\n".join(sketch_text_parts)
 
     depicted_amenities = []
     missing_amenities = []
     checked_amenities = ["deck", "patio", "porch"]
 
     for am in checked_amenities:
-        if am in amenity_str:
+        if re.search(rf"\b{am}\b", amenity_str) and not re.search(rf"\bno\s+{am}\b", amenity_str):
             if am.upper() in sketch_text:
                 depicted_amenities.append(am.title())
             else:
@@ -8296,24 +8375,26 @@ def evaluate_fha_requirements(pdf_path: str, extracted_data: Optional[Dict[str, 
 
     is_well = "well" in water_val or "private" in water_val
     is_septic = "septic" in sewer_val or "private" in sewer_val
+    is_public_water = "public" in water_val and not is_well
+    is_public_sewer = "public" in sewer_val and not is_septic
 
-    if not is_well and not is_septic:
-        ws_page, ws_snip = _find_keyword_in_pages(pages_text, [
+    if not is_well and not is_septic and not (is_public_water and is_public_sewer):
+        ws_page, ws_snip = _find_keyword_in_pages(norm_pages_text, [
             r"\b(?:private\s+well|well\s+water)\b",
             r"\b(?:private\s+septic|septic\s+system|septic\s+tank)\b"
         ])
         if ws_page:
-            if "well" in (ws_snip or "").lower():
+            if not is_public_water and "well" in (ws_snip or "").lower():
                 is_well = True
-            if "septic" in (ws_snip or "").lower():
+            if not is_public_sewer and "septic" in (ws_snip or "").lower():
                 is_septic = True
 
     if is_well or is_septic:
-        dist_page, dist_snip = _find_keyword_in_pages(pages_text, [
+        dist_page, dist_snip = _find_keyword_in_pages(norm_pages_text, [
             r"\b(?:distance|separation)\s+between\s+(?:well|septic)\b",
-            r"\b(?:well\s+and\s+septic|septic\s+and\s+well)\b[^\n\r.?!;]{0,120}\b(?:distance|separation|meet|meets|hud|guidelines|feet|50\s*ft|75\s*ft|100\s*ft)\b",
+            r"\b(?:well\s+and\s+septic|septic\s+and\s+well)\b[^.?!;]{0,140}\b(?:distance|separation|meet|meets|hud|guidelines|feet|ft|50|75|100)\b",
             r"\bmeets\s+(?:all\s+)?HUD\s+(?:minimum\s+)?(?:distance|separation)\s+requirements\b",
-            r"\b(?:well|septic)\s+distances?\s+meet\b"
+            r"\b(?:well|septic)\s+distances?\s+(?:meet|meets|comply|complies)\b"
         ])
         if dist_page:
             details.append({
@@ -8335,8 +8416,8 @@ def evaluate_fha_requirements(pdf_path: str, extracted_data: Optional[Dict[str, 
         })
 
     # 7. Outbuilding Photos
-    outbuilding_page, outbuilding_snip = _find_keyword_in_pages(pages_text, [
-        r"\b(?:storage\s+shed|detached\s+shed|detached\s+workshop|barn|outbuilding|pole\s+barn|guest\s+house|pool\s+house)\b"
+    outbuilding_page, outbuilding_snip = _find_keyword_in_pages(norm_pages_text, [
+        r"(?<!no\s)(?<!without\s)\b(?:storage\s+shed|detached\s+shed|detached\s+workshop|barn|outbuilding|pole\s+barn|guest\s+house|pool\s+house)\b"
     ])
     has_outbuilding = bool(outbuilding_page)
 
@@ -8349,7 +8430,7 @@ def evaluate_fha_requirements(pdf_path: str, extracted_data: Optional[Dict[str, 
                 interior_outbldg_found = True
                 break
         if not interior_outbldg_found:
-            int_page, _ = _find_keyword_in_pages(pages_text, [
+            int_page, _ = _find_keyword_in_pages(norm_pages_text, [
                 r"\b(?:interior\s+of\s+(?:the\s+)?(?:shed|barn|outbuilding|workshop)|shed\s+interior|barn\s+interior)\b"
             ])
             if int_page:
@@ -8375,9 +8456,9 @@ def evaluate_fha_requirements(pdf_path: str, extracted_data: Optional[Dict[str, 
         })
 
     # 8. Crawl Space/Attic Access Issues
-    access_issue_page, access_issue_snip = _find_keyword_in_pages(pages_text, [
-        r"\b(?:no\s+access|inaccessible|unable\s+to\s+access|could\s+not\s+(?:access|inspect)|not\s+accessible|access\s+was\s+not\s+possible|scuttle\s+sealed|locked|obstructed)\b[^\n\r.?!;]{0,80}\b(?:attic|crawl\s*space|scuttle)\b",
-        r"\b(?:attic|crawl\s*space|scuttle)\b[^\n\r.?!;]{0,80}\b(?:was\s+not\s+accessible|is\s+inaccessible|could\s+not\s+be\s+(?:inspected|accessed)|no\s+access)\b"
+    access_issue_page, access_issue_snip = _find_keyword_in_pages(norm_pages_text, [
+        r"\b(?:no\s+access|inaccessible|unable\s+to\s+access|could\s+not\s+(?:access|inspect)|not\s+accessible|access\s+was\s+not\s+possible|scuttle\s+sealed|locked|obstructed)\b[^.?!;]{0,80}\b(?:attic|crawl\s*space|scuttle)\b",
+        r"\b(?:attic|crawl\s*space|scuttle)\b[^.?!;]{0,80}\b(?:was\s+not\s+accessible|is\s+inaccessible|could\s+not\s+be\s+(?:inspected|accessed)|no\s+access)\b"
     ])
 
     if access_issue_page:
@@ -8388,8 +8469,40 @@ def evaluate_fha_requirements(pdf_path: str, extracted_data: Optional[Dict[str, 
             r"\bsubject to a required inspection\b"
         ])
         is_subj_to = bool(subj_to_page) or ("subject to" in recon_cond)
-        damage_page, damage_snip = _find_keyword_in_pages(pages_text, [
-            r"\b(?:structural\s+damage|water\s+damage|leak|termite|infestation|deficienc(?:y|ies)|adverse\s+condition)\b"
+        # Avoid false positives from 1004 form checkbox labels ("Evidence of Infestation Dampness Settlement"),
+        # form questions ("Are there any physical deficiencies or adverse conditions..."),
+        # and negated statements ("no external deficiencies", "no water damage", etc.)
+        cleaned_pages_for_damage = []
+        for _p in norm_pages_text:
+            _t = _p["text"]
+            _t = re.sub(
+                r"\bAre\s+there\s+any\s+physical\s+deficiencies\s+or\s+adverse\s+conditions\b[^?]{0,160}\??",
+                " ",
+                _t,
+                flags=re.I,
+            )
+            _t = re.sub(
+                r"\bSump\s+Pump\b[^.?!]{0,60}\bEvidence\s+of\b[^.?!]{0,80}\bSettlement\b",
+                " ",
+                _t,
+                flags=re.I,
+            )
+            _t = re.sub(
+                r"\bEvidence\s+of\s*:?\s*(?:Infestation|Dampness|Settlement)(?:\s+(?:Infestation|Dampness|Settlement)){0,2}",
+                " ",
+                _t,
+                flags=re.I,
+            )
+            _t = re.sub(
+                r"\bno\s+(?:apparent\s+|visible\s+|external\s+|internal\s+|structural\s+|physical\s+|observed\s+|evidence\s+of\s+){0,3}(?:structural\s+damage|water\s+damage|leak(?:s|ing)?|termite(?:s)?|infestation|deficienc(?:y|ies)|adverse\s+condition(?:s)?)\b",
+                " ",
+                _t,
+                flags=re.I,
+            )
+            cleaned_pages_for_damage.append({"page_no": _p["page_no"], "text": _t})
+
+        damage_page, damage_snip = _find_keyword_in_pages(cleaned_pages_for_damage, [
+            r"\b(?:structural\s+damage|water\s+damage|active\s+leak|roof\s+leak|plumbing\s+leak|termite\s+(?:damage|infestation|activity)|active\s+infestation|physical\s+deficienc(?:y|ies)|adverse\s+condition(?:s)?\s+(?:noted|observed|present))\b"
         ])
 
         if is_subj_to:
