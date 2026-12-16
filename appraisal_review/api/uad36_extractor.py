@@ -3023,50 +3023,62 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
             bed_count = 0
             half_bath_count = 0
             full_bath_count = 0
+            living_count = 0
+            kitchen_count = 0
+            dining_count = 0
             seen_bed_keys = set()
             seen_half_bath_keys = set()
             seen_full_bath_keys = set()
-            distinct_living = set()
-            distinct_kitchen = set()
-            distinct_dining = set()
+            seen_living_keys = set()
+            seen_kitchen_keys = set()
+            seen_dining_keys = set()
             distinct_other = set()
 
             for pass_with_qual in (False, True):
                 for norm_cap, base_key, has_view_qual in classified_photos:
                     if has_view_qual != pass_with_qual:
                         continue
-                    if re.search(r'\b(?:bedroom|bdrm|bed\b|mbr\b|master\s*bed|primary\s*bed|guest\s*bed)\b', norm_cap):
+                    if re.search(r'\b(?:bedroom|bdrm|bdr\b|bed\b|mbr\b|br\b|br\s*#?\s*\d+|master\s*bed|primary\s*bed|guest\s*bed)\b', norm_cap):
                         if pass_with_qual and base_key in seen_bed_keys:
                             continue
                         seen_bed_keys.add(base_key)
                         bed_count += 1
-                    elif re.search(r'(?:^|[\s\b])(?:half[\s-]*(?:bath(?:room)?|ba)|1\/2[\s-]*(?:bath(?:room)?|ba)|0?\.5[\s-]*(?:bath(?:room)?|ba)|(?:bath(?:room)?|ba)\s*(?:\(\s*)?(?:half|1\/2|0?\.5)(?:\s*\))?|powder(?:\s*room)?|lav(?:atory)?|wc)\b', norm_cap):
+                    elif re.search(r'(?:^|[\s\b])(?:half[\s-]*(?:bath(?:room)?|bth|ba)|1\/2[\s-]*(?:bath(?:room)?|bth|ba)|0?\.5[\s-]*(?:bath(?:room)?|bth|ba)|(?:bath(?:room)?|bth|ba)\s*(?:\(\s*)?(?:half|1\/2|0?\.5)(?:\s*\))?|powder(?:\s*room)?|lav(?:atory)?|wc|hb\b)\b', norm_cap):
                         if pass_with_qual and base_key in seen_half_bath_keys:
                             continue
                         seen_half_bath_keys.add(base_key)
                         half_bath_count += 1
-                    elif re.search(r'\b(?:full\s*bath|full\s*ba|master\s*bath|primary\s*bath|guest\s*bath|hall\s*bath|bath\s*#?\s*\d|bathroom|bath\b|3\/4\s*bath)\b', norm_cap):
+                    elif re.search(r'\b(?:full\s*bath|full\s*ba|master\s*bath|primary\s*bath|guest\s*bath|hall\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b|ba\b|ba\s*#?\s*\d+|3\/4\s*(?:bath|ba))\b', norm_cap):
                         if pass_with_qual and base_key in seen_full_bath_keys:
                             continue
                         seen_full_bath_keys.add(base_key)
                         full_bath_count += 1
-                    elif re.search(r'\b(?:living|family\s*room|great\s*room|sitting\s*room)\b', norm_cap):
-                        distinct_living.add(base_key)
-                    elif re.search(r'\b(?:kitchen|pantry)\b', norm_cap):
-                        distinct_kitchen.add(base_key)
-                    elif re.search(r'\b(?:dining|breakfast|nook)\b', norm_cap):
-                        distinct_dining.add(base_key)
+                    elif re.search(r'\b(?:living|lr\b|lr\s*#?\s*\d+|liv(?:\s*rm)?|fam(?:\s*rm)?|family\s*room|fr\b|great\s*room|gr\b|sitting\s*room)\b', norm_cap):
+                        if pass_with_qual and base_key in seen_living_keys:
+                            continue
+                        seen_living_keys.add(base_key)
+                        living_count += 1
+                    elif re.search(r'\b(?:kitchen|kitchenette|kitch|kit\b|kit\s*#?\s*\d+|kt\b|pantry)\b', norm_cap):
+                        if pass_with_qual and base_key in seen_kitchen_keys:
+                            continue
+                        seen_kitchen_keys.add(base_key)
+                        kitchen_count += 1
+                    elif re.search(r'\b(?:dining|dinette|breakfast(?:\s*(?:room|rm|nook|area))?|brkfst|brkfast|din\b|nook)\b', norm_cap) or (not re.match(r'^\s*\d{1,6}\s+', norm_cap) and re.search(r'\bdr(?:\s*#?\s*\d+)?\b', norm_cap)):
+                        if pass_with_qual and base_key in seen_dining_keys:
+                            continue
+                        seen_dining_keys.add(base_key)
+                        dining_count += 1
                     else:
                         distinct_other.add(base_key)
 
-            total_rooms = bed_count + full_bath_count + half_bath_count + len(distinct_living) + len(distinct_kitchen) + len(distinct_dining)
+            total_rooms = bed_count + full_bath_count + half_bath_count + living_count + kitchen_count + dining_count
             photo_room_counts = {
                 "bedroom_count": bed_count,
                 "full_bath_count": full_bath_count,
                 "half_bath_count": half_bath_count,
-                "living_count": len(distinct_living),
-                "kitchen_count": len(distinct_kitchen),
-                "dining_count": len(distinct_dining),
+                "living_count": living_count,
+                "kitchen_count": kitchen_count,
+                "dining_count": dining_count,
                 "other_count": len(distinct_other),
                 "total_room_count": total_rooms,
                 "bedroom_display": str(bed_count) if bed_count else "—",

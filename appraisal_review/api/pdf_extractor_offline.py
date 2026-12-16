@@ -19,9 +19,9 @@ except ImportError:
     pymupdf = fitz
 
 try:
-    from .xml_extractor import find_comparable_rent_schedule_pages, extract_rent_schedule_from_pdf_page, merge_rent_schedule_comps, classify_subject_view_label, _is_addendum_placeholder, _extract_urar_addendum_field, populate_addendum_comment_fields, split_addendum_commentary
+    from .xml_extractor import find_comparable_rent_schedule_pages, extract_rent_schedule_from_pdf_page, merge_rent_schedule_comps, compute_blank_rent_comp_slots, classify_subject_view_label, _is_addendum_placeholder, _extract_urar_addendum_field, populate_addendum_comment_fields, split_addendum_commentary
 except ImportError:
-    from api.xml_extractor import find_comparable_rent_schedule_pages, extract_rent_schedule_from_pdf_page, merge_rent_schedule_comps, classify_subject_view_label, _is_addendum_placeholder, _extract_urar_addendum_field, populate_addendum_comment_fields, split_addendum_commentary
+    from api.xml_extractor import find_comparable_rent_schedule_pages, extract_rent_schedule_from_pdf_page, merge_rent_schedule_comps, compute_blank_rent_comp_slots, classify_subject_view_label, _is_addendum_placeholder, _extract_urar_addendum_field, populate_addendum_comment_fields, split_addendum_commentary
 
 try:
     from api.eo_extractor import extract_eo_insurance_from_doc, extract_eo_copy_data
@@ -6662,7 +6662,33 @@ def extract_photos_and_captions(doc, pdf_path=None, pages_text: Optional[List[st
                     photo_item["comp_details"] = comp_details
                 photos.append(photo_item)
 
+            # Detect any borderless blank photo slots on this page alongside existing photos
+            try:
+                try:
+                    from map_extractor_cli import detect_blank_photo_slots_on_page
+                except ImportError:
+                    from appraisal_review.map_extractor_cli import detect_blank_photo_slots_on_page
+                _page_frames = [fitz.Rect(im['bbox']) for im in real_images]
+                _page_items = [p for p in photos if p.get("page") == page_idx + 1]
+                for bs in detect_blank_photo_slots_on_page(page, page_idx + 1, None, _page_frames, _page_items):
+                    photos.append(bs)
+            except Exception:
+                pass
+
             continue
+
+        # Detect borderless blank photo slots before scanned fallback (so an empty 'Rental 6' text page is flagged as EMPTY_SLOT rather than rendered as a white scan)
+        try:
+            try:
+                from map_extractor_cli import detect_blank_photo_slots_on_page
+            except ImportError:
+                from appraisal_review.map_extractor_cli import detect_blank_photo_slots_on_page
+            _blank_only = detect_blank_photo_slots_on_page(page, page_idx + 1, None, [], [p for p in photos if p.get("page") == page_idx + 1])
+            if _blank_only:
+                photos.extend(_blank_only)
+                continue
+        except Exception:
+            pass
 
         # 4. Scanned Fallback (Only executed when NO real embedded image objects exist, e.g. flat scanned PDFs)
         is_3_photo = (
@@ -8651,8 +8677,10 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
             rent_schedule_reconciliation = {}
             single_family_rent_schedule = {}
             comparable_rent_schedule = {}
+            blank_rent_comp_slots = []
             if has_1007:
                 merged_rent_comps = {}
+                raw_pdf_blank_rent_slots = []
                 for rent_p_num in rent_pages:
                     rent_page_res = extract_rent_schedule_from_pdf_page(doc[rent_p_num], start_comp_num=1)
 
@@ -8666,6 +8694,7 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
 
                     # Deduplicate comps across PDF pages before populating outputs
                     merge_rent_schedule_comps(merged_rent_comps, rent_page_res.get("comparables") or {})
+                    raw_pdf_blank_rent_slots.extend(rent_page_res.get("blank_slots") or [])
 
                     # Merge reconciliation
                     rec_rent = rent_page_res.get("reconciliation") or {}
@@ -8673,6 +8702,8 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
                         if rec_v:
                             rent_schedule_reconciliation[rec_k] = rec_v
                             unified_fields[rec_k] = rec_v
+
+                blank_rent_comp_slots = compute_blank_rent_comp_slots(merged_rent_comps, raw_pdf_blank_rent_slots)
 
                 for c_label, c_dict in merged_rent_comps.items():
                     m_num = re.search(r'(\d+)', c_label)
@@ -8796,27 +8827,6 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
             if clean_data.get("CONDO") and any(clean_data["CONDO"].values()):
                 clean_section_data["Condo / Coop Projects"] = clean_data["CONDO"]
             if clean_data.get("CONDO_FORECLOSURE") and any(clean_data["CONDO_FORECLOSURE"].values()):
-                clean_section_data["Condo Foreclosure"] = clean_data["CONDO_FORECLOSURE"]
-            if clean_data.get("CERTIFICATION") and any(clean_data["CERTIFICATION"].values()):
-                clean_section_data["Certification"] = clean_data["CERTIFICATION"]
-            if manufactured_home_section and any(manufactured_home_section.values()):
-                clean_section_data["Manufactured Home"] = manufactured_home_section
-                clean_section_data["MANUFACTURED_HOME"] = manufactured_home_section
-                unified_fields["Manufactured Home"] = manufactured_home_section
-                unified_fields["MANUFACTURED_HOME"] = manufactured_home_section
-            if clean_data.get("HUD_IMAGE_DATA"):
-                clean_section_data["HUD_IMAGE_DATA"] = clean_data["HUD_IMAGE_DATA"]
-                clean_section_data["HUD_IMAGE_VERIFICATION"] = clean_data.get("HUD_IMAGE_VERIFICATION", [])
-                unified_fields["HUD_IMAGE_DATA"] = clean_data["HUD_IMAGE_DATA"]
-                unified_fields["HUD_IMAGE_VERIFICATION"] = clean_data.get("HUD_IMAGE_VERIFICATION", [])
-            if comparable_rent_schedule and any(comparable_rent_schedule.values()):
-                clean_section_data["Comparable Rent Schedule"] = comparable_rent_schedule
-                clean_section_data["COMPARABLE_RENT_SCHEDULE"] = comparable_rent_schedule
-                clean_section_data["RENT_SCHEDULE_GRID"] = comparable_rent_schedule
-                unified_fields["Comparable Rent Schedule"] = comparable_rent_schedule
-                unified_fields["COMPARABLE_RENT_SCHEDULE"] = comparable_rent_schedule
-                unified_fields["RENT_SCHEDULE_GRID"] = comparable_rent_schedule
-            if single_family_rent_schedule and any(single_family_rent_schedule.values()):
                 clean_section_data["Single Family Rent Schedule"] = single_family_rent_schedule
                 unified_fields["Single Family Rent Schedule"] = single_family_rent_schedule
             if clean_data.get("COMPARABLE_RENTAL_DATA") and any(clean_data["COMPARABLE_RENTAL_DATA"].values()):
@@ -8826,6 +8836,13 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
             if rent_schedule_reconciliation:
                 clean_section_data["Comparable Rent Schedule Reconciliation"] = rent_schedule_reconciliation
                 unified_fields["Comparable Rent Schedule Reconciliation"] = rent_schedule_reconciliation
+            if blank_rent_comp_slots:
+                clean_section_data["BLANK_RENT_COMP_SLOTS"] = blank_rent_comp_slots
+                clean_section_data["blank_rent_comp_slots"] = blank_rent_comp_slots
+                clean_data["BLANK_RENT_COMP_SLOTS"] = blank_rent_comp_slots
+                clean_data["blank_rent_comp_slots"] = blank_rent_comp_slots
+                unified_fields["BLANK_RENT_COMP_SLOTS"] = blank_rent_comp_slots
+                unified_fields["blank_rent_comp_slots"] = blank_rent_comp_slots
             if clean_data.get("INVOICE") and any(clean_data["INVOICE"].values()):
                 clean_section_data["Invoice"] = clean_data["INVOICE"]
                 clean_section_data["INVOICE"] = clean_data["INVOICE"]

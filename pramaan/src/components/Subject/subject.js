@@ -2015,6 +2015,45 @@ function Subject({ defaultFormType }) {
           }
         });
       }
+
+      // Check blank/skipped rental comparable columns & blank rental photo slots (e.g. COMPARABLE NO. 6 / Rental 6)
+      const checkedBlankNums = new Set();
+      const blankSlots = rentScheduleValidation.getBlankRentalComparableSlots(allData);
+      const blankPhotoSlots = rentScheduleValidation.getBlankRentalPhotoSlots(allData);
+      blankSlots.forEach(num => {
+        if (num <= 3 && compCount < 3) return;
+        checkedBlankNums.add(num);
+        const rentName = `COMPARABLE NO. ${num}`;
+        const addrVal = rentScheduleValidation.getRentalCompAddress(allData, rentName);
+        runChecksForField('Rent Schedule', 'Address', addrVal, [rentName, 'Address'], rentName, rentScheduleValidationRegistry);
+      });
+      blankPhotoSlots.forEach(bp => {
+        if (bp.compNum && checkedBlankNums.has(bp.compNum)) return;
+        const rentName = bp.compNum ? `COMPARABLE NO. ${bp.compNum}` : (bp.title || 'Rental Photo');
+        if (bp.compNum && bp.compNum <= 3 && compCount < 3) return;
+        const blankRes = rentScheduleValidation.checkBlankRentalSlotOrPhoto('Address', '', allData, [rentName, 'Address'], rentName, selectedFormType);
+        if (blankRes && blankRes.isError) {
+          errors.push(['Rent Schedule', `${rentName} - Address`, blankRes.message, [rentName, 'Address']]);
+        } else {
+          errors.push([
+            'Photos & Exhibits',
+            bp.title || rentName,
+            `Rental photo slot '${bp.title}'${bp.page ? ` (Page ${bp.page})` : ''} has no photograph / blank metadata in Photo Addendum.`,
+            ['EXTRACTED_PHOTOS', bp.title || rentName]
+          ]);
+        }
+      });
+    } else {
+      // Even outside active 1007 checks, flag explicitly detected blank Rental photo slots
+      const blankPhotoSlots = rentScheduleValidation.getBlankRentalPhotoSlots(allData);
+      blankPhotoSlots.forEach(bp => {
+        errors.push([
+          'Photos & Exhibits',
+          bp.title || 'Rental Photo',
+          `Rental photo slot '${bp.title}'${bp.page ? ` (Page ${bp.page})` : ''} has no photograph / blank metadata in Photo Addendum.`,
+          ['EXTRACTED_PHOTOS', bp.title || 'Rental Photo']
+        ]);
+      });
     }
 
     const is1004And1007 = form1004And1007Validation.is1004And1007Form(allData, selectedFormType);
@@ -4577,6 +4616,12 @@ function Subject({ defaultFormType }) {
     "COMPARABLE NO. 7",
     "COMPARABLE NO. 8",
     "COMPARABLE NO. 9",
+    "COMPARABLE NO. 10",
+    "COMPARABLE NO. 11",
+    "COMPARABLE NO. 12",
+    "COMPARABLE NO. 13",
+    "COMPARABLE NO. 14",
+    "COMPARABLE NO. 15",
   ];
 
   const ComparableRentAdjustments = [

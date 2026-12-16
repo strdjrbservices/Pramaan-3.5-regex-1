@@ -2086,9 +2086,10 @@ export const getRentalCompData = (allData, compNumberOrName) => {
                         return container[alias];
                     }
                 }
+                const compNumRe = new RegExp(`(?:comp|rental|comparable|rental_).*?\\b0*(${n})\\b`, 'i');
                 for (const [k, v] of Object.entries(container)) {
                     if (v && typeof v === 'object') {
-                        const m = k.match(/(?:comp|rental|comparable|rental_).*?\b0*(${n})\b/i);
+                        const m = k.match(compNumRe);
                         if (m && parseInt(m[1], 10) === n) {
                             return v;
                         }
@@ -2119,18 +2120,157 @@ export const getRentalCompAddress = (allData, compNumberOrName) => {
 
 export const isRentalCompPresent = (compObj) => {
     if (!compObj || typeof compObj !== 'object') return false;
-    const addr = String(compObj['Address'] || compObj['Street Address'] || compObj['PropertyStreetAddress'] || compObj['Property Address'] || '').trim();
-    if (addr && addr !== '0' && addr !== '-' && addr.toLowerCase() !== 'n/a') return true;
+    const isVal = (raw) => {
+        const v = typeof raw === 'object' && raw !== null ? (raw.value ?? '') : raw;
+        const s = String(v || '').trim();
+        return Boolean(s && s !== '0' && s !== '$0' && s !== '0.00' && s !== '-' && s.toLowerCase() !== 'n/a' && s.toLowerCase() !== 'sq. ft.');
+    };
+    const addr = compObj['Address'] || compObj['Street Address'] || compObj['PropertyStreetAddress'] || compObj['Property Address'];
+    if (isVal(addr)) return true;
 
-    const rent = String(compObj['Monthly Rental'] || compObj['Adjusted Monthly Rent'] || compObj['MonthlyRentAmount'] || compObj['Gross Monthly Rent'] || '').trim();
-    if (rent && rent !== '0' && rent !== '$0' && rent !== '-' && rent.toLowerCase() !== 'n/a') return true;
+    const rent = compObj['Monthly Rental'] || compObj['Adjusted Monthly Rent'] || compObj['MonthlyRentAmount'] || compObj['Gross Monthly Rent'] || compObj['Indicated Monthly Market Rent'];
+    if (isVal(rent)) return true;
 
-    return Object.entries(compObj).some(([k, val]) => {
-        if (val === undefined || val === null) return false;
-        const v = typeof val === 'object' ? (val.value ?? '') : val;
-        const s = String(v).trim();
-        return s !== '' && s !== '-' && s.toLowerCase() !== 'n/a';
-    });
+    const gla = compObj['Gross Living Area'] || compObj['Proximity to Subject'] || compObj['Data Source'];
+    if (isVal(gla)) return true;
+
+    return false;
+};
+
+export const getBlankRentalPhotoSlots = (allData) => {
+    const photos = [
+        allData?.EXTRACTED_PHOTOS,
+        allData?.extracted_photos,
+        allData?.clean_data?.EXTRACTED_PHOTOS,
+        allData?.clean_data?.extracted_photos,
+        allData?.Subject?.EXTRACTED_PHOTOS,
+        allData?.MAP_EXHIBITS_ANALYSIS?.blank_photo_slots,
+        allData?.map_exhibits_analysis?.blank_photo_slots,
+    ].filter(Array.isArray).flat();
+
+    const seen = new Set();
+    const results = [];
+    for (const p of photos) {
+        if (!p || typeof p !== 'object') continue;
+        const isBlank = Boolean(
+            p.is_blank ||
+            p.is_blank_slot ||
+            p.is_missing_photo ||
+            p.slot_status === 'EMPTY_SLOT' ||
+            p.match_status === 'empty_slot' ||
+            p.image_quality?.is_blank
+        );
+        if (!isBlank) continue;
+        const cat = String(p.category || '').toLowerCase();
+        const title = String(p.title || p.caption || '').trim();
+        const isRental = Boolean(
+            p.is_rental ||
+            cat.includes('rental') ||
+            /\brental\b/i.test(title)
+        );
+        if (!isRental) continue;
+        const mNum = title.match(/\b(\d{1,2})\b/);
+        const compNum = p.comp_num ?? p.comp_number ?? (mNum ? parseInt(mNum[1], 10) : null);
+        const key = `${compNum || title.toLowerCase()}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        results.push({
+            compNum,
+            title: title || (compNum ? `Rental ${compNum}` : 'Rental Photo'),
+            caption: String(p.caption || title || 'Blank Slot / Missing Photo'),
+            page: p.page || null,
+        });
+    }
+    return results.sort((a, b) => (a.compNum ?? 999) - (b.compNum ?? 999));
+};
+
+export const getBlankRentalComparableSlots = (allData) => {
+    const blankSet = new Set();
+    const rawLists = [
+        allData?.BLANK_RENT_COMP_SLOTS,
+        allData?.blank_rent_comp_slots,
+        allData?.clean_data?.BLANK_RENT_COMP_SLOTS,
+        allData?.clean_data?.blank_rent_comp_slots,
+        allData?.RENTAL_GRID_ADDRESSES?.blank_slots,
+        allData?.rental_grid_addresses?.blank_slots,
+        allData?.clean_data?.RENTAL_GRID_ADDRESSES?.blank_slots,
+        allData?.MAP_EXHIBITS_ANALYSIS?.blank_rental_slots,
+        allData?.map_exhibits_analysis?.blank_rental_slots,
+    ];
+    for (const lst of rawLists) {
+        if (Array.isArray(lst)) {
+            lst.forEach((n) => {
+                const parsed = parseInt(n, 10);
+                if (!Number.isNaN(parsed) && parsed > 0) blankSet.add(parsed);
+            });
+        }
+    }
+
+    const presentNums = new Set();
+    for (let i = 1; i <= 20; i++) {
+        const comp = getRentalCompData(allData, i);
+        if (isRentalCompPresent(comp)) {
+            presentNums.add(i);
+        }
+    }
+    const maxPresent = presentNums.size > 0 ? Math.max(...presentNums) : 0;
+    const blankPhotoNums = new Set(
+        getBlankRentalPhotoSlots(allData)
+            .map((bp) => bp.compNum)
+            .filter((n) => n !== null && n !== undefined)
+    );
+
+    for (let i = 1; i < maxPresent; i++) {
+        if (!presentNums.has(i)) {
+            blankSet.add(i);
+        }
+    }
+
+    // Only keep slots that are genuinely in-between real comparables (< maxPresent),
+    // explicitly have a No Photo / Blank Slot in Photo Addendum, or fall within 1..3 when < 3 exist.
+    return Array.from(blankSet)
+        .filter((n) => !presentNums.has(n) && (n < maxPresent || blankPhotoNums.has(n) || (n <= 3 && presentNums.size < 3)))
+        .sort((a, b) => a - b);
+};
+
+export const checkBlankRentalSlotOrPhoto = (field, text, allData, fieldPath, saleName, formType) => {
+    if (!is1007Active(allData, formType)) {
+        return null;
+    }
+    if (!saleName || saleName === 'Subject') {
+        return null;
+    }
+    const compMatch = String(saleName).match(/\d+/);
+    const compNum = compMatch ? parseInt(compMatch[0], 10) : null;
+    if (!compNum) return null;
+
+    const blankSlots = getBlankRentalComparableSlots(allData);
+    const blankPhotos = getBlankRentalPhotoSlots(allData);
+    const hasBlankGridSlot = blankSlots.includes(compNum);
+    const blankPhoto = blankPhotos.find((bp) => bp.compNum === compNum);
+
+    if (hasBlankGridSlot && blankPhoto) {
+        return {
+            isError: true,
+            skipBlankFilter: true,
+            message: `COMPARABLE NO. ${compNum} is blank in the Comparable Rent Schedule and its photo slot ('${blankPhoto.title}'${blankPhoto.page ? `, Page ${blankPhoto.page}` : ''}) has no photograph.`
+        };
+    }
+    if (hasBlankGridSlot) {
+        return {
+            isError: true,
+            skipBlankFilter: true,
+            message: `COMPARABLE NO. ${compNum} is blank/missing in the Comparable Rent Schedule while higher-numbered comparables exist. Please complete or remove the blank column.`
+        };
+    }
+    if (blankPhoto) {
+        return {
+            isError: true,
+            skipBlankFilter: true,
+            message: `Rental photo slot '${blankPhoto.title}'${blankPhoto.page ? ` (Page ${blankPhoto.page})` : ''} is blank / missing photograph in Photo Addendum.`
+        };
+    }
+    return null;
 };
 
 export const getPresentRentalCompsCount = (allData) => {
@@ -2312,6 +2452,11 @@ export const checkMinimumRentalComparables = (field, text, allData, fieldPath, s
                 skipBlankFilter: true
             };
         }
+    }
+
+    const blankSlotOrPhoto = checkBlankRentalSlotOrPhoto(field, text, allData, fieldPath, saleName, formType);
+    if (blankSlotOrPhoto && blankSlotOrPhoto.isError) {
+        return blankSlotOrPhoto;
     }
 
     const dupCheck = checkRentalComparableAddressDuplicates(field, text, allData, fieldPath, saleName, formType);

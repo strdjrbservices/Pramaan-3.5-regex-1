@@ -1724,18 +1724,45 @@ def extract_rent_schedule_from_pdf_page(page, start_comp_num: int = 1) -> Dict[s
         c2_x0, c2_adj, c2_x1 = 318.0, 400.0, 450.0
         c3_x0, c3_adj, c3_x1 = 450.0, 532.0, 600.0
 
+    # Detect actual comparable numbers strictly from the ITEM / COMPARABLE NO. N column header band
+    hdr_band_y0 = (item_w[1] - 6.0) if item_w else 40.0
+    hdr_band_y1 = (item_w[3] + 2.5) if (item_w and len(item_w) > 3) else ((item_w[1] + 12.0) if item_w else 110.0)
+
+    def _detect_col_num(bx0: float, bx1: float, fallback_num: int) -> int:
+        hdr_words = [
+            w for w in words
+            if bx0 - 4.0 <= ((w[0] + w[2]) / 2.0) <= bx1 + 4.0
+            and hdr_band_y0 <= ((w[1] + w[3]) / 2.0) <= hdr_band_y1
+        ]
+        hdr_words.sort(key=lambda w: (round(w[1] / 4.0), w[0]))
+        hdr_txt = " ".join(str(w[4]).strip() for w in hdr_words)
+        m_comp = re.search(r'(?:COMPARABLE\s*(?:NO\.?|#)|COMP\.?\s*#)\s*(\d{1,2})\b', hdr_txt, re.I)
+        if m_comp:
+            val_n = int(m_comp.group(1))
+            if 1 <= val_n <= 30:
+                return val_n
+        return fallback_num
+
+    col1_num = _detect_col_num(c1_x0, c1_x1, start_comp_num)
+    col2_num = _detect_col_num(c2_x0, c2_x1, col1_num + 1)
+    if col2_num == col1_num:
+        col2_num = col1_num + 1
+    col3_num = _detect_col_num(c3_x0, c3_x1, col2_num + 1)
+    if col3_num in (col1_num, col2_num):
+        col3_num = max(col1_num, col2_num) + 1
+
     cols_full = {
         "Subject": (c0_x0, c0_x1),
-        f"COMPARABLE NO. {start_comp_num}": (c1_x0, c1_x1),
-        f"COMPARABLE NO. {start_comp_num + 1}": (c2_x0, c2_x1),
-        f"COMPARABLE NO. {start_comp_num + 2}": (c3_x0, c3_x1),
+        f"COMPARABLE NO. {col1_num}": (c1_x0, c1_x1),
+        f"COMPARABLE NO. {col2_num}": (c2_x0, c2_x1),
+        f"COMPARABLE NO. {col3_num}": (c3_x0, c3_x1),
     }
 
     cols_adj = {
         "Subject": {"desc": (c0_x0, c0_x1), "adj": None},
-        f"COMPARABLE NO. {start_comp_num}": {"desc": (c1_x0, c1_adj), "adj": (c1_adj, c1_x1)},
-        f"COMPARABLE NO. {start_comp_num + 1}": {"desc": (c2_x0, c2_adj), "adj": (c2_adj, c2_x1)},
-        f"COMPARABLE NO. {start_comp_num + 2}": {"desc": (c3_x0, c3_adj), "adj": (c3_adj, c3_x1)},
+        f"COMPARABLE NO. {col1_num}": {"desc": (c1_x0, c1_adj), "adj": (c1_adj, c1_x1)},
+        f"COMPARABLE NO. {col2_num}": {"desc": (c2_x0, c2_adj), "adj": (c2_adj, c2_x1)},
+        f"COMPARABLE NO. {col3_num}": {"desc": (c3_x0, c3_adj), "adj": (c3_adj, c3_x1)},
     }
 
     # 2. Row anchor detection
@@ -1800,8 +1827,29 @@ def extract_rent_schedule_from_pdf_page(page, start_comp_num: int = 1) -> Dict[s
         row_intervals["other_bsmt"] = (row_intervals["other_bsmt"][0], split_y)
         row_intervals["other_2"] = (split_y, row_intervals["other_2"][1])
 
-    hdr_y_cutoff = (item_w[1] + 30) if item_w else 150
-    header_nums = {'1', '2', '3', '4', '5', '6', '7', '8', '9'}
+    item_hdr_y0 = item_w[1] if item_w else 50.0
+    item_hdr_y1 = item_w[3] if (item_w and len(item_w) > 3) else (item_hdr_y0 + 10.0)
+    hdr_y_cutoff = (item_hdr_y1 + 2.0) if item_w else 105.0
+    header_nums = {str(n) for n in range(1, 31)}
+    _hdr_line_tokens = {'ITEM', 'SUBJECT', 'COMPARABLE', 'NO.', 'NO', 'COMP', '#'}
+
+    def _is_column_header_token(w, col_x0: float, col_x1: float) -> bool:
+        if w[4] not in header_nums:
+            return False
+        if w[1] > hdr_y_cutoff + 8.0:
+            return False
+        # Header numbers sit on the ITEM / COMPARABLE NO. line without street-name words alongside them
+        same_line_non_hdr = [
+            ow for ow in words
+            if col_x0 - 12.0 <= ((ow[0] + ow[2]) / 2.0) <= col_x1 + 12.0
+            and abs(ow[1] - w[1]) <= 4.5
+            and ow[4] != w[4]
+            and ow[4].upper() not in _hdr_line_tokens
+            and ow[4] not in header_nums
+        ]
+        if same_line_non_hdr:
+            return False
+        return w[1] <= hdr_y_cutoff or abs(w[1] - item_hdr_y0) <= 9.0
 
     def get_text_box(x0, x1, y0, y1):
         ex = {'ITEM', 'SUBJECT', 'COMPARABLE', 'NO.', 'NO',
@@ -1815,7 +1863,7 @@ def extract_rent_schedule_from_pdf_page(page, start_comp_num: int = 1) -> Dict[s
         matched = [
             w for w in words
             if x0 <= ((w[0] + w[2]) / 2.0) <= x1 and y0 <= ((w[1] + w[3]) / 2.0) <= y1
-            and (w[4] not in header_nums or w[1] > hdr_y_cutoff)
+            and not _is_column_header_token(w, x0, x1)
             and w[4] not in ex
         ]
         matched.sort(key=lambda w: (round(w[1] / 3.0) * 3.0, w[0]))
@@ -2040,14 +2088,21 @@ def extract_rent_schedule_from_pdf_page(page, start_comp_num: int = 1) -> Dict[s
         "Monthly Rental", "Adjusted Monthly Rent", "Data Source",
         "Indicated Monthly Market Rent", "Gross Living Area"
     )
-    comps_data = {
-        k: v for k, v in comps_data.items()
-        if any(str(v.get(mk, "")).strip() for mk in meaningful_keys)
-    }
+    blank_slots: List[int] = []
+    populated_comps: Dict[str, Dict[str, str]] = {}
+    for k, v in comps_data.items():
+        if any(str(v.get(mk, "")).strip() for mk in meaningful_keys):
+            populated_comps[k] = v
+        else:
+            m_bk = re.search(r'(\d+)', k)
+            if m_bk:
+                blank_slots.append(int(m_bk.group(1)))
+    comps_data = populated_comps
 
     return {
         "Subject": subject_data,
         "comparables": comps_data,
+        "blank_slots": blank_slots,
         "reconciliation": reconciliation
     }
 
@@ -2080,18 +2135,22 @@ def merge_rent_schedule_comps(
             return ek
         return None
 
-    def _next_comp_key() -> str:
+    def _used_comp_nums() -> set:
         used_nums = set()
         for ek in existing_comps.keys():
             m = re.search(r'(\d+)', ek)
             if m:
                 used_nums.add(int(m.group(1)))
+        return used_nums
+
+    def _next_comp_key() -> str:
+        used_nums = _used_comp_nums()
         n = 1
         while n in used_nums:
             n += 1
         return f"COMPARABLE NO. {n}"
 
-    for _, cv in new_comps.items():
+    for ck, cv in new_comps.items():
         if not cv:
             continue
         match_key = _find_matching_key(cv)
@@ -2100,7 +2159,50 @@ def merge_rent_schedule_comps(
                 if fv and (fk not in existing_comps[match_key] or not existing_comps[match_key][fk]):
                     existing_comps[match_key][fk] = fv
         else:
-            existing_comps[_next_comp_key()] = cv
+            m_ck = re.search(r'(\d+)', str(ck or ""))
+            explicit_num = int(m_ck.group(1)) if m_ck else None
+            if explicit_num and explicit_num not in _used_comp_nums():
+                existing_comps[f"COMPARABLE NO. {explicit_num}"] = cv
+            else:
+                existing_comps[_next_comp_key()] = cv
+
+
+def compute_blank_rent_comp_slots(
+    comps_dict: Optional[Dict[str, Any]],
+    raw_blank_slots: Optional[List[int]] = None,
+) -> List[int]:
+    """
+    Identifies blank/skipped Form 1007 rental comparable columns (e.g., COMPARABLE NO. 6
+    left completely empty between COMPARABLE NO. 5 and COMPARABLE NO. 7, or slots 1..3
+    left blank when fewer than 3 comparables are present).
+    """
+    meaningful_keys = (
+        "Address", "Proximity to Subject", "Date Lease Begins", "Date Lease Expires",
+        "Monthly Rental", "Adjusted Monthly Rent", "Data Source",
+        "Indicated Monthly Market Rent", "Gross Living Area",
+    )
+    populated_nums: set = set()
+    for ck, cv in (comps_dict or {}).items():
+        if not isinstance(cv, dict):
+            continue
+        if not any(str(cv.get(mk, "")).strip() for mk in meaningful_keys):
+            continue
+        m_cn = re.search(r'(\d+)', str(ck))
+        if m_cn:
+            populated_nums.add(int(m_cn.group(1)))
+
+    max_comp_num = max(populated_nums) if populated_nums else 0
+    candidate_blanks = set(raw_blank_slots or [])
+    for n_gap in range(1, max_comp_num + 1):
+        if n_gap not in populated_nums:
+            candidate_blanks.add(n_gap)
+
+    if populated_nums:
+        return sorted(
+            n for n in candidate_blanks
+            if n not in populated_nums and (n < max_comp_num or len(populated_nums) < 3)
+        )
+    return sorted(n for n in candidate_blanks if n <= 3)
 
 
 def find_form_216_pages(doc) -> Dict[str, Optional[int]]:
@@ -3826,17 +3928,17 @@ def classify_subject_view_label(raw_label: str, page_context: str = "") -> Optio
 
 
 _PHOTO_LABEL_KEYWORD_MAP = [
-    (re.compile(r'\b(?:mbr|master\s*bed(?:room)?|primary\s*bed(?:room)?|primary\s*suite|br\s*\d+|bdrm|bed\s*\d+|bedroom)\b', re.I), 'Bedroom'),
-    (re.compile(r'\b(?:half\s*bath|powder\s*room|lavatory|full\s*bath|master\s*bath|primary\s*bath|bath(?:room)?)\b', re.I), 'Bathroom'),
-    (re.compile(r'\b(?:kitchen|kitchenette|kitch)\b', re.I), 'Kitchen'),
-    (re.compile(r'\b(?:living\s*room|family\s*room|great\s*room|sitting\s*room|den|rec\s*room)\b', re.I), 'Living Area'),
-    (re.compile(r'\b(?:dining\s*room|dining\s*area|breakfast(?:\s*(?:room|rm|nook|area))?|brkfst|dinette)\b', re.I), 'Dining Area'),
-    (re.compile(r'\b(?:basement|bsmt|below\s*grade|cellar)\b', re.I), 'Basement'),
+    (re.compile(r'\b(?:mbr|master\s*bed(?:room)?|primary\s*bed(?:room)?|primary\s*suite|br\b|br\s*#?\s*\d+|bdrm|bdr\b|bed\s*\d+|bedroom)\b', re.I), 'Bedroom'),
+    (re.compile(r'\b(?:half\s*bath|half\s*ba|powder\s*room|lavatory|full\s*bath|full\s*ba|master\s*bath|primary\s*bath|bath(?:room)?|bth|ba)\b', re.I), 'Bathroom'),
+    (re.compile(r'\b(?:kitchen|kitchenette|kitch|kit|kt)\b', re.I), 'Kitchen'),
+    (re.compile(r'\b(?:living\s*room|living\s*area|lr|liv(?:\s*rm)?|family\s*room|fam\s*rm|fr|great\s*room|gr|sitting\s*room|den|rec\s*room)\b', re.I), 'Living Area'),
+    (re.compile(r'^(?!\s*\d{1,6}\s+).*\b(?:dining\s*room|dining\s*area|dining|din|dr(?:\s*#?\s*\d+)?|breakfast(?:\s*(?:room|rm|nook|area))?|brkfst|dinette)\b', re.I), 'Dining Area'),
+    (re.compile(r'\b(?:basement|bsmt|below\s*grade|lower\s*level|cellar)\b', re.I), 'Basement'),
     (re.compile(r'\b(?:rear\s*view|back\s*yard|rear\s*exterior|subject\s*rear)\b', re.I), 'Exterior Rear'),
     (re.compile(r'\b(?:front\s*view|front\s*exterior|subject\s*front)\b', re.I), 'Exterior Front'),
     (re.compile(r'\b(?:street\s*view|street\s*scene)\b', re.I), 'Street View'),
-    (re.compile(r'\b(?:garage|carport|driveway)\b', re.I), 'Garage / Parking'),
-    (re.compile(r'\b(?:laundry|utility\s*room|mud\s*room)\b', re.I), 'Utility / Laundry'),
+    (re.compile(r'\b(?:garage|gar|carport|driveway)\b', re.I), 'Garage / Parking'),
+    (re.compile(r'\b(?:laundry|laun|utility\s*room|util|mud\s*room)\b', re.I), 'Utility / Laundry'),
 ]
 
 
@@ -4119,6 +4221,27 @@ def extract_photos_from_xml(
     photo_count = 0
     plumber_doc = None  # Lazy-opened only if PyMuPDF word/block matching misses a label
     ocr_extractor = None  # Lazy-loaded only if vector + pdfplumber matching misses a label
+
+    def _append_blank_slots_for_page(pg, p_num: int, b_blocks: List[Any], frames_list: List[Any]) -> None:
+        nonlocal photo_count
+        try:
+            try:
+                from map_extractor_cli import detect_blank_photo_slots_on_page
+            except ImportError:
+                try:
+                    from appraisal_review.map_extractor_cli import detect_blank_photo_slots_on_page
+                except ImportError:
+                    _parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                    if _parent_dir not in sys.path:
+                        sys.path.insert(0, _parent_dir)
+                    from map_extractor_cli import detect_blank_photo_slots_on_page
+            _page_items = [p for p in photos if p.get("page") == p_num]
+            for bs in detect_blank_photo_slots_on_page(pg, p_num, b_blocks, frames_list, _page_items):
+                photo_count += 1
+                bs["id"] = f"photo_{photo_count}"
+                photos.append(bs)
+        except Exception:
+            pass
 
     # 3. Iterate through pages and extract photos using ultra-fast page.get_image_info
     skip_form_headers = [
@@ -4433,7 +4556,12 @@ def extract_photos_from_xml(
                 pass
 
         photo_frames = [fp[0] for fp in frame_pairs]
+        blocks = page.get_text("blocks")
+        body_blocks = [b for b in blocks if b[1] >= 82] # Ignore page top header metadata
+
         if not photo_frames:
+            if is_photo_addendum_page:
+                _append_blank_slots_for_page(page, p_no, body_blocks, [])
             continue
 
         # Filter out full-page form background images on text addenda pages
@@ -4445,9 +4573,6 @@ def extract_photos_from_xml(
         # Sort frames: top-to-bottom, left-to-right
         frame_pairs.sort(key=lambda fp: (round(fp[0].y0 / 50), fp[0].x0))
         photo_frames = [fp[0] for fp in frame_pairs]
-
-        blocks = page.get_text("blocks")
-        body_blocks = [b for b in blocks if b[1] >= 82] # Ignore page top header metadata
         page_words = [w for w in (page.get_text("words") or []) if w[1] >= 82]
         page_mid_x = float(page.rect.width) / 2.0
 
@@ -4927,6 +5052,10 @@ def extract_photos_from_xml(
                     photo_item["image_quality"] = qm
                 _pix = None
                 _q_pix = None
+
+        # Detect any borderless blank photo slots (e.g., Rental 6 with labels only and no image/frame) on this page
+        if is_photo_addendum_page or frame_pairs:
+            _append_blank_slots_for_page(page, p_no, body_blocks, photo_frames)
 
     # Final pass to ensure all Subject and Interior photos have the verified Subject property address
     sub_ref = (reference_records.get("subject") or {}) if reference_records else {}
@@ -7248,6 +7377,7 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
 
                 # Check for Form 1007 Comparable Rent Schedule in embedded PDF
                 rent_pages = find_comparable_rent_schedule_pages(doc)
+                raw_pdf_blank_rent_slots: List[int] = []
                 if rent_pages:
                     for p_idx in rent_pages:
                         pdf_rent_data = extract_rent_schedule_from_pdf_page(doc[p_idx], start_comp_num=1)
@@ -7255,8 +7385,9 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
                         for sk, sv in pdf_rent_data.get("Subject", {}).items():
                             if sv and (sk not in single_family_rent_schedule or not single_family_rent_schedule[sk]):
                                 single_family_rent_schedule[sk] = sv
-                        # Merge Comps (deduplicating against XML and earlier PDF pages)
+                        # Merge Comps (deduplicating against XML and earlier PDF pages, preserving true comp numbers)
                         merge_rent_schedule_comps(sf_rent_comps, pdf_rent_data.get("comparables", {}))
+                        raw_pdf_blank_rent_slots.extend(pdf_rent_data.get("blank_slots") or [])
                         # Merge Reconciliation
                         for rk, rv in pdf_rent_data.get("reconciliation", {}).items():
                             if rv:
@@ -7356,6 +7487,12 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
 
     if has_216 and form_type and not re.search(r'\b216\b', str(form_type)):
         form_type = f"{form_type} + 216"
+
+    # Track blank/skipped comparable columns on Form 1007 Rent Schedule (e.g. COMPARABLE NO. 6 left empty)
+    blank_rent_comp_slots = compute_blank_rent_comp_slots(
+        sf_rent_comps,
+        locals().get("raw_pdf_blank_rent_slots", []) or [],
+    )
 
     # 2b. Form 1007 Single Family Comparable Rent Schedule (keep strictly separate from Form 1025 Comparable Rental Data)
     comparable_rent_schedule: Dict[str, Any] = {}
@@ -11242,6 +11379,12 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
                 })
     rental_grid_addresses["details"] = rental_addr_details
     rental_grid_addresses["addresses"] = [d["address"] for d in rental_addr_details if d.get("address")]
+    if blank_rent_comp_slots:
+        rental_grid_addresses["blank_slots"] = blank_rent_comp_slots
+        clean_data["BLANK_RENT_COMP_SLOTS"] = blank_rent_comp_slots
+        clean_data["blank_rent_comp_slots"] = blank_rent_comp_slots
+        fields["BLANK_RENT_COMP_SLOTS"] = blank_rent_comp_slots
+        fields["blank_rent_comp_slots"] = blank_rent_comp_slots
 
     clean_data["sales_grid_addresses"] = sales_grid_addresses
     clean_data["SALES_GRID_ADDRESSES"] = sales_grid_addresses
@@ -11446,13 +11589,17 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         bed_photo_count = 0
         half_bath_photo_count = 0
         full_bath_photo_count = 0
+        living_photo_count = 0
+        kitchen_photo_count = 0
+        dining_photo_count = 0
+        other_photo_count = 0
         seen_bed_keys = set()
         seen_half_bath_keys = set()
         seen_full_bath_keys = set()
-        distinct_living = set()
-        distinct_kitchen = set()
-        distinct_dining = set()
-        distinct_other = set()
+        seen_living_keys = set()
+        seen_kitchen_keys = set()
+        seen_dining_keys = set()
+        seen_other_keys = set()
         distinct_basement = set()
         bsmt_rr_count = 0
         bsmt_br_count = 0
@@ -11472,49 +11619,61 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
                     if pass_with_qual and base_key in seen_bsmt_keys:
                         continue
                     seen_bsmt_keys.add(base_key)
-                    if re.search(r'\b(?:bedroom|bdrm|bed\b|mbr\b|master\s*bed|primary\s*bed|guest\s*bed|br\s*\d*)\b', norm_cap):
+                    if re.search(r'\b(?:bedroom|bdrm|bdr\b|bed\b|mbr\b|br\b|br\s*#?\s*\d+|master\s*bed|primary\s*bed|guest\s*bed)\b', norm_cap):
                         bsmt_br_count += 1
-                    elif re.search(r'(?:^|[\s\b])(?:half[\s-]*(?:bath(?:room)?|bth|ba)|1\/2[\s-]*(?:bath(?:room)?|bth|ba)|0?\.5[\s-]*(?:bath(?:room)?|bth|ba)|(?:bath(?:room)?|bth|ba)\s*(?:\(\s*)?(?:half|1\/2|0?\.5)(?:\s*\))?|powder(?:\s*room)?|lav(?:atory)?|wc)\b', norm_cap):
+                    elif re.search(r'(?:^|[\s\b])(?:half[\s-]*(?:bath(?:room)?|bth|ba)|1\/2[\s-]*(?:bath(?:room)?|bth|ba)|0?\.5[\s-]*(?:bath(?:room)?|bth|ba)|(?:bath(?:room)?|bth|ba)\s*(?:\(\s*)?(?:half|1\/2|0?\.5)(?:\s*\))?|powder(?:\s*room)?|lav(?:atory)?|wc|hb\b)\b', norm_cap):
                         bsmt_half_ba_count += 1
-                    elif re.search(r'\b(?:full\s*bath|full\s*ba|master\s*bath|primary\s*bath|guest\s*bath|hall\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b|3\/4\s*bath)\b', norm_cap):
+                    elif re.search(r'\b(?:full\s*bath|full\s*ba|master\s*bath|primary\s*bath|guest\s*bath|hall\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b|ba\b|ba\s*#?\s*\d+|3\/4\s*(?:bath|ba))\b', norm_cap):
                         bsmt_full_ba_count += 1
                     elif re.search(r'\b(?:rec(?:reation)?|family\s*room|game\s*room|media\s*room|play\s*room)\b', norm_cap):
                         bsmt_rr_count += 1
-                    elif re.search(r'\b(?:kitchen|kitchenette|kit\b|dining|den\b|office\b|study\b|bar\b|wet\s*bar|wetbar|bonus)\b', norm_cap):
+                    elif re.search(r'\b(?:kitchen|kitchenette|kitch|kit\b|kt\b|dining|din\b|den\b|office\b|ofc\b|study\b|bar\b|wet\s*bar|wetbar|bonus)\b', norm_cap) or (not re.match(r'^\s*\d{1,6}\s+', norm_cap) and re.search(r'\bdr(?:\s*#?\s*\d+)?\b', norm_cap)):
                         bsmt_o_count += 1
                     continue
 
-                if re.search(r'\b(?:bedroom|bdrm|bed\b|mbr\b|master\s*bed|primary\s*bed|guest\s*bed)\b', norm_cap):
+                if re.search(r'\b(?:bedroom|bdrm|bdr\b|bed\b|mbr\b|br\b|br\s*#?\s*\d+|master\s*bed|primary\s*bed|guest\s*bed)\b', norm_cap):
                     if pass_with_qual and base_key in seen_bed_keys:
                         continue
                     seen_bed_keys.add(base_key)
                     bed_photo_count += 1
-                elif re.search(r'(?:^|[\s\b])(?:half[\s-]*(?:bath(?:room)?|bth|ba)|1\/2[\s-]*(?:bath(?:room)?|bth|ba)|0?\.5[\s-]*(?:bath(?:room)?|bth|ba)|(?:bath(?:room)?|bth|ba)\s*(?:\(\s*)?(?:half|1\/2|0?\.5)(?:\s*\))?|powder(?:\s*room)?|lav(?:atory)?|wc)\b', norm_cap):
+                elif re.search(r'(?:^|[\s\b])(?:half[\s-]*(?:bath(?:room)?|bth|ba)|1\/2[\s-]*(?:bath(?:room)?|bth|ba)|0?\.5[\s-]*(?:bath(?:room)?|bth|ba)|(?:bath(?:room)?|bth|ba)\s*(?:\(\s*)?(?:half|1\/2|0?\.5)(?:\s*\))?|powder(?:\s*room)?|lav(?:atory)?|wc|hb\b)\b', norm_cap):
                     if pass_with_qual and base_key in seen_half_bath_keys:
                         continue
                     seen_half_bath_keys.add(base_key)
                     half_bath_photo_count += 1
-                elif re.search(r'\b(?:full\s*bath|full\s*ba|master\s*bath|primary\s*bath|guest\s*bath|hall\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b|3\/4\s*bath)\b', norm_cap):
+                elif re.search(r'\b(?:full\s*bath|full\s*ba|master\s*bath|primary\s*bath|guest\s*bath|hall\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b|ba\b|ba\s*#?\s*\d+|3\/4\s*(?:bath|ba))\b', norm_cap):
                     if pass_with_qual and base_key in seen_full_bath_keys:
                         continue
                     seen_full_bath_keys.add(base_key)
                     full_bath_photo_count += 1
-                elif re.search(r'\b(?:living|family\s*room|great\s*room|sitting\s*room)\b', norm_cap):
-                    distinct_living.add(base_key)
-                elif re.search(r'\b(?:kitchen|kitchenette|kit\b)\b', norm_cap):
-                    distinct_kitchen.add(base_key)
-                elif re.search(r'\b(?:dining|dinette|breakfast(?:\s*(?:room|rm|nook|area))?|brkfst|brkfast)\b', norm_cap):
-                    distinct_dining.add(base_key)
-                elif re.search(r'\b(?:den\b|office\b|study\b|library\b|sunroom\b|bonus\s*room)\b', norm_cap):
-                    distinct_other.add(base_key)
+                elif re.search(r'\b(?:living|lr\b|lr\s*#?\s*\d+|liv(?:\s*rm)?|fam(?:\s*rm)?|family\s*room|fr\b|great\s*room|gr\b|sitting\s*room)\b', norm_cap):
+                    if pass_with_qual and base_key in seen_living_keys:
+                        continue
+                    seen_living_keys.add(base_key)
+                    living_photo_count += 1
+                elif re.search(r'\b(?:kitchen|kitchenette|kitch|kit\b|kit\s*#?\s*\d+|kt\b)\b', norm_cap):
+                    if pass_with_qual and base_key in seen_kitchen_keys:
+                        continue
+                    seen_kitchen_keys.add(base_key)
+                    kitchen_photo_count += 1
+                elif re.search(r'\b(?:dining|dinette|breakfast(?:\s*(?:room|rm|nook|area))?|brkfst|brkfast|din\b)\b', norm_cap) or (not re.match(r'^\s*\d{1,6}\s+', norm_cap) and re.search(r'\bdr(?:\s*#?\s*\d+)?\b', norm_cap)):
+                    if pass_with_qual and base_key in seen_dining_keys:
+                        continue
+                    seen_dining_keys.add(base_key)
+                    dining_photo_count += 1
+                elif re.search(r'\b(?:den\b|office\b|ofc\b|study\b|library\b|sunroom\b|bonus\s*room)\b', norm_cap):
+                    if pass_with_qual and base_key in seen_other_keys:
+                        continue
+                    seen_other_keys.add(base_key)
+                    other_photo_count += 1
 
         bed_count = bed_photo_count
         full_bath_count = full_bath_photo_count
         half_bath_count = half_bath_photo_count
-        living_count = len(distinct_living)
-        kitchen_count = len(distinct_kitchen)
-        dining_count = len(distinct_dining)
-        other_count = len(distinct_other)
+        living_count = living_photo_count
+        kitchen_count = kitchen_photo_count
+        dining_count = dining_photo_count
+        other_count = other_photo_count
 
         tot_room_count = bed_count + living_count + kitchen_count + dining_count + other_count
         bath_disp = "—"
@@ -11680,8 +11839,6 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
             m_type = "Flood Map"
         elif "location" in cap_l or "comparable" in cap_l or "vicinity" in cap_l or "sales" in cap_l or "comps" in cap_l:
             m_type = "Location Map"
-        elif not any(m.get("map_type") == "Location Map" for m in maps_list):
-            m_type = "Location Map"
         else:
             m_type = caption
 
@@ -11716,21 +11873,23 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
                     "map_type": "Location Map",
                     "page_number": p_num,
                     "grid_data": sc["grid_data"],
-                    "status": "Verified from Sales Grid"
+                    "is_synthesized": True,
+                    "status": "Grid Reference Only (Pending Map OCR)"
                 }
                 comp_pins.append(cp)
                 all_pins_list.append(cp)
             maps_list.append({
                 "page_number": p_num,
                 "map_type": "Location Map",
-                "subject": sub_pin,
+                "subject": {**sub_pin, "is_synthesized": True},
                 "comparables": comp_pins,
                 "rentals": [],
                 "comparables_only": comp_pins,
                 "listings": [],
-                "pins": [sub_pin] + comp_pins,
+                "pins": [{**sub_pin, "is_synthesized": True}] + comp_pins,
                 "has_rentals": False,
                 "has_comparables": len(comp_pins) > 0,
+                "is_vector_exhibit": not bool(img_preview),
                 "image_preview": img_preview
             })
         elif m_type == "Rentals Map":
@@ -11749,21 +11908,23 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
                     "map_type": "Rentals Map",
                     "page_number": p_num,
                     "grid_data": rc["grid_data"],
-                    "status": "Verified from Rental Schedule"
+                    "is_synthesized": True,
+                    "status": "Grid Reference Only (Pending Map OCR)"
                 }
                 rent_pins.append(rp)
                 all_pins_list.append(rp)
             maps_list.append({
                 "page_number": p_num,
                 "map_type": "Rentals Map",
-                "subject": sub_pin,
+                "subject": {**sub_pin, "is_synthesized": True},
                 "comparables": rent_pins,
                 "rentals": rent_pins,
                 "comparables_only": [],
                 "listings": [],
-                "pins": [sub_pin] + rent_pins,
+                "pins": [{**sub_pin, "is_synthesized": True}] + rent_pins,
                 "has_rentals": len(rent_pins) > 0,
                 "has_comparables": False,
+                "is_vector_exhibit": not bool(img_preview),
                 "image_preview": img_preview
             })
         elif m_type == "Aerial Map":
@@ -11795,99 +11956,7 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
                 "image_preview": img_preview
             })
 
-    # Ensure Location Map, Aerial Map, and Rentals Map are always available
-    has_loc = any(m.get("map_type") == "Location Map" for m in maps_list)
-    if not has_loc:
-        comp_pins = []
-        for sc in sales_comps_list:
-            cp = {
-                "item_type": "Comparable",
-                "label": f"Comparable #{sc['comp_num']}",
-                "street": sc["street"],
-                "city": sc["city"],
-                "state": sc["state"],
-                "zipcode": sc["zipcode"],
-                "address": sc["address"],
-                "proximity": sc["proximity"],
-                "price": sc["price"],
-                "map_type": "Location Map",
-                "page_number": 1,
-                "grid_data": sc["grid_data"],
-                "status": "Verified from Sales Grid"
-            }
-            comp_pins.append(cp)
-            all_pins_list.append(cp)
-        maps_list.insert(0, {
-            "page_number": 1,
-            "map_type": "Location Map",
-            "subject": sub_pin,
-            "comparables": comp_pins,
-            "rentals": [],
-            "comparables_only": comp_pins,
-            "listings": [],
-            "pins": [sub_pin] + comp_pins,
-            "has_rentals": False,
-            "has_comparables": len(comp_pins) > 0,
-            "image_preview": ""
-        })
-
-    has_aerial = any(m.get("map_type") == "Aerial Map" for m in maps_list)
-    if not has_aerial:
-        aer_pin = dict(sub_pin)
-        aer_pin["map_type"] = "Aerial Map"
-        aer_pin["page_number"] = 2
-        maps_list.append({
-            "page_number": 2,
-            "map_type": "Aerial Map",
-            "subject": aer_pin,
-            "comparables": [],
-            "rentals": [],
-            "comparables_only": [],
-            "listings": [],
-            "pins": [aer_pin],
-            "has_rentals": False,
-            "has_comparables": False,
-            "image_preview": ""
-        })
-
-    has_rental = any(m.get("map_type") == "Rentals Map" for m in maps_list)
-    if not has_rental and len(rental_comps_list) > 0:
-        rent_pins = []
-        for rc in rental_comps_list:
-            rp = {
-                "item_type": "Rental",
-                "label": f"Rental #{rc['comp_num']}",
-                "street": rc["street"],
-                "city": rc["city"],
-                "state": rc["state"],
-                "zipcode": rc["zipcode"],
-                "address": rc["address"],
-                "proximity": rc["proximity"],
-                "price": rc["price"],
-                "map_type": "Rentals Map",
-                "page_number": 3,
-                "grid_data": rc["grid_data"],
-                "status": "Verified from Rental Schedule"
-            }
-            rent_pins.append(rp)
-            all_pins_list.append(rp)
-        r_sub = dict(sub_pin)
-        r_sub["map_type"] = "Rentals Map"
-        r_sub["page_number"] = 3
-        maps_list.append({
-            "page_number": 3,
-            "map_type": "Rentals Map",
-            "subject": r_sub,
-            "comparables": rent_pins,
-            "rentals": rent_pins,
-            "comparables_only": [],
-            "listings": [],
-            "pins": [r_sub] + rent_pins,
-            "has_rentals": len(rent_pins) > 0,
-            "has_comparables": False,
-            "image_preview": ""
-        })
-
+    # Do NOT fabricate Location Map, Aerial Map, or Rentals Map when the report contains no such exhibit.
     sketches_list = []
     for sk in sketch_items:
         sketches_list.append({

@@ -88,6 +88,62 @@ export const isAduLabel = (lbl) => {
         /\badu\b/i.test(s);
 };
 
+/**
+ * Extracts Subject photo labels indicating the presence of an ADU / Accessory Dwelling Unit.
+ * Ignores comparable, rental, map, and sketch photos so comparable ADUs do not trigger subject errors.
+ */
+export const getAduPhotoLabels = (data = {}) => {
+    const candidates = [
+        data?.EXTRACTED_PHOTOS,
+        data?.extracted_photos,
+        data?.clean_data?.EXTRACTED_PHOTOS,
+        data?.clean_data?.extracted_photos,
+        data?.Subject?.EXTRACTED_PHOTOS,
+        data?.Subject?.extracted_photos,
+        data?.fields?.EXTRACTED_PHOTOS,
+        data?.fields?.extracted_photos,
+    ];
+    let photos = null;
+    for (const c of candidates) {
+        if (Array.isArray(c) && c.length > 0) {
+            photos = c;
+            break;
+        }
+    }
+    if (!photos) return [];
+
+    const aduRe = /\b(?:ADU|A\.D\.U\.?|Accessory\s+(?:Dwelling\s+)?Unit)\b/i;
+    const seen = new Set();
+    const matches = [];
+
+    for (const p of photos) {
+        if (!p || typeof p !== 'object') continue;
+        const cat = String(p.category || '').toLowerCase();
+        if (
+            cat.includes('comparable') ||
+            cat.includes('rental') ||
+            cat.includes('map') ||
+            cat.includes('sketch')
+        ) {
+            continue;
+        }
+        const texts = [p.caption, p.title, p.label, p.original_label, p.normalized_label];
+        for (const raw of texts) {
+            const t = String(raw || '').trim();
+            if (!t) continue;
+            if (aduRe.test(t)) {
+                const key = t.toLowerCase();
+                if (!seen.has(key)) {
+                    seen.add(key);
+                    matches.push(t);
+                }
+                break;
+            }
+        }
+    }
+    return matches;
+};
+
 export const getAduSalesGridStatus = (data = {}) => {
     if (!data || typeof data !== 'object') {
         return {
@@ -341,6 +397,17 @@ export const checkUnits = (field, text, data = {}) => {
     const aduVal = getAduFileCheckValue(data);
     const hasAdditions = value.toLowerCase().includes('addition');
     const isOne = value === '1' || value.toLowerCase().includes('one');
+    const aduPhotoLabels = getAduPhotoLabels(data);
+
+    if (aduPhotoLabels.length > 0 && !isOneWithAccessoryUnit(value) && !hasAdditions) {
+        const preview = aduPhotoLabels.slice(0, 3).join(', ') +
+            (aduPhotoLabels.length > 3 ? `, +${aduPhotoLabels.length - 3} more` : '');
+        return {
+            isError: true,
+            skipBlankFilter: true,
+            message: `ADU is present in extracted photos (${preview}), so '# of Units' must be marked on 'One with Accessory Unit' (currently '${value}').`
+        };
+    }
 
     if (isPositiveAdu(aduVal)) {
         if (isOneWithAccessoryUnit(value) || hasAdditions) {

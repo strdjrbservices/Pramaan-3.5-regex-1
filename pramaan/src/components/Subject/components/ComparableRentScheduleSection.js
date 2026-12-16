@@ -4,6 +4,8 @@ import LibraryBooksIcon from '@mui/icons-material/LibraryBooks';
 import { EditableField } from './EditableField';
 import {
   checkRentScheduleToBeBracketing,
+  getBlankRentalComparableSlots,
+  getBlankRentalPhotoSlots,
   getRentScheduleToBeValue,
   parseRentalAmount
 } from '../../../validations/rentScheduleValidation';
@@ -223,9 +225,21 @@ const ComparableRentScheduleSection = ({
   };
 
   const presentCompsCount = (comparableRents || []).filter(rent => isCompDataPresent(rent)).length;
+  const blankRentalSlots = getBlankRentalComparableSlots(allData);
+  const blankRentalPhotoSlots = getBlankRentalPhotoSlots(allData);
+  const blankSlotSet = new Set(blankRentalSlots);
+  const blankPhotoCompNumSet = new Set(
+    blankRentalPhotoSlots.map((bp) => bp.compNum).filter((n) => n !== null && n !== undefined)
+  );
+  const maxPresentIdx = (comparableRents || []).reduce(
+    (maxI, rent, idx) => (isCompDataPresent(rent) ? idx : maxI),
+    -1
+  );
 
   const activeComparableRents = (comparableRents || []).filter((rent, idx) => {
-    return isCompDataPresent(rent) || idx < 3;
+    const mNum = String(rent).match(/\d+/);
+    const cNum = mNum ? parseInt(mNum[0], 10) : idx + 1;
+    return isCompDataPresent(rent) || idx < 3 || idx < maxPresentIdx || blankSlotSet.has(cNum) || blankPhotoCompNumSet.has(cNum);
   });
 
   return (
@@ -260,6 +274,35 @@ const ComparableRentScheduleSection = ({
           <span>minimum 3 rental comparables will be present</span>
         </div>
       )}
+      {(blankRentalSlots.length > 0 || blankRentalPhotoSlots.length > 0) && (
+        <div
+          className="alert alert-danger m-3 mb-2"
+          role="alert"
+          style={{
+            fontWeight: 600,
+            fontSize: '0.875rem',
+            backgroundColor: '#f8d7da',
+            color: '#721c24',
+            border: '1px solid #f5c6cb',
+            borderRadius: '4px',
+            padding: '10px 14px'
+          }}
+        >
+          <span style={{ marginRight: '8px' }}>⚠️</span>
+          <span>
+            {blankRentalSlots.length > 0 && (
+              <>
+                Blank / missing column(s) in Comparable Rent Schedule: {blankRentalSlots.map((n) => `COMPARABLE NO. ${n}`).join(', ')}.{' '}
+              </>
+            )}
+            {blankRentalPhotoSlots.length > 0 && (
+              <>
+                Blank / missing photo slot(s) in Photo Addendum: {blankRentalPhotoSlots.map((bp) => `${bp.title}${bp.page ? ` (Page ${bp.page})` : ''}`).join(', ')}.
+              </>
+            )}
+          </span>
+        </div>
+      )}
       <div className="card-body p-0 table-container" style={{ overflowX: 'auto' }}>
         <table className="table table-bordered mb-0" style={{ fontSize: '0.8rem', borderCollapse: 'collapse', minWidth: '900px' }}>
           <thead className="table-light">
@@ -268,19 +311,34 @@ const ComparableRentScheduleSection = ({
               <th className="border border-gray-400 p-1 bg-gray-200 align-middle" style={{ width: '18%' }}>SUBJECT</th>
               {activeComparableRents.map((rent, idx) => {
                 const isPresent = isCompDataPresent(rent);
+                const mNum = String(rent).match(/\d+/);
+                const cNum = mNum ? parseInt(mNum[0], 10) : idx + 1;
                 const isMissingRequired = idx < 3 && !isPresent;
+                const isBlankGap = !isPresent && (idx < maxPresentIdx || blankSlotSet.has(cNum));
+                const isMissingPhoto = blankPhotoCompNumSet.has(cNum);
+                const hasColAlert = isMissingRequired || isBlankGap || isMissingPhoto;
 
                 return (
                   <th
                     key={idx}
                     colSpan={2}
                     className="border border-gray-400 p-1 bg-gray-200 text-center align-middle"
-                    style={isMissingRequired ? { backgroundColor: '#f8d7da', color: '#721c24' } : {}}
+                    style={hasColAlert ? { backgroundColor: '#f8d7da', color: '#721c24' } : {}}
                   >
                     <div>{rent}</div>
                     {isMissingRequired && (
                       <div style={{ fontSize: '0.7rem', color: '#dc3545', fontWeight: 'bold' }}>
                         (Missing - Required)
+                      </div>
+                    )}
+                    {!isMissingRequired && isBlankGap && (
+                      <div style={{ fontSize: '0.7rem', color: '#dc3545', fontWeight: 'bold' }}>
+                        (Blank / Missing{isMissingPhoto ? ' + No Photo' : ''})
+                      </div>
+                    )}
+                    {!isMissingRequired && !isBlankGap && isMissingPhoto && (
+                      <div style={{ fontSize: '0.7rem', color: '#dc3545', fontWeight: 'bold' }}>
+                        (Blank Photo Slot)
                       </div>
                     )}
                   </th>

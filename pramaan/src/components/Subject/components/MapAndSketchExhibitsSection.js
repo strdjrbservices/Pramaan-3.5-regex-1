@@ -58,6 +58,10 @@ import { VERIFY_IMAGES_URL } from './ImageVerificationBanner';
 import { API_BASE_URL } from '../utils/utils.js';
 import { InteractiveZoomImageViewer, DraggableDialogPaper } from './InteractiveZoomImageViewer.js';
 import {
+  getBlankRentalComparableSlots,
+  getBlankRentalPhotoSlots
+} from '../../../validations/rentScheduleValidation';
+import {
   ROOM_THEMES,
   DEFAULT_ROOM_THEME,
   classifyRoomLabel,
@@ -94,6 +98,7 @@ const getRoomIconComponent = (category) => {
 const cleanAddressArtifacts = (str) => {
   if (!str || typeof str !== 'string') return '';
   return str
+    .replace(/^\s*(?:1[0-9]|[1-9])\s+(?=\d{2,6}(?:-\d{1,6})?\s+[A-Za-z])/, '')
     .replace(/,\s*-\s*,/g, ', ')
     .replace(/,\s*-\s*$/g, '')
     .replace(/^\s*-\s*,\s*/g, '')
@@ -405,32 +410,71 @@ const cleanPinAddress = (pin, subjectPin = null, compIndex = null) => {
 
   const fullAddress = cleanAddressArtifacts(`${street}${city ? `, ${city}` : ''}${state ? `, ${state}` : ''}${zipcode ? ` ${zipcode}` : ''}`);
 
+  const isSynthesized = Boolean(
+    pin.is_synthesized ||
+    pin.isSynthesized ||
+    pin.status === 'Verified from Grid & Photo Addenda' ||
+    pin.status === 'Verified from Photo Addenda' ||
+    pin.status === 'Verified from Rental Schedule'
+  );
+
   return {
     item_type: isSub ? 'Subject' : (isRental ? 'Rental' : 'Comparable'),
     label,
-    street,
-    city,
-    state,
-    zipcode,
-    fullAddress,
+    street: isSynthesized ? '' : street,
+    city: isSynthesized ? '' : city,
+    state: isSynthesized ? '' : state,
+    zipcode: isSynthesized ? '' : zipcode,
+    fullAddress: isSynthesized ? '' : fullAddress,
     miles,
-    proximity,
+    proximity: isSynthesized ? '' : proximity,
+    isSynthesized,
     photo_data: pin.photo_data || null,
     raw_pin: pin
   };
 };
 
 const getComparablePhotoData = (compInfo, compIndex, scanResult, allData, data) => {
-  if (compInfo?.photo_data) return compInfo.photo_data;
-  if (compInfo?.raw_pin?.photo_data) return compInfo.raw_pin.photo_data;
-
   const isRental = compInfo?.item_type === 'Rental' || 
                    /rental/i.test(compInfo?.label || '') ||
                    compInfo?.isRental;
+  const prelinkedPhoto = compInfo?.photo_data || compInfo?.raw_pin?.photo_data;
+  if (prelinkedPhoto) {
+    const pSt = (compInfo?.street || compInfo?.address || '').trim();
+    const phAddr = (prelinkedPhoto.address || '').trim();
+    const mPinH = pSt.match(/^([0-9]{1,6}(?:-[0-9]{1,6})?)/);
+    const mPhH = phAddr.match(/^([0-9]{1,6}(?:-[0-9]{1,6})?)/);
+    const isSalePhotoForRental = Boolean(
+      isRental &&
+      prelinkedPhoto.sale_price &&
+      !prelinkedPhoto.rent_amount &&
+      !prelinkedPhoto.monthly_rent &&
+      !prelinkedPhoto.is_rental &&
+      prelinkedPhoto.category !== 'Rental'
+    );
+    if (!isSalePhotoForRental && (!mPinH || !mPhH || mPinH[1] === mPhH[1])) {
+      return prelinkedPhoto;
+    }
+  }
   const compPhotosList = scanResult?.comparable_photos || [];
   const allPhotos = allData?.EXTRACTED_PHOTOS || data?.EXTRACTED_PHOTOS || allData?.extracted_photos || data?.extracted_photos ||
                     allData?.clean_data?.EXTRACTED_PHOTOS || data?.clean_data?.EXTRACTED_PHOTOS || [];
   
+  const getPhotoAddrStr = (p) => {
+    if (!p) return '';
+    if (p.address && /\d/.test(p.address)) return p.address;
+    if (p.street && /\d/.test(p.street)) return p.street;
+    if (p.caption && /^\s*\d{1,6}\s+[A-Za-z0-9]/.test(p.caption)) return p.caption;
+    if (p.title && /^\s*\d{1,6}\s+[A-Za-z0-9]/.test(p.title)) return p.title;
+    return p.address || p.street || '';
+  };
+
+  const withNormalizedPhotoAddr = (p) => {
+    if (!p) return null;
+    const addr = getPhotoAddrStr(p);
+    return p.address ? p : (addr ? { ...p, address: addr } : p);
+  };
+
   const allCandidatePhotos = [
     ...(compPhotosList || []).filter(Boolean),
     ...allPhotos.filter(p => p && (
@@ -443,7 +487,8 @@ const getComparablePhotoData = (compInfo, compIndex, scanResult, allData, data) 
       /rental/i.test(p.caption || '') ||
       /rental/i.test(p.label || '') ||
       p.is_rental ||
-      ((p.comp_number || p.comp_num) && p.address) ||
+      ((p.comp_number || p.comp_num) && getPhotoAddrStr(p)) ||
+      (getPhotoAddrStr(p) && !/subject|map|sketch|floor/i.test(`${p.category || ''} ${p.title || ''} ${p.caption || ''}`)) ||
       p.sale_price ||
       p.rent_amount ||
       p.monthly_rent
@@ -479,6 +524,26 @@ const getComparablePhotoData = (compInfo, compIndex, scanResult, allData, data) 
     .replace(/\s+/g, ' ')
     .trim();
 
+  const isOneCharWordTypo = (a, b) => {
+    if (!a || !b || Math.min(a.length, b.length) < 4 || Math.abs(a.length - b.length) > 1) return false;
+    if (a.length === b.length) {
+      let d = 0;
+      for (let i = 0; i < a.length; i += 1) {
+        if (a[i] !== b[i]) d += 1;
+        if (d > 1) return false;
+      }
+      return d <= 1;
+    }
+    const [sh, lg] = a.length < b.length ? [a, b] : [b, a];
+    let i = 0, j = 0, skipped = false;
+    while (i < sh.length && j < lg.length) {
+      if (sh[i] === lg[j]) { i += 1; j += 1; }
+      else if (!skipped) { skipped = true; j += 1; }
+      else return false;
+    }
+    return true;
+  };
+
   const pinStreet = norm(compInfo?.street || compInfo?.address || '');
   const pinNumMatch = pinStreet.match(/^([0-9]{1,6}(?:-[0-9]{1,6})?)/);
   const pinNum = pinNumMatch ? pinNumMatch[1] : '';
@@ -487,13 +552,13 @@ const getComparablePhotoData = (compInfo, compIndex, scanResult, allData, data) 
   if (pinNum) {
     for (const cp of compPhotos) {
       if (!cp) continue;
-      const cpAddrNorm = norm(cp.address || '');
+      const cpAddrNorm = norm(getPhotoAddrStr(cp));
       const cpNumMatch = cpAddrNorm.match(/^([0-9]{1,6}(?:-[0-9]{1,6})?)/);
       if (cpNumMatch && cpNumMatch[1] === pinNum) {
         const pinWords = pinStreet.split(' ').slice(1).filter(w => w.length >= 4 && !['street', 'road', 'avenue', 'lane', 'drive', 'court'].includes(w));
         const cpWords = cpAddrNorm.split(' ').slice(1).filter(w => w.length >= 4);
-        if (!pinWords.length || pinWords.some(w => cpWords.some(cw => cw.includes(w) || w.includes(cw)))) {
-          return cp;
+        if (!pinWords.length || pinWords.some(w => cpWords.some(cw => cw.includes(w) || w.includes(cw) || isOneCharWordTypo(w, cw)))) {
+          return withNormalizedPhotoAddr(cp);
         }
       }
     }
@@ -504,12 +569,20 @@ const getComparablePhotoData = (compInfo, compIndex, scanResult, allData, data) 
     const gridAddrNorm = norm(compInfo.gridComp.address);
     const mGNum = gridAddrNorm.match(/^([0-9]{1,6})/);
     if (mGNum) {
-      for (const cp of compPhotos) {
+      const gNum = mGNum[1];
+      const gWords = gridAddrNorm.split(' ').slice(1).filter(w => w.length >= 3 && !['st', 'rd', 'ave', 'ln', 'dr', 'ct', 'blvd', 'way', 'pl'].includes(w));
+      const searchPool = compPhotos.concat(
+        allCandidatePhotos.filter(p => p && !compPhotos.includes(p) && !p.sale_price)
+      );
+      for (const cp of searchPool) {
         if (!cp) continue;
-        const cpAddrNorm = norm(cp.address || '');
+        const cpAddrNorm = norm(getPhotoAddrStr(cp));
         const cpNumMatch = cpAddrNorm.match(/^([0-9]{1,6})/);
-        if (cpNumMatch && cpNumMatch[1] === mGNum[1]) {
-          return cp;
+        if (cpNumMatch && cpNumMatch[1] === gNum) {
+          const cpWords = cpAddrNorm.split(' ').slice(1).filter(w => w.length >= 3);
+          if (!gWords.length || gWords.some(w => cpWords.some(cw => cw.includes(w) || w.includes(cw) || isOneCharWordTypo(w, cw)))) {
+            return withNormalizedPhotoAddr(cp);
+          }
         }
       }
     }
@@ -522,13 +595,13 @@ const getComparablePhotoData = (compInfo, compIndex, scanResult, allData, data) 
     if (byNum) {
       // Validate photo address does not conflict with pinStreet house number
       if (pinNum) {
-        const cpAddrNorm = norm(byNum.address || '');
+        const cpAddrNorm = norm(getPhotoAddrStr(byNum));
         const cpNumMatch = cpAddrNorm.match(/^([0-9]{1,6})/);
         if (!cpNumMatch || cpNumMatch[1] === pinNum) {
-          return byNum;
+          return withNormalizedPhotoAddr(byNum);
         }
       } else {
-        return byNum;
+        return withNormalizedPhotoAddr(byNum);
       }
     }
   }
@@ -538,26 +611,36 @@ const getComparablePhotoData = (compInfo, compIndex, scanResult, allData, data) 
   if (distMatch) {
     const dVal = distMatch[1];
     const byDist = compPhotos.find(cp => cp && (cp.proximity || '').includes(dVal));
-    if (byDist) return byDist;
+    if (byDist) return withNormalizedPhotoAddr(byDist);
   }
 
-  // 5. Exact address fallback for Rentals that share a property with a Sales Comp (e.g., Rental #1 == Comp #3)
+  // 5. Exact address fallback for Rentals (handles General EXTRACTED_PHOTOS or Rentals sharing a Sales Comp property)
   if (isRental) {
-    const targetAddr = norm(compInfo?.street || compInfo?.address || compInfo?.gridComp?.address || '');
-    const tNumMatch = targetAddr.match(/^([0-9]{1,6}(?:-[0-9]{1,6})?)/);
-    if (tNumMatch) {
+    const candidateTargetAddrs = [compInfo?.gridComp?.address, compInfo?.street, compInfo?.address]
+      .filter(a => a && a !== '—')
+      .map(a => norm(a));
+    for (const targetAddr of candidateTargetAddrs) {
+      const tNumMatch = targetAddr.match(/^([0-9]{1,6}(?:-[0-9]{1,6})?)/);
+      if (!tNumMatch) continue;
       const tNum = tNumMatch[1];
       const tWords = targetAddr.split(' ').slice(1).filter(w => w.length >= 3 && !['st', 'rd', 'ave', 'ln', 'dr', 'ct', 'blvd', 'way', 'pl'].includes(w));
+      const matches = [];
       for (const cp of allCandidatePhotos) {
-        if (!cp || !cp.address) continue;
-        const cpAddrNorm = norm(cp.address);
+        const rawCpAddr = getPhotoAddrStr(cp);
+        if (!cp || !rawCpAddr) continue;
+        const cpAddrNorm = norm(rawCpAddr);
         const cpNumMatch = cpAddrNorm.match(/^([0-9]{1,6}(?:-[0-9]{1,6})?)/);
         if (cpNumMatch && cpNumMatch[1] === tNum) {
           const cpWords = cpAddrNorm.split(' ').slice(1).filter(w => w.length >= 3);
-          if (!tWords.length || tWords.some(w => cpWords.some(cw => cw.includes(w) || w.includes(cw)))) {
-            return cp;
+          if (!tWords.length || tWords.some(w => cpWords.some(cw => cw.includes(w) || w.includes(cw) || isOneCharWordTypo(w, cw)))) {
+            matches.push(cp);
           }
         }
+      }
+      if (matches.length > 0) {
+        // Strictly prefer Rental / non-sale photos (e.g. Page 22 Rental) over Sales Comp photos with sale_price (e.g. Page 21)
+        const bestRental = matches.find(cp => compPhotos.includes(cp) || !cp.sale_price);
+        return withNormalizedPhotoAddr(bestRental || matches[0]);
       }
     }
   }
@@ -604,11 +687,39 @@ const compareAddresses = (mapAddr, gridAddr) => {
   // If both addresses have a house number, they MUST match to be considered a match or near match
   if (mMapNum && mGridNum) {
     if (mMapNum[1] === mGridNum[1]) {
-      const mapWords = normMap.split(' ').slice(1);
-      const gridWords = normGrid.split(' ').slice(1);
-      const common = mapWords.filter(w => w.length > 1 && gridWords.some(gw => gw.includes(w) || w.includes(gw)));
-      if (common.length >= 1) {
-        return { status: 'match', label: 'Match' };
+      const STOP_ADDR = new Set([
+        'st', 'ave', 'rd', 'dr', 'ln', 'ct', 'pl', 'blvd', 'wy', 'way', 'cir', 'pkwy', 'tr', 'ter', 'hwy',
+        'n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'
+      ]);
+      const mapStreetPart = normMap.split(' ').slice(1).filter(w => w && !STOP_ADDR.has(w) && !/^\d{5}$/.test(w));
+      const gridStreetPart = normGrid.split(' ').slice(1).filter(w => w && !STOP_ADDR.has(w) && !/^\d{5}$/.test(w));
+      if (mapStreetPart.length > 0 && gridStreetPart.length > 0) {
+        const isOneCharTypo = (a, b) => {
+          if (Math.min(a.length, b.length) < 4 || Math.abs(a.length - b.length) > 1) return false;
+          if (a.length === b.length) {
+            let diffs = 0;
+            for (let i = 0; i < a.length; i += 1) {
+              if (a[i] !== b[i]) diffs += 1;
+              if (diffs > 1) return false;
+            }
+            return diffs <= 1;
+          }
+          const [sh, lg] = a.length < b.length ? [a, b] : [b, a];
+          let i = 0, j = 0, skipped = false;
+          while (i < sh.length && j < lg.length) {
+            if (sh[i] === lg[j]) { i += 1; j += 1; }
+            else if (!skipped) { skipped = true; j += 1; }
+            else return false;
+          }
+          return true;
+        };
+        const common = mapStreetPart.filter(w =>
+          gridStreetPart.some(gw => gw === w || (w.length >= 3 && gw.length >= 3 && (gw.includes(w) || w.includes(gw) || isOneCharTypo(w, gw))))
+        );
+        if (common.length >= 1) {
+          return { status: 'match', label: 'Match' };
+        }
+        return { status: 'mismatch', label: 'Mismatch' };
       }
       return { status: 'partial', label: 'Near Match' };
     }
@@ -1183,7 +1294,7 @@ const getPhotoRoomCounts = (data, allData, scanResult = null) => {
       if (!cap) return;
       const norm = cap.replace(/\s*\([a-zA-Z0-9]+\)$/, '').trim().toLowerCase();
       const { baseKey, hasViewQual } = stripViewQualifier(norm);
-      if (/\b(?:garage|carport|car\s*storage)\b/.test(norm)) {
+      if (/\b(?:garage|gar\b|carport|car\s*storage)\b/.test(norm)) {
         carStoragePhotos.push(p);
       }
       classifiedPhotos.push({ p, norm, baseKey, hasViewQual });
@@ -1192,13 +1303,16 @@ const getPhotoRoomCounts = (data, allData, scanResult = null) => {
     let bedPhotoCount = 0;
     let fullBathPhotoCount = 0;
     let halfBathPhotoCount = 0;
+    let livingPhotoCount = 0;
+    let kitchenPhotoCount = 0;
+    let diningPhotoCount = 0;
     const seenBedKeys = new Set();
     const seenHalfBathKeys = new Set();
     const seenFullBathKeys = new Set();
+    const seenLivingKeys = new Set();
+    const seenKitchenKeys = new Set();
+    const seenDiningKeys = new Set();
     const seenBsmtKeys = new Set();
-    const distinctLiving = new Set();
-    const distinctKitchen = new Set();
-    const distinctDining = new Set();
     let basementPhotoCount = 0;
     let bsmtRrCount = 0;
     let bsmtBrCount = 0;
@@ -1206,31 +1320,41 @@ const getPhotoRoomCounts = (data, allData, scanResult = null) => {
     let bsmtHalfBaCount = 0;
     let bsmtOCount = 0;
 
+    const isBedLabel = (t) => /\b(?:bedroom|bdrm|bdr\b|bed\b|mbr\b|br\b|br\s*#?\s*\d+|master\s*bed|primary\s*bed|guest\s*bed)\b/i.test(t);
+    const isHalfBathLabel = (t) => /(?:^|[\s\b])(?:half[\s-]*(?:bath(?:room)?|bth|ba)|1\/2[\s-]*(?:bath(?:room)?|bth|ba)|0?\.5[\s-]*(?:bath(?:room)?|bth|ba)|(?:bath(?:room)?|bth|ba)\s*(?:\(\s*)?(?:half|1\/2|0?\.5)(?:\s*\))?|powder(?:\s*room)?|lav(?:atory)?|wc|hb\b)\b/i.test(t);
+    const isFullBathLabel = (t) => /\b(?:full\s*bath|full\s*ba|master\s*bath|primary\s*bath|guest\s*bath|hall\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b|ba\b|ba\s*#?\s*\d+|3\/4\s*(?:bath|ba))\b/i.test(t);
+    const isLivingLabel = (t) => /\b(?:living|lr\b|lr\s*#?\s*\d+|liv(?:\s*rm)?|fam(?:\s*rm)?|family\s*room|fr\b|great\s*room|gr\b|sitting\s*room)\b/i.test(t);
+    const isKitchenLabel = (t) => /\b(?:kitchen|kitchenette|kitch|kit\b|kit\s*#?\s*\d+|kt\b)\b/i.test(t);
+    const isDiningLabel = (t) => (
+      /\b(?:dining|dinette|breakfast(?:\s*(?:room|rm|nook|area))?|brkfst|brkfast|din\b)\b/i.test(t) ||
+      (!/^\s*\d{1,6}\s+/.test(t) && /\bdr(?:\s*#?\s*\d+)?\b/i.test(t))
+    );
+
     // Collect ALL matching photos in original addendum order for the gallery modal
     classifiedPhotos.forEach(({ p, norm }) => {
       if (/\b(?:basement|bsmt|below\s*grade|lower\s*level|cellar)\b/.test(norm)) {
         basementPhotos.push(p);
-        if (/\b(?:bedroom|bdrm|bed\b|mbr\b|master\s*bed|primary\s*bed|guest\s*bed|br\s*\d*|half[\s-]*(?:bath(?:room)?|bth|ba)|1\/2[\s-]*(?:bath(?:room)?|bth|ba)|0?\.5[\s-]*(?:bath(?:room)?|bth|ba)|powder(?:\s*room)?|lav(?:atory)?|wc|full\s*bath|master\s*bath|primary\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b|rec(?:reation)?|family\s*room|game\s*room|media\s*room|play\s*room|kitchen|kitchenette|kit\b|dining|den\b|office\b|study\b|bar\b|wet\s*bar|wetbar|bonus)\b/i.test(norm)) {
+        if (/\b(?:bedroom|bdrm|bdr\b|bed\b|mbr\b|master\s*bed|primary\s*bed|guest\s*bed|br\s*\d*|half[\s-]*(?:bath(?:room)?|bth|ba)|1\/2[\s-]*(?:bath(?:room)?|bth|ba)|0?\.5[\s-]*(?:bath(?:room)?|bth|ba)|powder(?:\s*room)?|lav(?:atory)?|wc|full\s*bath|master\s*bath|primary\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b|ba\b|rec(?:reation)?|family\s*room|game\s*room|media\s*room|play\s*room|kitchen|kitchenette|kitch|kit\b|dining|dr\b|den\b|office\b|study\b|bar\b|wet\s*bar|wetbar|bonus)\b/i.test(norm)) {
           belowGradePhotos.push(p);
         }
         return;
       }
-      if (/\b(?:bedroom|bdrm|bed\b|mbr\b|master\s*bed|primary\s*bed|guest\s*bed)\b/.test(norm)) {
+      if (isBedLabel(norm)) {
         bedroomPhotos.push(p);
       }
-      else if (/(?:^|[\s\b])(?:half[\s-]*(?:bath(?:room)?|bth|ba)|1\/2[\s-]*(?:bath(?:room)?|bth|ba)|0?\.5[\s-]*(?:bath(?:room)?|bth|ba)|(?:bath(?:room)?|bth|ba)\s*(?:\(\s*)?(?:half|1\/2|0?\.5)(?:\s*\))?|powder(?:\s*room)?|lav(?:atory)?|wc)\b/i.test(norm)) {
+      else if (isHalfBathLabel(norm)) {
         bathroomPhotos.push(p);
       }
-      else if (/\b(?:full\s*bath|master\s*bath|primary\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b)\b/.test(norm)) {
+      else if (isFullBathLabel(norm)) {
         bathroomPhotos.push(p);
       }
-      else if (/\b(?:living|family\s*room|great\s*room)\b/.test(norm)) {
+      else if (isLivingLabel(norm)) {
         livingPhotos.push(p);
       }
-      else if (/\b(?:kitchen|kitchenette|kit\b)\b/.test(norm)) {
+      else if (isKitchenLabel(norm)) {
         kitchenPhotos.push(p);
       }
-      else if (/\b(?:dining|dinette|breakfast(?:\s*(?:room|rm|nook|area))?|brkfst|brkfast)\b/.test(norm)) {
+      else if (isDiningLabel(norm)) {
         diningPhotos.push(p);
       }
     });
@@ -1245,46 +1369,52 @@ const getPhotoRoomCounts = (data, allData, scanResult = null) => {
           basementPhotoCount += 1;
           if (passWithQual && seenBsmtKeys.has(baseKey)) return;
           seenBsmtKeys.add(baseKey);
-          if (/\b(?:bedroom|bdrm|bed\b|mbr\b|master\s*bed|primary\s*bed|guest\s*bed|br\s*\d*)\b/.test(norm)) {
+          if (isBedLabel(norm)) {
             bsmtBrCount += 1;
           }
-          else if (/(?:^|[\s\b])(?:half[\s-]*(?:bath(?:room)?|bth|ba)|1\/2[\s-]*(?:bath(?:room)?|bth|ba)|0?\.5[\s-]*(?:bath(?:room)?|bth|ba)|(?:bath(?:room)?|bth|ba)\s*(?:\(\s*)?(?:half|1\/2|0?\.5)(?:\s*\))?|powder(?:\s*room)?|lav(?:atory)?|wc)\b/i.test(norm)) {
+          else if (isHalfBathLabel(norm)) {
             bsmtHalfBaCount += 1;
           }
-          else if (/\b(?:full\s*bath|full\s*ba|master\s*bath|primary\s*bath|guest\s*bath|hall\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b|3\/4\s*bath)\b/.test(norm)) {
+          else if (isFullBathLabel(norm)) {
             bsmtFullBaCount += 1;
           }
           else if (/\b(?:rec(?:reation)?|family\s*room|game\s*room|media\s*room|play\s*room)\b/.test(norm)) {
             bsmtRrCount += 1;
           }
-          else if (/\b(?:kitchen|kitchenette|kit\b|dining|den\b|office\b|study\b|bar\b|wet\s*bar|wetbar|bonus)\b/.test(norm)) {
+          else if (isKitchenLabel(norm) || isDiningLabel(norm) || /\b(?:den\b|office\b|ofc\b|study\b|bar\b|wet\s*bar|wetbar|bonus)\b/.test(norm)) {
             bsmtOCount += 1;
           }
           return;
         }
-        if (/\b(?:bedroom|bdrm|bed\b|mbr\b|master\s*bed|primary\s*bed|guest\s*bed)\b/.test(norm)) {
+        if (isBedLabel(norm)) {
           if (passWithQual && seenBedKeys.has(baseKey)) return;
           seenBedKeys.add(baseKey);
           bedPhotoCount += 1;
         }
-        else if (/(?:^|[\s\b])(?:half[\s-]*(?:bath(?:room)?|bth|ba)|1\/2[\s-]*(?:bath(?:room)?|bth|ba)|0?\.5[\s-]*(?:bath(?:room)?|bth|ba)|(?:bath(?:room)?|bth|ba)\s*(?:\(\s*)?(?:half|1\/2|0?\.5)(?:\s*\))?|powder(?:\s*room)?|lav(?:atory)?|wc)\b/i.test(norm)) {
+        else if (isHalfBathLabel(norm)) {
           if (passWithQual && seenHalfBathKeys.has(baseKey)) return;
           seenHalfBathKeys.add(baseKey);
           halfBathPhotoCount += 1;
         }
-        else if (/\b(?:full\s*bath|master\s*bath|primary\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b)\b/.test(norm)) {
+        else if (isFullBathLabel(norm)) {
           if (passWithQual && seenFullBathKeys.has(baseKey)) return;
           seenFullBathKeys.add(baseKey);
           fullBathPhotoCount += 1;
         }
-        else if (/\b(?:living|family\s*room|great\s*room)\b/.test(norm)) {
-          distinctLiving.add(baseKey);
+        else if (isLivingLabel(norm)) {
+          if (passWithQual && seenLivingKeys.has(baseKey)) return;
+          seenLivingKeys.add(baseKey);
+          livingPhotoCount += 1;
         }
-        else if (/\b(?:kitchen|kitchenette|kit\b)\b/.test(norm)) {
-          distinctKitchen.add(baseKey);
+        else if (isKitchenLabel(norm)) {
+          if (passWithQual && seenKitchenKeys.has(baseKey)) return;
+          seenKitchenKeys.add(baseKey);
+          kitchenPhotoCount += 1;
         }
-        else if (/\b(?:dining|dinette|breakfast(?:\s*(?:room|rm|nook|area))?|brkfst|brkfast)\b/.test(norm)) {
-          distinctDining.add(baseKey);
+        else if (isDiningLabel(norm)) {
+          if (passWithQual && seenDiningKeys.has(baseKey)) return;
+          seenDiningKeys.add(baseKey);
+          diningPhotoCount += 1;
         }
       });
     });
@@ -1300,8 +1430,8 @@ const getPhotoRoomCounts = (data, allData, scanResult = null) => {
       bathDisp = (f > 0 || h > 0) ? (h > 0 ? `${f}.${h} Baths` : `${f}.0 Baths`) : '—';
       bathDet = (f > 0 || h > 0) ? (h > 0 ? `${f} Full, ${h} Half` : `${f} Full Bath${f !== 1 ? 's' : ''}`) : '';
     }
-    if (bedPhotoCount > 0 || distinctLiving.size > 0 || distinctKitchen.size > 0 || basementPhotoCount > 0) {
-      rooms = bedPhotoCount + distinctLiving.size + distinctKitchen.size + distinctDining.size;
+    if (bedPhotoCount > 0 || livingPhotoCount > 0 || kitchenPhotoCount > 0 || diningPhotoCount > 0 || basementPhotoCount > 0) {
+      rooms = bedPhotoCount + livingPhotoCount + kitchenPhotoCount + diningPhotoCount;
       roomDisp = rooms > 0 ? `${rooms} Rooms` : '—';
     }
     if (basementPhotoCount > 0) {
@@ -1498,7 +1628,167 @@ const evaluateRoomMatch = (sketchVal, impVal, gridVal, isBath = false, isGLA = f
   };
 };
 
+const extractCompFieldsFromObj = (obj, isRental = false) => {
+  if (!obj) return { address: '', proximity: '', sale_price: '', gla: '', bed_bath: '', site: '', quality_age: '' };
+  if (typeof obj === 'string') return { address: cleanAddressArtifacts(obj), proximity: '', sale_price: '', gla: '', bed_bath: '', site: '', quality_age: '' };
+  const rawAddr = obj['Address'] || obj['Comparable Property Address'] || obj['Property Address'] || obj['Physical Address'] || obj['address'] || '';
+  const addr = cleanAddressArtifacts(rawAddr);
+  const prox = obj['Proximity to Subject'] || obj['Proximity'] || obj['proximity'] || '';
+  const sale_price = isRental
+    ? (obj['Monthly Rental'] || obj['Gross Monthly Rent'] || obj['Rental Price'] || obj['Adjusted Monthly Rent'] || obj['Current Monthly Rent'] || obj['Actual Rent'] || obj['Rent'] || obj['Sale Price'] || obj['monthly_rent'] || '')
+    : (obj['Sale Price'] || obj['Sales Price'] || obj['Settlement Price'] || obj['sale_price'] || '');
+  const gla = obj['Gross Living Area'] || obj['GLA'] || '';
+  const beds = obj['Total Bedrooms'] || obj['Bedrooms'] || '';
+  const baths = obj['Total Bathrooms'] || obj['Bathrooms'] || '';
+  const rooms = obj['Total Rooms'] || '';
+  const bed_bath = (beds || baths) ? `${rooms ? `${rooms} / ` : ''}${beds} Bed / ${baths} Bath` : '';
+  const site = obj['Site'] || obj['Site Area'] || '';
+  const quality = obj['Quality of Construction'] || obj['Quality'] || '';
+  const age = obj['Actual Age'] || obj['Age'] || '';
+  const quality_age = (quality || age) ? `${quality}${age ? ` / ${age} yrs` : ''}`.trim() : '';
+  return { address: addr, proximity: prox, sale_price, gla, bed_bath, site, quality_age };
+};
+
+const collectAllGridComparables = (data, allData, scanResult, isRental = false) => {
+  const root = { ...(allData || {}), ...(data || {}) };
+  const sGrid = root.SALES_GRID || root['Sales Grid'] || root.sales_grid ||
+                root.clean_data?.['Sales Grid'] || root.fields?.['Sales Grid'] ||
+                root.clean_data?.SALES_GRID || root.fields?.SALES_GRID || {};
+  const rGrid = root.RENTAL_GRID || root['Rental Grid'] || root.RENTALS || root['Rentals'] ||
+                root['Rental Schedule'] || root.RENTAL_SCHEDULE || root.rental_schedule ||
+                root['Comparable Rent Schedule'] || root['RENT_SCHEDULE_GRID'] ||
+                root['Comparable Rental Data'] || root['Single Family Rent Schedule'] ||
+                root.clean_data?.['Rental Schedule'] || root.clean_data?.['Comparable Rent Schedule'] ||
+                root.clean_data?.['RENT_SCHEDULE_GRID'] || root.clean_data?.['Comparable Rental Data'] ||
+                root.clean_data?.['Single Family Rent Schedule'] ||
+                root.fields?.['Rental Schedule'] || root.fields?.['Comparable Rent Schedule'] ||
+                root.fields?.['RENT_SCHEDULE_GRID'] || root.fields?.['Comparable Rental Data'] ||
+                root.fields?.['Single Family Rent Schedule'] || {};
+
+  const addrMap = isRental
+    ? (root.rental_grid_addresses || root.RENTAL_GRID_ADDRESSES || root.clean_data?.rental_grid_addresses || root.fields?.rental_grid_addresses || {})
+    : (root.sales_grid_addresses || root.SALES_GRID_ADDRESSES || root.clean_data?.sales_grid_addresses || root.fields?.sales_grid_addresses || {});
+
+  const targetGrid = isRental ? rGrid : sGrid;
+  const refList = isRental ? (scanResult?.reference_records?.rental_comps || []) : (scanResult?.reference_records?.sales_comps || []);
+  const keyRegex = isRental
+    ? /(?:RENTAL(?:_COMPARABLE)?|COMPARABLE\s+NO\.|COMPARABLE\s+RENTAL|COMPARABLE\s+RENT)[_\s]+(?:NO\.?\s*)?#?([0-9]+)/i
+    : /(?:COMPARABLE(?:\s+SALE)?|COMP(?:_SALE)?)[_\s]+#?([0-9]+)/i;
+
+  const numsSet = new Set();
+  [...Object.keys(root || {}), ...Object.keys(targetGrid || {}), ...Object.keys(addrMap || {})].forEach(k => {
+    const m = k.match(keyRegex);
+    if (m) numsSet.add(parseInt(m[1], 10));
+    if (targetGrid[k] && /^\d+$/.test(k.trim())) numsSet.add(parseInt(k.trim(), 10));
+  });
+  if (Array.isArray(addrMap?.details)) {
+    addrMap.details.forEach(d => {
+      if (d?.comp_num) numsSet.add(parseInt(d.comp_num, 10));
+    });
+  }
+  refList.forEach(rc => {
+    if (rc?.comp_num) numsSet.add(parseInt(rc.comp_num, 10));
+  });
+
+  const sortedNums = Array.from(numsSet).filter(n => !Number.isNaN(n) && n > 0).sort((a, b) => a - b);
+  const numsToCheck = sortedNums.length > 0 ? sortedNums : [1, 2, 3, 4, 5, 6, 7, 8, 9];
+
+  const results = [];
+  for (const i of numsToCheck) {
+    const candidateKeys = isRental ? [
+      `Rental ${i}`,
+      `Rental #${i}`,
+      `RENTAL #${i}`,
+      `RENTAL_${i}`,
+      `Rental No. ${i}`,
+      `Comparable Rent #${i}`,
+      `Comparable Rent Schedule Comp #${i}`,
+      `COMPARABLE NO. ${i}`,
+      `Comparable No. ${i}`,
+      `Comparable No ${i}`,
+      `Comparable Rental #${i}`,
+      `Comparable Rental ${i}`,
+      `COMPARABLE RENTAL #${i}`,
+      `COMPARABLE RENTAL ${i}`,
+      `Comparable Rental No #${i}`,
+      `COMPARABLE Rental No #${i}`,
+      `COMPARABLE Rental No ${i}`,
+      `Comparable Rental No ${i}`,
+      `RENTAL_COMPARABLE_${i}`
+    ] : [
+      `COMPARABLE SALE #${i}`,
+      `Comparable #${i}`,
+      `Comparable Sale ${i}`,
+      `COMP_${i}`,
+      `Comparable #${i} Address`,
+      `COMP_SALE_${i}`,
+      `Comparable Sale #${i}`,
+      `COMPARABLE SALE ${i}`,
+      `Comp #${i}`,
+      `Comp ${i}`
+    ];
+
+    let foundData = null;
+    for (const k of candidateKeys) {
+      const item = root[k] || targetGrid[k] || addrMap[k];
+      if (item) {
+        const compData = extractCompFieldsFromObj(item, isRental);
+        if (compData.address) {
+          foundData = compData;
+          break;
+        }
+      }
+    }
+
+    if (!foundData) {
+      const kPattern = isRental
+        ? new RegExp(`^(?:(?:RENTAL(?:_COMPARABLE)?|COMPARABLE\\s+NO\\.?|COMPARABLE\\s+RENT(?:AL)?)[_\\s]+(?:NO\\.?\\s*)?#?\\s*${i}|${i})$`, 'i')
+        : new RegExp(`^(?:(?:COMPARABLE(?:\\s+SALE)?|COMP(?:_SALE)?)[_\\s]+#?\\s*${i}|${i})$`, 'i');
+      for (const [k, val] of Object.entries(targetGrid)) {
+        if (kPattern.test(k.trim())) {
+          const compData = extractCompFieldsFromObj(val, isRental);
+          if (compData.address) {
+            foundData = compData;
+            break;
+          }
+        }
+      }
+    }
+
+    if (!foundData && Array.isArray(addrMap?.details)) {
+      const detailObj = addrMap.details.find(d => parseInt(d?.comp_num, 10) === i && d?.address);
+      if (detailObj) {
+        foundData = extractCompFieldsFromObj(detailObj, isRental);
+      }
+    }
+
+    if (!foundData && refList.length > 0) {
+      const refObj = refList.find(r => parseInt(r?.comp_num, 10) === i && r?.address);
+      if (refObj) {
+        foundData = extractCompFieldsFromObj(refObj, isRental);
+      }
+    }
+
+    if (foundData && foundData.address) {
+      results.push({
+        num: i,
+        label: isRental ? `Rental #${i}` : `Comp #${i}`,
+        ...foundData
+      });
+    }
+  }
+
+  return results;
+};
+
 export const getTotalSalesGridComps = (data, allData, scanResult) => {
+  const collectedComps = collectAllGridComparables(data, allData, scanResult, false);
+  if (collectedComps.length > 0) {
+    return {
+      count: collectedComps.length,
+      compNums: collectedComps.map(c => c.num).sort((a, b) => a - b)
+    };
+  }
   const root = { ...(allData || {}), ...(data || {}) };
   const sGrid = root.SALES_GRID || root['Sales Grid'] || root.sales_grid ||
                 root.clean_data?.['Sales Grid'] || root.fields?.['Sales Grid'] ||
@@ -1586,18 +1876,6 @@ export const getTotalSalesGridComps = (data, allData, scanResult) => {
 };
 
 const getGridComparableData = (compIndex, compLabel, compStreet, data, allData, scanResult) => {
-  const root = { ...(allData || {}), ...(data || {}) };
-  const sGrid = root.SALES_GRID || root['Sales Grid'] || root.sales_grid ||
-                root.clean_data?.['Sales Grid'] || root.fields?.['Sales Grid'] ||
-                root.clean_data?.SALES_GRID || root.fields?.SALES_GRID || {};
-  const rGrid = root.RENTAL_GRID || root['Rental Grid'] || root.RENTALS || root['Rentals'] ||
-                root['Comparable Rent Schedule'] || root['RENT_SCHEDULE_GRID'] ||
-                root['Comparable Rental Data'] || root['Single Family Rent Schedule'] ||
-                root.clean_data?.['Comparable Rent Schedule'] || root.clean_data?.['RENT_SCHEDULE_GRID'] ||
-                root.clean_data?.['Comparable Rental Data'] || root.clean_data?.['Single Family Rent Schedule'] ||
-                root.fields?.['Comparable Rent Schedule'] || root.fields?.['RENT_SCHEDULE_GRID'] ||
-                root.fields?.['Comparable Rental Data'] || root.fields?.['Single Family Rent Schedule'] || {};
-
   const explicitNum = extractCompNumberFromLabel(compLabel);
   const isRentalLabel = /rental/i.test(compLabel || '');
 
@@ -1605,164 +1883,8 @@ const getGridComparableData = (compIndex, compLabel, compStreet, data, allData, 
   const mMapNum = normMap.match(/^(\d+)/);
   const mapNum = mMapNum ? mMapNum[1] : '';
 
-  const extractFromCompObj = (obj, isRental = false) => {
-    if (!obj) return { address: '', proximity: '', sale_price: '', gla: '', bed_bath: '', site: '', quality_age: '' };
-    if (typeof obj === 'string') return { address: cleanAddressArtifacts(obj), proximity: '', sale_price: '', gla: '', bed_bath: '', site: '', quality_age: '' };
-    const rawAddr = obj['Address'] || obj['Comparable Property Address'] || obj['Property Address'] || obj['Physical Address'] || '';
-    const addr = cleanAddressArtifacts(rawAddr);
-    const prox = obj['Proximity to Subject'] || obj['Proximity'] || '';
-    const sale_price = isRental
-      ? (obj['Monthly Rental'] || obj['Gross Monthly Rent'] || obj['Rental Price'] || obj['Adjusted Monthly Rent'] || obj['Current Monthly Rent'] || obj['Actual Rent'] || obj['Rent'] || obj['Sale Price'] || '')
-      : (obj['Sale Price'] || obj['Sales Price'] || obj['Settlement Price'] || '');
-    const gla = obj['Gross Living Area'] || obj['GLA'] || '';
-    const beds = obj['Total Bedrooms'] || obj['Bedrooms'] || '';
-    const baths = obj['Total Bathrooms'] || obj['Bathrooms'] || '';
-    const rooms = obj['Total Rooms'] || '';
-    const bed_bath = (beds || baths) ? `${rooms ? `${rooms} / ` : ''}${beds} Bed / ${baths} Bath` : '';
-    const site = obj['Site'] || obj['Site Area'] || '';
-    const quality = obj['Quality of Construction'] || obj['Quality'] || '';
-    const age = obj['Actual Age'] || obj['Age'] || '';
-    const quality_age = (quality || age) ? `${quality}${age ? ` / ${age} yrs` : ''}`.trim() : '';
-
-    return { address: addr, proximity: prox, sale_price, gla, bed_bath, site, quality_age };
-  };
-
-  // Dynamically extract all sales comps from grid
-  const salesComps = [];
-  const allSalesKeys = new Set([...Object.keys(root || {}), ...Object.keys(sGrid || {})]);
-  const salesCompNums = new Set();
-  allSalesKeys.forEach(k => {
-    const m = k.match(/(?:COMPARABLE(?:\s+SALE)?|COMP)[_\s]+#?([0-9]+)/i);
-    if (m) salesCompNums.add(parseInt(m[1], 10));
-  });
-  if (scanResult?.reference_records?.sales_comps) {
-    scanResult.reference_records.sales_comps.forEach(sc => {
-      if (sc.comp_num) salesCompNums.add(sc.comp_num);
-    });
-  }
-  const sortedSalesNums = Array.from(salesCompNums).sort((a, b) => a - b);
-  const salesNumsToCheck = sortedSalesNums.length > 0 ? sortedSalesNums : [1, 2, 3, 4, 5, 6, 7, 8, 9];
-
-  for (const i of salesNumsToCheck) {
-    const candidateKeys = [
-      `COMPARABLE SALE #${i}`,
-      `Comparable #${i}`,
-      `Comparable Sale ${i}`,
-      `COMP_${i}`,
-      `Comparable #${i} Address`,
-      `COMP_SALE_${i}`,
-      `Comparable Sale #${i}`,
-      `COMPARABLE SALE ${i}`,
-      `Comp #${i}`,
-      `Comp ${i}`
-    ];
-    let found = false;
-    for (const k of candidateKeys) {
-      const item = root[k] || sGrid[k];
-      if (item) {
-        const compData = extractFromCompObj(item);
-        if (compData.address) {
-          salesComps.push({ num: i, label: `Comp #${i}`, ...compData });
-          found = true;
-          break;
-        }
-      }
-    }
-    if (!found) {
-      const kPattern = new RegExp(`^(?:(?:COMPARABLE(?:\\s+SALE)?|COMP(?:_SALE)?)[_\\s]+#?\\s*${i}|${i})$`, 'i');
-      for (const [k, val] of Object.entries(sGrid)) {
-        if (kPattern.test(k.trim())) {
-          const compData = extractFromCompObj(val);
-          if (compData.address) {
-            salesComps.push({ num: i, label: `Comp #${i}`, ...compData });
-            found = true;
-            break;
-          }
-        }
-      }
-    }
-    if (!found && scanResult?.reference_records?.sales_comps) {
-      const refComp = scanResult.reference_records.sales_comps.find(s => s.comp_num === i);
-      if (refComp && refComp.address) {
-        salesComps.push({
-          num: i,
-          label: `Comp #${i}`,
-          address: refComp.address,
-          proximity: refComp.proximity || '',
-          sale_price: refComp.sale_price || '',
-          gla: '',
-          bed_bath: '',
-          site: '',
-          quality_age: ''
-        });
-      }
-    }
-  }
-
-  // Dynamically extract all rental comps from grid
-  const rentalComps = [];
-  const allRentalKeys = new Set([...Object.keys(root || {}), ...Object.keys(rGrid || {})]);
-  const rentalCompNums = new Set();
-  allRentalKeys.forEach(k => {
-    const m = k.match(/(?:RENTAL(?:_COMPARABLE)?|COMPARABLE\s+NO\.|COMPARABLE\s+RENTAL|COMPARABLE\s+RENT)[_\s]+(?:NO\s*)?#?([0-9]+)/i);
-    if (m) rentalCompNums.add(parseInt(m[1], 10));
-  });
-  if (scanResult?.reference_records?.rental_comps) {
-    scanResult.reference_records.rental_comps.forEach(rc => {
-      if (rc.comp_num) rentalCompNums.add(rc.comp_num);
-    });
-  }
-  const sortedRentalNums = Array.from(rentalCompNums).sort((a, b) => a - b);
-  const rentalNumsToCheck = sortedRentalNums.length > 0
-    ? Array.from(new Set([...sortedRentalNums, 1, 2, 3]))
-    : [1, 2, 3, 4, 5, 6, 7, 8, 9];
-
-  for (const i of rentalNumsToCheck) {
-    const candidateKeys = [
-      `Rental ${i}`,
-      `Rental #${i}`,
-      `RENTAL #${i}`,
-      `RENTAL_${i}`,
-      `Comparable Rent #${i}`,
-      `Comparable Rent Schedule Comp #${i}`,
-      `COMPARABLE NO. ${i}`,
-      `Comparable Rental #${i}`,
-      `COMPARABLE RENTAL #${i}`,
-      `Comparable Rental No #${i}`,
-      `COMPARABLE Rental No #${i}`,
-      `COMPARABLE Rental No ${i}`,
-      `Comparable Rental No ${i}`,
-      `RENTAL_COMPARABLE_${i}`
-    ];
-    let found = false;
-    for (const k of candidateKeys) {
-      const item = root[k] || rGrid[k];
-      if (item) {
-        const compData = extractFromCompObj(item, true);
-        if (compData.address) {
-          rentalComps.push({ num: i, label: `Rental #${i}`, ...compData });
-          found = true;
-          break;
-        }
-      }
-    }
-    if (!found && scanResult?.reference_records?.rental_comps) {
-      const refRent = scanResult.reference_records.rental_comps.find(r => r.comp_num === i);
-      if (refRent && refRent.address) {
-        rentalComps.push({
-          num: i,
-          label: `Rental #${i}`,
-          address: refRent.address,
-          proximity: refRent.proximity || '',
-          sale_price: refRent.monthly_rent || '',
-          gla: '',
-          bed_bath: '',
-          site: '',
-          quality_age: ''
-        });
-      }
-    }
-  }
+  const salesComps = collectAllGridComparables(data, allData, scanResult, false);
+  const rentalComps = collectAllGridComparables(data, allData, scanResult, true);
 
   // 1. High-confidence address match:
   if (compStreet && compStreet !== '—' && compStreet !== '(Address pin)') {
@@ -1872,14 +1994,16 @@ const getGridComparableData = (compIndex, compLabel, compStreet, data, allData, 
         const mGridNum = gridNorm.match(/^(\d+)/);
         if (mGridNum && mGridNum[1] === mapNum) {
           const cmpRes = compareAddresses(compStreet, rc.address);
-          return {
-            gridCompNum: rc.num,
-            gridCompLabel: rc.label,
-            ...rc,
-            isRental: true,
-            matchStatus: cmpRes.status,
-            matchLabel: cmpRes.label
-          };
+          if (cmpRes.status !== 'mismatch') {
+            return {
+              gridCompNum: rc.num,
+              gridCompLabel: rc.label,
+              ...rc,
+              isRental: true,
+              matchStatus: cmpRes.status,
+              matchLabel: cmpRes.label
+            };
+          }
         }
       }
     } else {
@@ -1888,14 +2012,53 @@ const getGridComparableData = (compIndex, compLabel, compStreet, data, allData, 
         const mGridNum = gridNorm.match(/^(\d+)/);
         if (mGridNum && mGridNum[1] === mapNum) {
           const cmpRes = compareAddresses(compStreet, sc.address);
-          return {
-            gridCompNum: sc.num,
-            gridCompLabel: sc.label,
-            ...sc,
-            isRental: false,
-            matchStatus: cmpRes.status,
-            matchLabel: cmpRes.label
-          };
+          if (cmpRes.status !== 'mismatch') {
+            return {
+              gridCompNum: sc.num,
+              gridCompLabel: sc.label,
+              ...sc,
+              isRental: false,
+              matchStatus: cmpRes.status,
+              matchLabel: cmpRes.label
+            };
+          }
+        }
+      }
+    }
+
+    // 4. Fallback: 1-digit OCR digit-pair typo (e.g. "805 White St" -> "605 White St") only when street name matches cleanly
+    const targetList = isRentalLabel ? rentalComps : salesComps;
+    const exactExists = targetList.some(gc => (normalizeAddressForCompare(gc.address).match(/^(\d+)/) || [])[1] === mapNum);
+    if (!exactExists && mapNum.length >= 3) {
+      const STOP_TYPO = new Set(['st', 'ave', 'rd', 'dr', 'ln', 'ct', 'pl', 'blvd', 'wy', 'way', 'cir', 'pkwy', 'tr', 'ter', 'hwy', 'n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']);
+      const OCR_PAIRS = new Set(['68', '86', '38', '83', '08', '80', '56', '65', '17', '71', '27', '72', '06', '60', '98', '89', '35', '53']);
+      const pinStToks = normMap.split(' ').slice(1).filter(w => w && !STOP_TYPO.has(w) && !/^\d{5}$/.test(w));
+      if (pinStToks.length > 0) {
+        for (const gc of targetList) {
+          const gNorm = normalizeAddressForCompare(gc.address);
+          const gNum = (gNorm.match(/^(\d+)/) || [])[1] || '';
+          if (gNum.length !== mapNum.length) continue;
+          let diffCount = 0;
+          let diffPair = '';
+          for (let i = 0; i < mapNum.length; i += 1) {
+            if (mapNum[i] !== gNum[i]) {
+              diffCount += 1;
+              diffPair = mapNum[i] + gNum[i];
+            }
+          }
+          if (diffCount === 1 && (mapNum.length >= 4 || OCR_PAIRS.has(diffPair))) {
+            const gStToks = gNorm.split(' ').slice(1).filter(w => w && !STOP_TYPO.has(w) && !/^\d{5}$/.test(w));
+            if (pinStToks.some(pt => gStToks.some(gt => gt === pt || (pt.length >= 3 && gt.length >= 3 && (gt.includes(pt) || pt.includes(gt)))))) {
+              return {
+                gridCompNum: gc.num,
+                gridCompLabel: gc.label,
+                ...gc,
+                isRental: isRentalLabel,
+                matchStatus: 'partial',
+                matchLabel: 'Near Match'
+              };
+            }
+          }
         }
       }
     }
@@ -1918,40 +2081,8 @@ const getGridComparableData = (compIndex, compLabel, compStreet, data, allData, 
 };
 
 const buildProcessedExhibitsRows = (rawSourceList, mapItem, scanResult, data, allData, forceRental = false) => {
-  const root = { ...(allData || {}), ...(data || {}) };
-  const sGrid = root.SALES_GRID || root['Sales Grid'] || root.sales_grid ||
-                root.clean_data?.['Sales Grid'] || root.fields?.['Sales Grid'] ||
-                root.clean_data?.SALES_GRID || root.fields?.SALES_GRID || {};
-  const rGrid = root.RENTAL_GRID || root['Rental Grid'] || root.RENTALS || root['Rentals'] ||
-                root['Comparable Rent Schedule'] || root['RENT_SCHEDULE_GRID'] ||
-                root['Comparable Rental Data'] || root['Single Family Rent Schedule'] ||
-                root.clean_data?.['Comparable Rent Schedule'] || root.clean_data?.['RENT_SCHEDULE_GRID'] ||
-                root.clean_data?.['Comparable Rental Data'] || root.clean_data?.['Single Family Rent Schedule'] ||
-                root.fields?.['Comparable Rent Schedule'] || root.fields?.['RENT_SCHEDULE_GRID'] ||
-                root.fields?.['Comparable Rental Data'] || root.fields?.['Single Family Rent Schedule'] || {};
-
-  // Dynamically count max sales comps and rental comps available in grid
-  let maxSalesComps = 0;
-  const allSalesKeys = [...Object.keys(root || {}), ...Object.keys(sGrid || {})];
-  allSalesKeys.forEach(k => {
-    const m = k.match(/(?:COMPARABLE(?:\s+SALE)?|COMP)[_\s]+#?([0-9]+)/i);
-    if (m) {
-      const n = parseInt(m[1], 10);
-      if (n > maxSalesComps) maxSalesComps = n;
-    }
-  });
-  if (maxSalesComps === 0) maxSalesComps = Infinity;
-
-  let maxRentalComps = 0;
-  const allRentalKeys = [...Object.keys(root || {}), ...Object.keys(rGrid || {})];
-  allRentalKeys.forEach(k => {
-    const m = k.match(/(?:RENTAL(?:_COMPARABLE)?|COMPARABLE\s+NO\.|COMPARABLE\s+RENTAL|COMPARABLE\s+RENT)[_\s]+(?:NO\s*)?#?([0-9]+)/i);
-    if (m) {
-      const n = parseInt(m[1], 10);
-      if (n > maxRentalComps) maxRentalComps = n;
-    }
-  });
-  if (maxRentalComps === 0) maxRentalComps = Infinity;
+  const allGridSalesComps = collectAllGridComparables(data, allData, scanResult, false);
+  const allGridRentalComps = collectAllGridComparables(data, allData, scanResult, true);
 
   // 1. Resolve all pin metadata, photo match, and grid match
   const allItems = (rawSourceList || []).map((comp, idx) => {
@@ -1968,14 +2099,20 @@ const buildProcessedExhibitsRows = (rawSourceList, mapItem, scanResult, data, al
     let gridComp = getGridComparableData(idx, compLabel, pinInfo.street, data, allData, scanResult);
     let photoComp = getComparablePhotoData({ ...pinInfo, gridComp, isRental }, idx, scanResult, allData, data);
     if ((!gridComp || !gridComp.address || gridComp.address === '—') && photoComp?.address) {
-      const photoGridComp = getGridComparableData(idx, compLabel, photoComp.address, data, allData, scanResult);
-      if (photoGridComp && photoGridComp.address && photoGridComp.address !== '—') {
-        gridComp = photoGridComp;
+      const canUsePhotoForGrid = !pinInfo.street || pinInfo.street === '—' || compareAddresses(pinInfo.street, photoComp.address).status !== 'mismatch';
+      if (canUsePhotoForGrid) {
+        const photoGridComp = getGridComparableData(idx, compLabel, photoComp.address, data, allData, scanResult);
+        if (photoGridComp && photoGridComp.address && photoGridComp.address !== '—') {
+          gridComp = photoGridComp;
+        }
       }
     }
 
-    // Auto-detect Rental if not matched to Sales Grid, but matches a Rental Photo or Rental Grid
+    // Auto-detect Rental if not matched to Sales Grid, but matches a Rental Grid comp or Rental Photo
     if (!isRental && (!gridComp || !gridComp.address || gridComp.address === '—')) {
+      const rentalGridComp = getGridComparableData(idx, 'Rental', pinInfo.street || (!pinInfo.street ? photoComp?.address : ''), data, allData, scanResult);
+      const isRentalGridMatch = Boolean(rentalGridComp && rentalGridComp.address && rentalGridComp.address !== '—');
+
       const photoIsRental = Boolean(
         photoComp?.category === 'Rental' || 
         photoComp?.is_rental || 
@@ -1985,16 +2122,36 @@ const buildProcessedExhibitsRows = (rawSourceList, mapItem, scanResult, data, al
         /rental/i.test(photoComp?.title || '')
       );
 
-      const rentalGridComp = getGridComparableData(idx, 'Rental', pinInfo.street || photoComp?.address, data, allData, scanResult);
-      const isRentalGridMatch = Boolean(rentalGridComp && rentalGridComp.address && rentalGridComp.address !== '—');
-
-      if (photoIsRental || isRentalGridMatch) {
+      if (isRentalGridMatch || photoIsRental) {
         isRental = true;
         pinInfo.item_type = 'Rental';
         if (isRentalGridMatch) {
           gridComp = rentalGridComp;
+          photoComp = getComparablePhotoData({ ...pinInfo, gridComp: rentalGridComp, isRental: true }, idx, scanResult, allData, data);
         } else if (!photoComp) {
           photoComp = getComparablePhotoData({ ...pinInfo, gridComp: rentalGridComp, isRental: true }, idx, scanResult, allData, data);
+        }
+      }
+    }
+
+    // Conversely, if a pin was tagged Rental (e.g. green map border around a Sales Comp card)
+    // but does NOT match any Rental Grid comp while directly matching a Sales Grid comp, reclassify as Comparable.
+    if (isRental && (!gridComp || !gridComp.address || gridComp.address === '—') && pinInfo.street && pinInfo.street !== '—') {
+      const matchesRentalGrid = allGridRentalComps.some(rc => compareAddresses(pinInfo.street, rc.address).status === 'match');
+      if (!matchesRentalGrid) {
+        const matchedSalesComp = allGridSalesComps.find(sc => compareAddresses(pinInfo.street, sc.address).status === 'match');
+        if (matchedSalesComp) {
+          isRental = false;
+          pinInfo.item_type = 'Comparable';
+          gridComp = {
+            gridCompNum: matchedSalesComp.num,
+            gridCompLabel: matchedSalesComp.label,
+            ...matchedSalesComp,
+            isRental: false,
+            matchStatus: 'match',
+            matchLabel: 'Exact Match'
+          };
+          photoComp = getComparablePhotoData({ ...pinInfo, gridComp, isRental: false }, idx, scanResult, allData, data);
         }
       }
     }
@@ -2011,9 +2168,11 @@ const buildProcessedExhibitsRows = (rawSourceList, mapItem, scanResult, data, al
     const mMiles = (pinInfo.miles || pinInfo.proximity || '').match(/([0-9]+(?:\.[0-9]+)?)/);
     const milesVal = mMiles ? parseFloat(mMiles[1]) : 999.0;
 
-    const displayStreet = (pinInfo.street && pinInfo.street !== '(Address pin)')
-      ? pinInfo.street
-      : (photoComp?.address || gridComp?.address || (pinInfo.address !== '(Address pin)' ? pinInfo.address : '') || '—');
+    const displayStreet = pinInfo.isSynthesized
+      ? '—'
+      : ((pinInfo.street && pinInfo.street !== '(Address pin)')
+        ? pinInfo.street
+        : (photoComp?.address || gridComp?.address || (pinInfo.address !== '(Address pin)' ? pinInfo.address : '') || '—'));
 
     return {
       pinInfo,
@@ -2031,22 +2190,29 @@ const buildProcessedExhibitsRows = (rawSourceList, mapItem, scanResult, data, al
   const rentalsGroup = allItems.filter(it => (it.isRental || it.pinInfo.item_type === 'Rental') && !listingsGroup.includes(it));
   const compsGroup = allItems.filter(it => !it.isRental && it.pinInfo.item_type !== 'Rental' && !listingsGroup.includes(it));
 
-  // Process each group: deduplicate identical addresses, fill missing numbers, and sort strictly 1..N
-  const processGroup = (group, prefix, maxAllowedComps) => {
+  // Process each group: deduplicate identical addresses, keep grid slots strictly for grid-matched items,
+  // and ensure EVERY comparable in the Sales Grid / Rental Grid always appears in the comparison table.
+  const processGroup = (group, prefix, gridCompsList = []) => {
     const deduped = [];
     const seenGridNums = new Set();
     const seenStreets = new Set();
 
-    // Prioritize high-quality matches first: items that match grid or photo by address
+    // Prioritize high-quality real map matches first (and keep synthesized fallbacks last so they never displace real pins)
     const sortedCandidates = [...group].sort((a, b) => {
-      const aScore = (a.gridComp?.matchStatus === 'match' ? 3 : (a.gridComp?.matchStatus === 'partial' ? 2 : 0)) +
+      const aScore = (!a.pinInfo.isSynthesized ? 10 : 0) +
+                     (a.gridComp?.matchStatus === 'match' ? 3 : (a.gridComp?.matchStatus === 'partial' ? 2 : 0)) +
                      (a.photoComp ? 1 : 0);
-      const bScore = (b.gridComp?.matchStatus === 'match' ? 3 : (b.gridComp?.matchStatus === 'partial' ? 2 : 0)) +
+      const bScore = (!b.pinInfo.isSynthesized ? 10 : 0) +
+                     (b.gridComp?.matchStatus === 'match' ? 3 : (b.gridComp?.matchStatus === 'partial' ? 2 : 0)) +
                      (b.photoComp ? 1 : 0);
       return bScore - aScore;
     });
 
     for (const it of sortedCandidates) {
+      // Backend-synthesized placeholders must never turn into extra "Pin / Not in Grid" rows
+      if (it.pinInfo.isSynthesized && (!it.gridComp?.gridCompNum || seenGridNums.has(it.gridComp.gridCompNum))) {
+        continue;
+      }
       const sKey = (it.displayStreet || '').toLowerCase().replace(/[^\w]/g, '');
       const rawSt = (it.displayStreet || '').trim();
       const letterCount = (rawSt.match(/[a-zA-Z]/g) || []).length;
@@ -2060,23 +2226,44 @@ const buildProcessedExhibitsRows = (rawSourceList, mapItem, scanResult, data, al
         continue;
       }
 
-      // Check street tokens base: e.g. "6 Newport Ave" vs "8996 Newport Ave"
-      // If a full 4-digit address on Newport Ave was already seen or exists in grid/rentals, drop the clipped fragment
-      const stNorm = normalizeAddressForCompare(it.displayStreet);
-      const mNum = stNorm.match(/^(\d+)\s+(.*)/);
-      if (mNum) {
-        const houseNum = mNum[1];
-        const streetBase = mNum[2].replace(/\b(?:st|ave|dr|ln|rd|ct|blvd|cir|pl|way)\b/g, '').trim();
-        if (houseNum.length <= 2 && streetBase.length >= 4) {
-          const alreadyHasFull = deduped.some(d => {
+      // Check street tokens base: e.g. "6 Newport Ave" vs "8996 Newport Ave", or garbled "2571 Nth St" vs "2571 N 8th St"
+      if (!it.gridComp?.address || it.gridComp.address === '—') {
+        const stNorm = normalizeAddressForCompare(it.displayStreet);
+        const mNum = stNorm.match(/^(\d+)\s+(.*)/);
+        if (mNum) {
+          const houseNum = mNum[1];
+          const streetBase = mNum[2].replace(/\b(?:st|ave|dr|ln|rd|ct|blvd|cir|pl|way)\b/g, '').trim();
+          if (houseNum.length <= 2 && streetBase.length >= 4) {
+            const alreadyHasFull = deduped.some(d => {
+              const dNorm = normalizeAddressForCompare(d.displayStreet);
+              const dM = dNorm.match(/^(\d+)\s+(.*)/);
+              if (dM && dM[1].length > houseNum.length && dM[1].endsWith(houseNum) && dM[2].includes(streetBase)) {
+                return true;
+              }
+              return false;
+            });
+            if (alreadyHasFull) continue;
+          }
+          // Drop duplicate OCR fragment (e.g. "2571 Nth St" right next to "2571 N 8th St", or "26505 Oakenshield" beside "2650 S Oakenshield")
+          const dupSameHouse = deduped.some(d => {
             const dNorm = normalizeAddressForCompare(d.displayStreet);
             const dM = dNorm.match(/^(\d+)\s+(.*)/);
-            if (dM && dM[1].length > houseNum.length && dM[2].includes(streetBase)) {
-              return true;
+            if (!dM) return false;
+            if (dM[1] !== houseNum) {
+              const isOcrDirDigit = houseNum.endsWith('5') && houseNum.slice(0, -1) === dM[1] && /^s\b/i.test(dM[2]);
+              if (!isOcrDirDigit) return false;
+              const dWords = dM[2].split(/\s+/).filter(w => w.length >= 4);
+              return dWords.some(w => streetBase.includes(w));
             }
-            return false;
+            const sameMiles = Boolean(
+              it.milesVal < 900 && d.milesVal < 900 && Math.abs(it.milesVal - d.milesVal) < 0.005
+            );
+            const samePhoto = Boolean(
+              it.photoComp?.page && d.photoComp?.page && it.photoComp.page === d.photoComp.page
+            );
+            return sameMiles || samePhoto;
           });
-          if (alreadyHasFull) continue;
+          if (dupSameHouse) continue;
         }
       }
 
@@ -2098,6 +2285,9 @@ const buildProcessedExhibitsRows = (rawSourceList, mapItem, scanResult, data, al
             matchLabel: 'Not in Grid'
           };
           it.num = null;
+          if (it.photoComp?.address && it.displayStreet && it.displayStreet !== '—' && compareAddresses(it.displayStreet, it.photoComp.address).status === 'mismatch') {
+            it.photoComp = null;
+          }
         } else if (it.gridComp.matchStatus === 'match' || it.gridComp.matchStatus === 'partial') {
           seenGridNums.add(it.gridComp.gridCompNum);
         }
@@ -2107,131 +2297,80 @@ const buildProcessedExhibitsRows = (rawSourceList, mapItem, scanResult, data, al
       deduped.push(it);
     }
 
-    // Sort by comp number if valid, then by miles
-    deduped.sort((a, b) => {
-      if (a.num !== null && b.num !== null) return a.num - b.num;
-      if (a.num !== null) return -1;
-      if (b.num !== null) return 1;
-      return a.milesVal - b.milesVal;
-    });
-
-    // Assign unique ascending numbers up to maxAllowedComps without creating phantoms
+    // Reserve grid numbers strictly for items that actually matched a Grid comp
     const usedNums = new Set();
+    const isListingGroup = prefix === 'Listing';
     deduped.forEach(it => {
-      if (it.num !== null && it.num <= maxAllowedComps && !usedNums.has(it.num)) {
+      const hasGridMatch = Boolean(it.gridComp?.address && it.gridComp.address !== '—' && it.gridComp?.gridCompNum);
+      if (hasGridMatch && !usedNums.has(it.gridComp.gridCompNum)) {
+        it.num = it.gridComp.gridCompNum;
         usedNums.add(it.num);
-      } else {
-        it.num = null;
-      }
-    });
-
-    let nextNum = 1;
-    deduped.forEach(it => {
-      if (it.num === null) {
-        while (usedNums.has(nextNum) && nextNum <= maxAllowedComps) nextNum++;
-        if (nextNum <= maxAllowedComps) {
-          it.num = nextNum;
-          usedNums.add(nextNum);
+        it.badgeLabel = `${prefix} #${it.num}`;
+      } else if (isListingGroup) {
+        if (it.num !== null && !usedNums.has(it.num)) {
+          usedNums.add(it.num);
           it.badgeLabel = `${prefix} #${it.num}`;
         } else {
           it.badgeLabel = `${prefix} Pin`;
         }
       } else {
-        it.badgeLabel = `${prefix} #${it.num}`;
+        // Unmatched map pins MUST NOT steal Comp #N / Rental #N slots from real Grid comparables
+        it.num = null;
+        it.badgeLabel = `${prefix} Pin`;
       }
     });
 
-    // For sales comps, ensure all comps verified in the Sales Grid are included
-    if (prefix === 'Comp' && maxAllowedComps < Infinity) {
-      for (let cNum = 1; cNum <= maxAllowedComps; cNum++) {
+    // Guarantee ALL Sales Grid / Rental Grid comparables appear in the table even if missing from the map
+    if (prefix === 'Comp' || prefix === 'Rental') {
+      const isRentalGroup = prefix === 'Rental';
+      for (const gc of gridCompsList) {
+        const cNum = gc.num;
         if (!usedNums.has(cNum)) {
-          const gridComp = getGridComparableData(cNum - 1, `Comp #${cNum}`, '', data, allData, scanResult);
-          if (gridComp && gridComp.address && gridComp.address !== '—') {
-            const parsedAddr = splitFullAddress(gridComp.address);
-            const photoComp = getComparablePhotoData(
-              {
-                gridComp,
-                street: parsedAddr.street || gridComp.address,
-                address: gridComp.address,
-                label: `Comp #${cNum}`,
-                proximity: gridComp.proximity,
-                isRental: false
-              },
-              cNum - 1,
-              scanResult,
-              allData,
-              data
-            );
-            deduped.push({
-              pinInfo: {
-                street: parsedAddr.street || gridComp.address,
-                city: parsedAddr.city,
-                state: parsedAddr.state,
-                zipcode: parsedAddr.zipcode,
-                address: gridComp.address,
-                proximity: gridComp.proximity,
-                label: `Comp #${cNum}`,
-                item_type: 'Comparable',
-                isSynthesized: true
-              },
-              photoComp,
+          const parsedAddr = splitFullAddress(gc.address);
+          const gridComp = {
+            gridCompNum: cNum,
+            gridCompLabel: gc.label,
+            ...gc,
+            isRental: isRentalGroup,
+            matchStatus: 'missing_on_map',
+            matchLabel: 'Grid Only'
+          };
+          const photoComp = getComparablePhotoData(
+            {
               gridComp,
-              isRental: false,
-              num: cNum,
-              milesVal: 999.0,
-              displayStreet: parsedAddr.street || gridComp.address,
-              badgeLabel: `Comp #${cNum}`
-            });
-            usedNums.add(cNum);
-          }
-        }
-      }
-    }
-
-    // For rental comps, ensure all rentals verified in the Rental Grid/Schedule are included
-    if (prefix === 'Rental' && maxAllowedComps < Infinity) {
-      for (let rNum = 1; rNum <= maxAllowedComps; rNum++) {
-        if (!usedNums.has(rNum)) {
-          const gridComp = getGridComparableData(rNum - 1, `Rental #${rNum}`, '', data, allData, scanResult);
-          if (gridComp && gridComp.address && gridComp.address !== '—') {
-            const parsedAddr = splitFullAddress(gridComp.address);
-            const photoComp = getComparablePhotoData(
-              {
-                gridComp,
-                street: parsedAddr.street || gridComp.address,
-                address: gridComp.address,
-                label: `Rental #${rNum}`,
-                proximity: gridComp.proximity,
-                isRental: true
-              },
-              rNum - 1,
-              scanResult,
-              allData,
-              data
-            );
-            deduped.push({
-              pinInfo: {
-                street: parsedAddr.street || gridComp.address,
-                city: parsedAddr.city,
-                state: parsedAddr.state,
-                zipcode: parsedAddr.zipcode,
-                address: gridComp.address,
-                proximity: gridComp.proximity,
-                price: gridComp.sale_price,
-                label: `Rental #${rNum}`,
-                item_type: 'Rental',
-                isSynthesized: true
-              },
-              photoComp,
-              gridComp,
-              isRental: true,
-              num: rNum,
-              milesVal: 999.0,
-              displayStreet: parsedAddr.street || gridComp.address,
-              badgeLabel: `Rental #${rNum}`
-            });
-            usedNums.add(rNum);
-          }
+              street: parsedAddr.street || gc.address,
+              address: gc.address,
+              label: gc.label,
+              proximity: gc.proximity,
+              isRental: isRentalGroup
+            },
+            cNum - 1,
+            scanResult,
+            allData,
+            data
+          );
+          deduped.push({
+            pinInfo: {
+              street: '',
+              city: '',
+              state: '',
+              zipcode: '',
+              address: '',
+              proximity: '',
+              price: gc.sale_price,
+              label: gc.label,
+              item_type: isRentalGroup ? 'Rental' : 'Comparable',
+              isSynthesized: true
+            },
+            photoComp,
+            gridComp,
+            isRental: isRentalGroup,
+            num: cNum,
+            milesVal: 999.0,
+            displayStreet: '—',
+            badgeLabel: `${prefix} #${cNum}`
+          });
+          usedNums.add(cNum);
         }
       }
     }
@@ -2239,16 +2378,17 @@ const buildProcessedExhibitsRows = (rawSourceList, mapItem, scanResult, data, al
     deduped.sort((a, b) => {
       const aN = a.num !== null ? a.num : 999;
       const bN = b.num !== null ? b.num : 999;
-      return aN - bN;
+      if (aN !== bN) return aN - bN;
+      return a.milesVal - b.milesVal;
     });
 
     return deduped;
   };
 
-  const finalComps = processGroup(compsGroup, 'Comp', maxSalesComps);
-  const finalRentals = processGroup(rentalsGroup, 'Rental', maxRentalComps);
-  const finalListings = processGroup(listingsGroup, 'Listing', Infinity);
-  
+  const finalComps = processGroup(compsGroup, 'Comp', allGridSalesComps);
+  const finalRentals = processGroup(rentalsGroup, 'Rental', allGridRentalComps);
+  const finalListings = processGroup(listingsGroup, 'Listing', []);
+
   // Strictly isolate: Rentals tab gets only rentals, Sales tab gets only sales comps & listings
   const sortedRows = forceRental ? finalRentals : [...finalComps, ...finalListings];
 
@@ -2259,9 +2399,139 @@ const buildProcessedExhibitsRows = (rawSourceList, mapItem, scanResult, data, al
     finalListings,
     sortedRows,
     compsCount: finalComps.length,
+    mapDetectedCompsCount: finalComps.filter(c => !c.pinInfo?.isSynthesized).length,
     rentalsCount: finalRentals.length,
+    mapDetectedRentalsCount: finalRentals.filter(r => !r.pinInfo?.isSynthesized).length,
     listingsCount: finalListings.length
   };
+};
+
+const renderMapPinCell = (compInfo, displayStreet, gridComp) => {
+  if (compInfo?.isSynthesized) {
+    return (
+      <TableCell>
+        <Typography variant="body2" sx={{ fontWeight: 700, color: '#94a3b8' }}>
+          —
+        </Typography>
+        <Typography variant="caption" sx={{ color: '#b45309', display: 'block', fontStyle: 'italic' }}>
+          Not detected on map
+        </Typography>
+      </TableCell>
+    );
+  }
+  return (
+    <TableCell>
+      <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a' }}>
+        {displayStreet}
+      </Typography>
+      <Stack direction="row" spacing={0.5} sx={{ my: 0.25 }} flexWrap="wrap">
+        {compInfo.price && (
+          <Chip
+            label={compInfo.price}
+            size="small"
+            sx={{ height: 18, fontSize: '0.68rem', fontWeight: 700, bgcolor: '#dcfce7', color: '#166534', border: '1px solid #bbf7d0' }}
+          />
+        )}
+        {compInfo.apn && (
+          <Chip
+            label={`APN: ${compInfo.apn}`}
+            size="small"
+            sx={{ height: 18, fontSize: '0.68rem', fontWeight: 600, bgcolor: '#f1f5f9', color: '#475569', border: '1px solid #e2e8f0' }}
+          />
+        )}
+      </Stack>
+      <Typography variant="caption" sx={{ color: '#64748b', display: 'block' }}>
+        {compInfo.city ? `${compInfo.city}, ${compInfo.state} ${compInfo.zipcode}` : (gridComp?.city ? `${gridComp.city}, ${gridComp.state} ${gridComp.zipcode}` : '—')}
+      </Typography>
+    </TableCell>
+  );
+};
+
+const renderCompMatchChip = (compInfo, safeGridComp, mapMatchesGrid, photoMatchesGrid, mapMatchesPhoto) => {
+  if (compInfo?.isSynthesized && safeGridComp.address !== '—') {
+    if (photoMatchesGrid) {
+      return (
+        <Chip
+          label="Grid ↔ Photo"
+          size="small"
+          icon={<CheckCircleIcon sx={{ fontSize: '13px !important', color: '#4338ca !important' }} />}
+          sx={{ bgcolor: '#e0e7ff', color: '#3730a3', fontWeight: 700, border: '1px solid #c7d2fe', fontSize: '0.72rem' }}
+        />
+      );
+    }
+    return (
+      <Chip
+        label="Grid Only"
+        size="small"
+        sx={{ bgcolor: '#fef3c7', color: '#92400e', fontWeight: 700, border: '1px solid #fde68a', fontSize: '0.72rem' }}
+      />
+    );
+  }
+  if ((mapMatchesPhoto && (mapMatchesGrid || photoMatchesGrid)) || (mapMatchesGrid && photoMatchesGrid)) {
+    return (
+      <Chip
+        label="3-Way Match"
+        size="small"
+        icon={<CheckCircleIcon sx={{ fontSize: '13px !important', color: '#16a34a !important' }} />}
+        sx={{ bgcolor: '#dcfce7', color: '#15803d', fontWeight: 700, border: '1px solid #bbf7d0', fontSize: '0.72rem' }}
+      />
+    );
+  }
+  if (mapMatchesGrid) {
+    return (
+      <Chip
+        label="Grid ↔ Map"
+        size="small"
+        icon={<CheckCircleIcon sx={{ fontSize: '13px !important', color: '#16a34a !important' }} />}
+        sx={{ bgcolor: '#dcfce7', color: '#15803d', fontWeight: 700, border: '1px solid #bbf7d0', fontSize: '0.72rem' }}
+      />
+    );
+  }
+  if (photoMatchesGrid) {
+    return (
+      <Chip
+        label="Grid ↔ Photo"
+        size="small"
+        icon={<CheckCircleIcon sx={{ fontSize: '13px !important', color: '#4338ca !important' }} />}
+        sx={{ bgcolor: '#e0e7ff', color: '#3730a3', fontWeight: 700, border: '1px solid #c7d2fe', fontSize: '0.72rem' }}
+      />
+    );
+  }
+  if (mapMatchesPhoto) {
+    return (
+      <Chip
+        label="Map ↔ Photo"
+        size="small"
+        icon={<CheckCircleIcon sx={{ fontSize: '13px !important', color: '#0284c7 !important' }} />}
+        sx={{ bgcolor: '#e0f2fe', color: '#0369a1', fontWeight: 700, border: '1px solid #bae6fd', fontSize: '0.72rem' }}
+      />
+    );
+  }
+  if (safeGridComp.matchStatus === 'partial') {
+    return (
+      <Chip
+        label="Near Match"
+        size="small"
+        sx={{ bgcolor: '#fef9c3', color: '#a16207', fontWeight: 700, border: '1px solid #fde047', fontSize: '0.72rem' }}
+      />
+    );
+  }
+  if (safeGridComp.matchStatus === 'mismatch') {
+    return (
+      <Chip
+        label="Mismatch"
+        size="small"
+        sx={{ bgcolor: '#fee2e2', color: '#b91c1c', fontWeight: 700, border: '1px solid #fecaca', fontSize: '0.72rem' }}
+      />
+    );
+  }
+  return (
+    <Chip
+      label="Not in Grid"
+      size="small"
+      sx={{ bgcolor: '#f1f5f9', color: '#64748b', fontWeight: 600, border: '1px solid #e2e8f0', fontSize: '0.72rem' }}
+    />
+  );
 };
 
 const synthesizeUad36Exhibits = (data, allData) => {
@@ -2377,33 +2647,37 @@ const synthesizeUad36Exhibits = (data, allData) => {
     map_type: 'Location Map',
     page_number: locPage,
     grid_data: sc.grid_data,
-    status: 'Verified from Sales Grid'
+    is_synthesized: true,
+    isSynthesized: true,
+    status: 'Grid Reference Only (Pending Map OCR)'
   }));
 
   const mapsData = [];
   let isVectorLoc = false;
-  let locPreview = getPhotoSrc(locPhoto);
-  if (!locPreview) {
-    locPreview = generateVectorMapPreview('Location Map & Comparables', subjFull, compPins);
-    isVectorLoc = true;
+  if (locPhoto) {
+    let locPreview = getPhotoSrc(locPhoto);
+    if (!locPreview) {
+      locPreview = generateVectorMapPreview('Location Map & Comparables', subjFull, compPins);
+      isVectorLoc = true;
+    }
+
+    mapsData.push({
+      page_number: locPage,
+      map_type: 'Location Map',
+      subject: { ...subPin, is_synthesized: true, isSynthesized: true },
+      comparables: compPins,
+      rentals: [],
+      comparables_only: compPins,
+      listings: [],
+      pins: [{ ...subPin, is_synthesized: true, isSynthesized: true }, ...compPins],
+      has_rentals: false,
+      has_comparables: compPins.length > 0,
+      image_preview: locPreview,
+      is_vector_exhibit: isVectorLoc
+    });
   }
 
-  mapsData.push({
-    page_number: locPage,
-    map_type: 'Location Map',
-    subject: subPin,
-    comparables: compPins,
-    rentals: [],
-    comparables_only: compPins,
-    listings: [],
-    pins: [subPin, ...compPins],
-    has_rentals: false,
-    has_comparables: compPins.length > 0,
-    image_preview: locPreview,
-    is_vector_exhibit: isVectorLoc
-  });
-
-  if (aerialPhoto || photos.length > 0 || subjFull) {
+  if (aerialPhoto) {
     const aerPreview = getPhotoSrc(aerialPhoto) || generateVectorMapPreview('Aerial Map Exhibit', subjFull, []);
     mapsData.push({
       page_number: aerialPhoto?.page || 2,
@@ -2434,21 +2708,23 @@ const synthesizeUad36Exhibits = (data, allData) => {
     map_type: 'Rentals Map',
     page_number: rentalPhoto?.page || (otherMapPhotos[0]?.page || 3),
     grid_data: rc.grid_data,
-    status: 'Verified from Rental Schedule'
+    is_synthesized: true,
+    isSynthesized: true,
+    status: 'Grid Reference Only (Pending Map OCR)'
   }));
 
-  if (rentalPhoto || rentalsList.length > 0) {
+  if (rentalPhoto) {
     const rentPage = rentalPhoto?.page || (otherMapPhotos[0]?.page || 3);
     const rentPreview = getPhotoSrc(rentalPhoto) || generateVectorMapPreview('Rentals Map & Comparables', subjFull, rentPins);
     mapsData.push({
       page_number: rentPage,
       map_type: 'Rentals Map',
-      subject: { ...subPin, map_type: 'Rentals Map', page_number: rentPage },
+      subject: { ...subPin, map_type: 'Rentals Map', page_number: rentPage, is_synthesized: true, isSynthesized: true },
       comparables: rentPins,
       rentals: rentPins,
       comparables_only: [],
       listings: [],
-      pins: [{ ...subPin, map_type: 'Rentals Map', page_number: rentPage }, ...rentPins],
+      pins: [{ ...subPin, map_type: 'Rentals Map', page_number: rentPage, is_synthesized: true, isSynthesized: true }, ...rentPins],
       has_rentals: rentPins.length > 0,
       has_comparables: false,
       image_preview: rentPreview,
@@ -2684,8 +2960,10 @@ export const MapAndSketchExhibitsSection = ({
     const syn = synthesizeUad36Exhibits(data, allData);
 
     if (rawMex && Array.isArray(rawMex.maps) && rawMex.maps.length > 0) {
-      const mergedMaps = [...rawMex.maps];
-      if (syn?.maps) {
+      const hasBackendScan = Boolean(rawMex.status === 'success' || rawMex.total_maps !== undefined || rawMex.file_name);
+      // Drop any legacy empty/synthesized map entries that have no real exhibit image
+      const mergedMaps = rawMex.maps.filter(m => !(m.is_vector_exhibit && !m.image_preview));
+      if (!hasBackendScan && syn?.maps) {
         syn.maps.forEach(sm => {
           const hasType = mergedMaps.some(m => {
             if (/aerial/i.test(sm.map_type)) return /aerial/i.test(m.map_type || '');
@@ -2866,26 +3144,9 @@ export const MapAndSketchExhibitsSection = ({
         } else {
           const result = await response.json();
           setScanResult(prev => {
-            const existingMaps = prev?.maps || [];
             const newMaps = result.maps || [];
-            const mergedMaps = [...existingMaps];
-            newMaps.forEach(nm => {
-              let idx = mergedMaps.findIndex(m => m.page_number === nm.page_number && m.map_type === nm.map_type);
-              if (idx < 0) {
-                if (/aerial|satellite/i.test(nm.map_type || '')) {
-                  idx = mergedMaps.findIndex(m => /aerial|satellite/i.test(m.map_type || '') && (m.is_vector_exhibit || !m.image_preview));
-                } else if (/location|comparable/i.test(nm.map_type || '')) {
-                  idx = mergedMaps.findIndex(m => /location|comparable/i.test(m.map_type || '') && (m.is_vector_exhibit || !m.image_preview));
-                } else if (/rental/i.test(nm.map_type || '')) {
-                  idx = mergedMaps.findIndex(m => /rental/i.test(m.map_type || '') && (m.is_vector_exhibit || !m.image_preview));
-                }
-              }
-              if (idx >= 0) {
-                mergedMaps[idx] = nm;
-              } else {
-                mergedMaps.push(nm);
-              }
-            });
+            // Replace with the authoritative backend-detected maps so removed/absent maps never linger from pre-scan synthesis
+            const mergedMaps = [...newMaps];
 
             const newSketches = result.sketches || [];
             const hasRealNew = newSketches.some(ns => ns.page_number > 1 || !ns.is_vector_exhibit);
@@ -2923,10 +3184,15 @@ export const MapAndSketchExhibitsSection = ({
             newPhotos.forEach(np => {
               const npIsRental = Boolean(np.is_rental || np.category === 'Rental' || np.category === 'Rental property' || np.item_type === 'Rental');
               const npPage = np.page || np.page_number || 1;
+              const npKey = (np.address || np.street || np.caption || '').toLowerCase().trim();
               if (!mergedPhotos.some(p => {
                 const pIsRental = Boolean(p.is_rental || p.category === 'Rental' || p.category === 'Rental property' || p.item_type === 'Rental');
                 const pPage = p.page || p.page_number || 1;
-                return pPage === npPage && p.comp_num === np.comp_num && pIsRental === npIsRental;
+                const pKey = (p.address || p.street || p.caption || '').toLowerCase().trim();
+                return pPage === npPage && pIsRental === npIsRental && (
+                  (p.comp_num != null && np.comp_num != null && p.comp_num === np.comp_num) ||
+                  (npKey && pKey === npKey)
+                );
               })) {
                 mergedPhotos.push(np);
               }
@@ -3050,14 +3316,14 @@ export const MapAndSketchExhibitsSection = ({
     });
   }, [scanResult]);
 
-  // Total Verified Location Comps count across maps or Sales Grid
+  // Total Verified Location Comps count across detected Location Map exhibits (never claim Grid comps as Map pins when no Location Map exists)
   const totalLocationCompsCount = useMemo(() => {
-    const fromMaps = locationMaps.reduce((acc, m) => acc + ((m.comparables_only || m.comparables || []).filter(c => c.item_type !== 'Subject' && c.item_type !== 'Rental').length || 0), 0);
-    if (fromMaps > 0) return fromMaps;
-    const sGrid = data?.SALES_GRID || allData?.SALES_GRID || data?.['Sales Grid'] || allData?.['Sales Grid'] || data?.clean_data?.['Sales Grid'] || allData?.clean_data?.['Sales Grid'] || {};
-    const gridKeys = Object.keys(sGrid).filter(k => k !== 'Subject' && typeof sGrid[k] === 'object' && /comp|comparable/i.test(k));
-    return gridKeys.length;
-  }, [locationMaps, data, allData]);
+    if (!locationMaps || locationMaps.length === 0) return 0;
+    return locationMaps.reduce(
+      (acc, m) => acc + ((m.comparables_only || m.comparables || []).filter(c => c.item_type !== 'Subject' && c.item_type !== 'Rental' && !c.is_synthesized && !c.isSynthesized).length || 0),
+      0
+    );
+  }, [locationMaps]);
 
   // Extracted Building Sketches (prioritizes real scanned architectural exhibits over synthetic Page 1 placeholders)
   const sketches = useMemo(() => {
@@ -3483,7 +3749,9 @@ export const MapAndSketchExhibitsSection = ({
                   map_type: mapItem.map_type || 'Location Map',
                   page_number: mapItem.page_number || 1,
                   grid_data: cd,
-                  status: 'Verified from Sales Grid'
+                  is_synthesized: true,
+                  isSynthesized: true,
+                  status: 'Grid Reference Only (Not detected on map)'
                 };
               });
             }
@@ -3491,6 +3759,7 @@ export const MapAndSketchExhibitsSection = ({
             const {
               sortedRows,
               compsCount,
+              mapDetectedCompsCount,
               listingsCount,
               finalRentals
             } = buildProcessedExhibitsRows(rawSourceList, mapItem, scanResult, data, allData, false);
@@ -3502,7 +3771,8 @@ export const MapAndSketchExhibitsSection = ({
 
             const salesGridSummary = getTotalSalesGridComps(data, allData, scanResult);
             const totalSalesGridComps = salesGridSummary.count;
-            const isCountMatch = totalSalesGridComps > 0 && compsCount > 0 && totalSalesGridComps === compsCount;
+            const mapPinCountForCompare = mapDetectedCompsCount;
+            const isCountMatch = totalSalesGridComps > 0 && mapPinCountForCompare > 0 && totalSalesGridComps === mapPinCountForCompare;
 
             return (
               <Box key={mapItem.page_number || activeLocMapIdx}>
@@ -3546,8 +3816,8 @@ export const MapAndSketchExhibitsSection = ({
                             totalSalesGridComps === 0
                               ? 'UI Validation: No Sales Grid Comparables found in appraisal report data.'
                               : isCountMatch
-                              ? `UI Validation Verified: Total ${totalSalesGridComps} Sales Grid Comparables match the ${compsCount} comparables detected on this Location Map.`
-                              : `UI Validation Discrepancy: ${totalSalesGridComps} comparables in Sales Comparison Grid vs ${compsCount} detected on this Location Map.`
+                              ? `UI Validation Verified: Total ${totalSalesGridComps} Sales Grid Comparables match the ${mapPinCountForCompare} comparables detected on this Location Map.`
+                              : `UI Validation Discrepancy: ${totalSalesGridComps} comparables in Sales Comparison Grid vs ${mapPinCountForCompare} detected on this Location Map.`
                           }
                           arrow
                         >
@@ -3564,7 +3834,7 @@ export const MapAndSketchExhibitsSection = ({
                                 ? '0 Sales Grid Comparables'
                                 : isCountMatch
                                 ? `${totalSalesGridComps} Sales Grid Comparables`
-                                : `${totalSalesGridComps} Sales Grid Comparables (${totalSalesGridComps} Grid vs ${compsCount} Map)`
+                                : `${totalSalesGridComps} Sales Grid Comparables (${totalSalesGridComps} Grid vs ${mapPinCountForCompare} Map)`
                             }
                             size="small"
                             variant="outlined"
@@ -3635,12 +3905,20 @@ export const MapAndSketchExhibitsSection = ({
                                   </Typography>
                                 </TableCell>
                                 <TableCell>
-                                  <Typography variant="body2" sx={{ fontWeight: 700, color: '#1e293b' }}>
-                                    {(subInfo.street && subInfo.street !== '(Address pin)') ? subInfo.street : (subGrid.street || subGrid.fullAddress || subPhoto?.address || 'Subject Property')}
-                                  </Typography>
-                                  <Typography variant="caption" sx={{ color: '#64748b', display: 'block' }}>
-                                    {subInfo.city ? `${subInfo.city}, ${subInfo.state} ${subInfo.zipcode}` : (subGrid.city ? `${subGrid.city}, ${subGrid.state} ${subGrid.zipcode}` : '—')}
-                                  </Typography>
+                                  {subInfo.isSynthesized || !subMapStreet ? (
+                                    <Typography variant="body2" sx={{ color: '#94a3b8', fontStyle: 'italic' }}>
+                                      Not detected on map
+                                    </Typography>
+                                  ) : (
+                                    <>
+                                      <Typography variant="body2" sx={{ fontWeight: 700, color: '#1e293b' }}>
+                                        {subInfo.street}
+                                      </Typography>
+                                      <Typography variant="caption" sx={{ color: '#64748b', display: 'block' }}>
+                                        {subInfo.city ? `${subInfo.city}, ${subInfo.state} ${subInfo.zipcode}` : '—'}
+                                      </Typography>
+                                    </>
+                                  )}
                                 </TableCell>
                                 <TableCell>
                                   {subPhoto ? (
@@ -3806,30 +4084,7 @@ export const MapAndSketchExhibitsSection = ({
                                       </Typography>
                                     )}
                                   </TableCell>
-                                  <TableCell>
-                                    <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a' }}>
-                                      {displayStreet}
-                                    </Typography>
-                                    <Stack direction="row" spacing={0.5} sx={{ my: 0.25 }} flexWrap="wrap">
-                                      {compInfo.price && (
-                                        <Chip
-                                          label={compInfo.price}
-                                          size="small"
-                                          sx={{ height: 18, fontSize: '0.68rem', fontWeight: 700, bgcolor: '#dcfce7', color: '#166534', border: '1px solid #bbf7d0' }}
-                                        />
-                                      )}
-                                      {compInfo.apn && (
-                                        <Chip
-                                          label={`APN: ${compInfo.apn}`}
-                                          size="small"
-                                          sx={{ height: 18, fontSize: '0.68rem', fontWeight: 600, bgcolor: '#f1f5f9', color: '#475569', border: '1px solid #e2e8f0' }}
-                                        />
-                                      )}
-                                    </Stack>
-                                    <Typography variant="caption" sx={{ color: '#64748b', display: 'block' }}>
-                                      {compInfo.city ? `${compInfo.city}, ${compInfo.state} ${compInfo.zipcode}` : (gridComp?.city ? `${gridComp.city}, ${gridComp.state} ${gridComp.zipcode}` : '—')}
-                                    </Typography>
-                                  </TableCell>
+                                  {renderMapPinCell(compInfo, displayStreet, gridComp)}
                                   <TableCell>
                                     {photoComp ? (
                                       <Stack direction="row" spacing={1} alignItems="center">
@@ -3902,53 +4157,7 @@ export const MapAndSketchExhibitsSection = ({
                                     )}
                                   </TableCell>
                                   <TableCell>
-                                    {(mapMatchesPhoto && (mapMatchesGrid || photoMatchesGrid)) || (mapMatchesGrid && photoMatchesGrid) ? (
-                                      <Chip
-                                        label="3-Way Match"
-                                        size="small"
-                                        icon={<CheckCircleIcon sx={{ fontSize: '13px !important', color: '#16a34a !important' }} />}
-                                        sx={{ bgcolor: '#dcfce7', color: '#15803d', fontWeight: 700, border: '1px solid #bbf7d0', fontSize: '0.72rem' }}
-                                      />
-                                    ) : mapMatchesGrid ? (
-                                      <Chip
-                                        label="Grid ↔ Map"
-                                        size="small"
-                                        icon={<CheckCircleIcon sx={{ fontSize: '13px !important', color: '#16a34a !important' }} />}
-                                        sx={{ bgcolor: '#dcfce7', color: '#15803d', fontWeight: 700, border: '1px solid #bbf7d0', fontSize: '0.72rem' }}
-                                      />
-                                    ) : photoMatchesGrid ? (
-                                      <Chip
-                                        label="Grid ↔ Photo"
-                                        size="small"
-                                        icon={<CheckCircleIcon sx={{ fontSize: '13px !important', color: '#4338ca !important' }} />}
-                                        sx={{ bgcolor: '#e0e7ff', color: '#3730a3', fontWeight: 700, border: '1px solid #c7d2fe', fontSize: '0.72rem' }}
-                                      />
-                                    ) : mapMatchesPhoto ? (
-                                      <Chip
-                                        label="Map ↔ Photo"
-                                        size="small"
-                                        icon={<CheckCircleIcon sx={{ fontSize: '13px !important', color: '#0284c7 !important' }} />}
-                                        sx={{ bgcolor: '#e0f2fe', color: '#0369a1', fontWeight: 700, border: '1px solid #bae6fd', fontSize: '0.72rem' }}
-                                      />
-                                    ) : safeGridComp.matchStatus === 'partial' ? (
-                                      <Chip
-                                        label="Near Match"
-                                        size="small"
-                                        sx={{ bgcolor: '#fef9c3', color: '#a16207', fontWeight: 700, border: '1px solid #fde047', fontSize: '0.72rem' }}
-                                      />
-                                    ) : safeGridComp.matchStatus === 'mismatch' ? (
-                                      <Chip
-                                        label="Mismatch"
-                                        size="small"
-                                        sx={{ bgcolor: '#fee2e2', color: '#b91c1c', fontWeight: 700, border: '1px solid #fecaca', fontSize: '0.72rem' }}
-                                      />
-                                    ) : (
-                                      <Chip
-                                        label="Not in Grid"
-                                        size="small"
-                                        sx={{ bgcolor: '#f1f5f9', color: '#64748b', fontWeight: 600, border: '1px solid #e2e8f0', fontSize: '0.72rem' }}
-                                      />
-                                    )}
+                                    {renderCompMatchChip(compInfo, safeGridComp, mapMatchesGrid, photoMatchesGrid, mapMatchesPhoto)}
                                   </TableCell>
                                 </TableRow>
                               );
@@ -3957,23 +4166,63 @@ export const MapAndSketchExhibitsSection = ({
                       </Table>
                     </TableContainer>
 
-                    {/* Rental Comparables detected on this Map */}
-                    {((mapItem.rentals && mapItem.rentals.length > 0) || (finalRentals && finalRentals.length > 0)) && (() => {
-                      const rentalSourceList = (mapItem.rentals && mapItem.rentals.length > 0)
-                        ? mapItem.rentals
-                        : finalRentals.map(r => r.raw_pin || r.pinInfo || r);
+                    {/* Rental Comparables detected on this Map or present in Rental Grid */}
+                    {(() => {
+                      const rentalGridCompsList = collectAllGridComparables(data, allData, scanResult, true);
+                      const mapRealRentals = (mapItem.rentals || []).filter(r => !r?.is_synthesized && !r?.isSynthesized);
+                      const reclassifiedRentals = (finalRentals || [])
+                        .filter(r => !r?.pinInfo?.isSynthesized)
+                        .map(r => r.raw_pin || r.pinInfo || r);
+                      const hasAnyRentalPins = mapRealRentals.length > 0 || reclassifiedRentals.length > 0 || (mapItem.rentals && mapItem.rentals.length > 0);
+                      const shouldShowRentals = Boolean(
+                        hasAnyRentalPins ||
+                        (finalRentals && finalRentals.length > 0) ||
+                        (rentalMaps.length === 0 && rentalGridCompsList.length > 0)
+                      );
+                      if (!shouldShowRentals) return null;
 
-                      const { sortedRows: rentalRows, rentalsCount } = (finalRentals && finalRentals.length > 0)
-                        ? { sortedRows: finalRentals, rentalsCount: finalRentals.length }
-                        : buildProcessedExhibitsRows(
-                            rentalSourceList,
-                            mapItem,
-                            scanResult,
-                            data,
-                            allData,
-                            true
-                          );
+                      const rentalSourceList = (mapItem.rentals && mapItem.rentals.length > 0)
+                        ? [...mapItem.rentals, ...reclassifiedRentals]
+                        : (reclassifiedRentals.length > 0
+                          ? reclassifiedRentals
+                          : (finalRentals || []).map(r => r.raw_pin || r.pinInfo || r));
+
+                      const { sortedRows: rentalRows, rentalsCount } = buildProcessedExhibitsRows(
+                        rentalSourceList,
+                        mapItem,
+                        scanResult,
+                        data,
+                        allData,
+                        true
+                      );
                       if (rentalRows.length === 0) return null;
+
+                      const rentalMergedData = { ...allData, ...data, MAP_EXHIBITS_ANALYSIS: scanResult };
+                      const rawBlankGridSlots = getBlankRentalComparableSlots(rentalMergedData);
+                      const blankRentalPhotoSlots = getBlankRentalPhotoSlots(rentalMergedData);
+                      const blankPhotoCompSet = new Set(
+                        blankRentalPhotoSlots.map((bp) => bp.compNum).filter((n) => n !== null && n !== undefined)
+                      );
+                      const rowRentalNums = new Set(
+                        rentalRows.map((r) => r.num).filter((n) => n !== null && n !== undefined)
+                      );
+                      const maxRowNum = rowRentalNums.size > 0 ? Math.max(...rowRentalNums) : 0;
+                      // Only display/flag a blank Rental slot if it is between real populated Rental rows (< maxRowNum)
+                      // OR has an explicit No Photo / Blank Slot entry in Photo Addendum (e.g. Rental 6).
+                      const blankRentalGridSlots = rawBlankGridSlots.filter(
+                        (n) => !rowRentalNums.has(n) && (n < maxRowNum || blankPhotoCompSet.has(n))
+                      );
+                      const gapNumSet = new Set(blankRentalGridSlots);
+                      blankRentalPhotoSlots.forEach((bp) => {
+                        if (bp.compNum) gapNumSet.add(bp.compNum);
+                      });
+                      for (let i = 1; i < maxRowNum; i++) {
+                        if (!rowRentalNums.has(i)) gapNumSet.add(i);
+                      }
+                      const extraBlankNums = Array.from(gapNumSet)
+                        .filter((n) => !rowRentalNums.has(n) && !(rentalsCount < 3 && n <= 3) && (n < maxRowNum || blankPhotoCompSet.has(n)))
+                        .sort((a, b) => a - b);
+                      const hasBlankRentalIssue = blankRentalGridSlots.length > 0 || blankRentalPhotoSlots.length > 0 || extraBlankNums.length > 0;
 
                       return (
                         <Box sx={{ mt: 3, pt: 2, borderTop: '2px dashed #cbd5e1' }}>
@@ -4010,6 +4259,38 @@ export const MapAndSketchExhibitsSection = ({
                               }}
                             >
                               Minimum 3 rental comparables are required in the report. Found only {rentalsCount}. Please verify in report.
+                            </Alert>
+                          )}
+
+                          {hasBlankRentalIssue && (
+                            <Alert
+                              severity="error"
+                              sx={{
+                                mb: 1.5,
+                                py: 0.5,
+                                fontSize: '0.82rem',
+                                fontWeight: 600,
+                                border: '1px solid #fecaca',
+                                backgroundColor: '#fef2f2',
+                                color: '#991b1b',
+                                '& .MuiAlert-icon': { color: '#dc2626' }
+                              }}
+                            >
+                              {blankRentalGridSlots.length > 0 && (
+                                <span>
+                                  Blank / missing column(s) in Comparable Rent Schedule: {blankRentalGridSlots.map((n) => `Rental #${n}`).join(', ')}.{' '}
+                                </span>
+                              )}
+                              {blankRentalPhotoSlots.length > 0 && (
+                                <span>
+                                  Blank / missing photo slot(s) in Photo Addendum: {blankRentalPhotoSlots.map((bp) => `${bp.title}${bp.page ? ` (Page ${bp.page})` : ''}`).join(', ')}.
+                                </span>
+                              )}
+                              {blankRentalGridSlots.length === 0 && blankRentalPhotoSlots.length === 0 && extraBlankNums.length > 0 && (
+                                <span>
+                                  Skipped / missing Rental slot(s): {extraBlankNums.map((n) => `Rental #${n}`).join(', ')}.
+                                </span>
+                              )}
                             </Alert>
                           )}
 
@@ -4081,14 +4362,7 @@ export const MapAndSketchExhibitsSection = ({
                                           </Typography>
                                         )}
                                       </TableCell>
-                                      <TableCell>
-                                        <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a' }}>
-                                          {displayStreet}
-                                        </Typography>
-                                        <Typography variant="caption" sx={{ color: '#64748b', display: 'block' }}>
-                                          {compInfo.city ? `${compInfo.city}, ${compInfo.state} ${compInfo.zipcode}` : (gridComp?.city ? `${gridComp.city}, ${gridComp.state} ${gridComp.zipcode}` : '—')}
-                                        </Typography>
-                                      </TableCell>
+                                      {renderMapPinCell(compInfo, displayStreet, gridComp)}
                                       <TableCell>
                                         {photoComp ? (
                                           <Stack direction="row" spacing={1} alignItems="center">
@@ -4161,53 +4435,62 @@ export const MapAndSketchExhibitsSection = ({
                                         )}
                                       </TableCell>
                                       <TableCell>
-                                        {(mapMatchesPhoto && (mapMatchesGrid || photoMatchesGrid)) || (mapMatchesGrid && photoMatchesGrid) ? (
-                                          <Chip
-                                            label="3-Way Match"
-                                            size="small"
-                                            icon={<CheckCircleIcon sx={{ fontSize: '13px !important', color: '#16a34a !important' }} />}
-                                            sx={{ bgcolor: '#dcfce7', color: '#15803d', fontWeight: 700, border: '1px solid #bbf7d0', fontSize: '0.72rem' }}
-                                          />
-                                        ) : mapMatchesGrid ? (
-                                          <Chip
-                                            label="Grid ↔ Map"
-                                            size="small"
-                                            icon={<CheckCircleIcon sx={{ fontSize: '13px !important', color: '#16a34a !important' }} />}
-                                            sx={{ bgcolor: '#dcfce7', color: '#15803d', fontWeight: 700, border: '1px solid #bbf7d0', fontSize: '0.72rem' }}
-                                          />
-                                        ) : photoMatchesGrid ? (
-                                          <Chip
-                                            label="Grid ↔ Photo"
-                                            size="small"
-                                            icon={<CheckCircleIcon sx={{ fontSize: '13px !important', color: '#4338ca !important' }} />}
-                                            sx={{ bgcolor: '#e0e7ff', color: '#3730a3', fontWeight: 700, border: '1px solid #c7d2fe', fontSize: '0.72rem' }}
-                                          />
-                                        ) : mapMatchesPhoto ? (
-                                          <Chip
-                                            label="Map ↔ Photo"
-                                            size="small"
-                                            icon={<CheckCircleIcon sx={{ fontSize: '13px !important', color: '#0284c7 !important' }} />}
-                                            sx={{ bgcolor: '#e0f2fe', color: '#0369a1', fontWeight: 700, border: '1px solid #bae6fd', fontSize: '0.72rem' }}
-                                          />
-                                        ) : safeGridComp.matchStatus === 'partial' ? (
-                                          <Chip
-                                            label="Near Match"
-                                            size="small"
-                                            sx={{ bgcolor: '#fef9c3', color: '#a16207', fontWeight: 700, border: '1px solid #fde047', fontSize: '0.72rem' }}
-                                          />
-                                        ) : compInfo.isSynthesized && safeGridComp.address !== '—' ? (
-                                          <Chip
-                                            label="Grid Only"
-                                            size="small"
-                                            sx={{ bgcolor: '#e0f2fe', color: '#0369a1', fontWeight: 700, border: '1px solid #bae6fd', fontSize: '0.72rem' }}
-                                          />
+                                        {renderCompMatchChip(compInfo, safeGridComp, mapMatchesGrid, photoMatchesGrid, mapMatchesPhoto)}
+                                      </TableCell>
+                                    </TableRow>
+                                  );
+                                })}
+
+                                {extraBlankNums.map((blankNum) => {
+                                  const bp = blankRentalPhotoSlots.find((item) => item.compNum === blankNum);
+                                  const isGridBlank = blankRentalGridSlots.includes(blankNum) || !rowRentalNums.has(blankNum);
+                                  return (
+                                    <TableRow key={`blank-rental-${blankNum}`} sx={{ bgcolor: '#fef2f2' }}>
+                                      <TableCell sx={{ verticalAlign: 'middle' }}>
+                                        <Box sx={{
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: 0.5,
+                                          px: 1,
+                                          py: 0.25,
+                                          borderRadius: 1,
+                                          bgcolor: '#fee2e2',
+                                          color: '#b91c1c',
+                                          border: '1px solid #fecaca',
+                                          fontWeight: 700,
+                                          fontSize: '0.75rem'
+                                        }}>
+                                          🔴 Rental #{blankNum}
+                                        </Box>
+                                      </TableCell>
+                                      <TableCell>
+                                        <Typography variant="body2" sx={{ fontWeight: 600, color: '#dc2626', fontStyle: 'italic' }}>
+                                          {isGridBlank ? '— Blank / Missing in Rent Schedule —' : '—'}
+                                        </Typography>
+                                      </TableCell>
+                                      <TableCell>
+                                        <Typography variant="body2" sx={{ color: '#94a3b8', fontStyle: 'italic' }}>
+                                          Not detected on map
+                                        </Typography>
+                                      </TableCell>
+                                      <TableCell>
+                                        {bp ? (
+                                          <Typography variant="body2" sx={{ fontWeight: 600, color: '#dc2626', fontStyle: 'italic' }}>
+                                            {bp.title}: No Photo / Blank Slot{bp.page ? ` (Page ${bp.page})` : ''}
+                                          </Typography>
                                         ) : (
-                                          <Chip
-                                            label={safeGridComp.matchLabel || 'Not in Grid'}
-                                            size="small"
-                                            sx={{ bgcolor: '#fee2e2', color: '#b91c1c', fontWeight: 700, border: '1px solid #fecaca', fontSize: '0.72rem' }}
-                                          />
+                                          <span style={{ color: '#94a3b8' }}>—</span>
                                         )}
+                                      </TableCell>
+                                      <TableCell>
+                                        <span style={{ color: '#94a3b8' }}>—</span>
+                                      </TableCell>
+                                      <TableCell>
+                                        <Chip
+                                          label="Blank / Missing"
+                                          size="small"
+                                          sx={{ bgcolor: '#fee2e2', color: '#b91c1c', fontWeight: 700, border: '1px solid #fecaca', fontSize: '0.72rem' }}
+                                        />
                                       </TableCell>
                                     </TableRow>
                                   );
@@ -4323,9 +4606,21 @@ export const MapAndSketchExhibitsSection = ({
                 </Typography>
               </Paper>
             ) : (
-              <Alert severity="info">
-                No Location Map pages extracted yet. Click <strong>"Scan / Refresh Exhibits"</strong> above to extract pins.
-              </Alert>
+              <Stack spacing={2}>
+                <Alert severity={scanResult?.status === 'success' || scanResult?.maps?.length > 0 ? 'warning' : 'info'}>
+                  {scanResult?.status === 'success' || scanResult?.maps?.length > 0 ? (
+                    <>
+                      <strong>No Location Map Exhibit found in this report</strong>
+                      {scanResult?.maps?.length > 0 && (
+                        <> (detected exhibits: {scanResult.maps.map(m => `${m.map_type} Page ${m.page_number}`).join(', ')})</>
+                      )}
+                      . Sales Grid & Rental Grid comparables are not plotted on a Location Map.
+                    </>
+                  ) : (
+                    <>No Location Map pages extracted yet. Click <strong>"Scan / Refresh Exhibits"</strong> above to extract pins.</>
+                  )}
+                </Alert>
+              </Stack>
             )
           )}
         </Stack>
@@ -5973,30 +6268,7 @@ export const MapAndSketchExhibitsSection = ({
                                         </Typography>
                                       )}
                                     </TableCell>
-                                    <TableCell>
-                                      <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a' }}>
-                                        {displayStreet}
-                                      </Typography>
-                                      <Stack direction="row" spacing={0.5} sx={{ my: 0.25 }} flexWrap="wrap">
-                                        {compInfo.price && (
-                                          <Chip
-                                            label={compInfo.price}
-                                            size="small"
-                                            sx={{ height: 18, fontSize: '0.68rem', fontWeight: 700, bgcolor: '#dcfce7', color: '#166534', border: '1px solid #bbf7d0' }}
-                                          />
-                                        )}
-                                        {compInfo.apn && (
-                                          <Chip
-                                            label={`APN: ${compInfo.apn}`}
-                                            size="small"
-                                            sx={{ height: 18, fontSize: '0.68rem', fontWeight: 600, bgcolor: '#f1f5f9', color: '#475569', border: '1px solid #e2e8f0' }}
-                                          />
-                                        )}
-                                      </Stack>
-                                      <Typography variant="caption" sx={{ color: '#64748b', display: 'block' }}>
-                                        {compInfo.city ? `${compInfo.city}, ${compInfo.state} ${compInfo.zipcode}` : (gridComp?.city ? `${gridComp.city}, ${gridComp.state} ${gridComp.zipcode}` : '—')}
-                                      </Typography>
-                                    </TableCell>
+                                    {renderMapPinCell(compInfo, displayStreet, gridComp)}
                                     <TableCell>
                                       {photoComp ? (
                                         <Stack direction="row" spacing={1} alignItems="center">
@@ -6069,53 +6341,7 @@ export const MapAndSketchExhibitsSection = ({
                                       )}
                                     </TableCell>
                                     <TableCell>
-                                      {(mapMatchesPhoto && (mapMatchesGrid || photoMatchesGrid)) || (mapMatchesGrid && photoMatchesGrid) ? (
-                                        <Chip
-                                          label="3-Way Match"
-                                          size="small"
-                                          icon={<CheckCircleIcon sx={{ fontSize: '13px !important', color: '#16a34a !important' }} />}
-                                          sx={{ bgcolor: '#dcfce7', color: '#15803d', fontWeight: 700, border: '1px solid #bbf7d0', fontSize: '0.72rem' }}
-                                        />
-                                      ) : mapMatchesGrid ? (
-                                        <Chip
-                                          label="Grid ↔ Map"
-                                          size="small"
-                                          icon={<CheckCircleIcon sx={{ fontSize: '13px !important', color: '#16a34a !important' }} />}
-                                          sx={{ bgcolor: '#dcfce7', color: '#15803d', fontWeight: 700, border: '1px solid #bbf7d0', fontSize: '0.72rem' }}
-                                        />
-                                      ) : photoMatchesGrid ? (
-                                        <Chip
-                                          label="Grid ↔ Photo"
-                                          size="small"
-                                          icon={<CheckCircleIcon sx={{ fontSize: '13px !important', color: '#4338ca !important' }} />}
-                                          sx={{ bgcolor: '#e0e7ff', color: '#3730a3', fontWeight: 700, border: '1px solid #c7d2fe', fontSize: '0.72rem' }}
-                                        />
-                                      ) : mapMatchesPhoto ? (
-                                        <Chip
-                                          label="Map ↔ Photo"
-                                          size="small"
-                                          icon={<CheckCircleIcon sx={{ fontSize: '13px !important', color: '#0284c7 !important' }} />}
-                                          sx={{ bgcolor: '#e0f2fe', color: '#0369a1', fontWeight: 700, border: '1px solid #bae6fd', fontSize: '0.72rem' }}
-                                        />
-                                      ) : safeGridComp.matchStatus === 'partial' ? (
-                                        <Chip
-                                          label="Near Match"
-                                          size="small"
-                                          sx={{ bgcolor: '#fef9c3', color: '#a16207', fontWeight: 700, border: '1px solid #fde047', fontSize: '0.72rem' }}
-                                        />
-                                      ) : safeGridComp.matchStatus === 'mismatch' ? (
-                                        <Chip
-                                          label="Mismatch"
-                                          size="small"
-                                          sx={{ bgcolor: '#fee2e2', color: '#b91c1c', fontWeight: 700, border: '1px solid #fecaca', fontSize: '0.72rem' }}
-                                        />
-                                      ) : (
-                                        <Chip
-                                          label="Not in Grid"
-                                          size="small"
-                                          sx={{ bgcolor: '#f1f5f9', color: '#64748b', fontWeight: 600, border: '1px solid #e2e8f0', fontSize: '0.72rem' }}
-                                        />
-                                      )}
+                                      {renderCompMatchChip(compInfo, safeGridComp, mapMatchesGrid, photoMatchesGrid, mapMatchesPhoto)}
                                     </TableCell>
                                   </TableRow>
                                 );

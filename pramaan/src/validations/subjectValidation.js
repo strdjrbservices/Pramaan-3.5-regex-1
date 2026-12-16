@@ -1,5 +1,5 @@
 import { getSubjectRentFieldVal, parseMMDDYYYY, is1007Active, isBlankOrNA, isNA, isLeaseExpired, isBlankOrZeroOrNA, isLeaseTermKeyword, isValidLeaseDateFormat } from './rentScheduleValidation';
-import { isPositiveAdu, isNegativeAdu, isUnitsAccessoryChecked, getAduFileCheckValue, getUnitsValue, getAduSalesGridStatus, checkAduSalesGridPresence } from './improvementsValidation';
+import { isPositiveAdu, isNegativeAdu, isUnitsAccessoryChecked, getAduFileCheckValue, getUnitsValue, getAduSalesGridStatus, checkAduSalesGridPresence, getAduPhotoLabels } from './improvementsValidation';
 
 export { checkAduSalesGridPresence };
 
@@ -445,6 +445,7 @@ export const checkAduFileCheck = (field, text, data = {}) => {
 
     const unitsVal = getUnitsValue(data);
     const hasAccUnit = isUnitsAccessoryChecked(data, unitsVal);
+    const aduPhotoLabels = getAduPhotoLabels(data);
 
     if (isPositiveAdu(aduValue)) {
         if (!hasAccUnit) {
@@ -482,9 +483,28 @@ export const checkAduFileCheck = (field, text, data = {}) => {
                 message: "ADU is marked 'No', but Improvements section is marked on 'One with Accessory Unit'."
             };
         }
+        if (aduPhotoLabels.length > 0) {
+            const preview = aduPhotoLabels.slice(0, 3).join(', ') +
+                (aduPhotoLabels.length > 3 ? `, +${aduPhotoLabels.length - 3} more` : '');
+            return {
+                isError: true,
+                skipBlankFilter: true,
+                message: `ADU is present in extracted photos (${preview}), so ADU File Check cannot be '${aduValue}'.`
+            };
+        }
         return {
             isMatch: true,
             message: "Verified: ADU is marked 'No' and Improvements section is not marked on 'One with Accessory Unit'."
+        };
+    }
+
+    if (aduPhotoLabels.length > 0) {
+        const preview = aduPhotoLabels.slice(0, 3).join(', ') +
+            (aduPhotoLabels.length > 3 ? `, +${aduPhotoLabels.length - 3} more` : '');
+        return {
+            isError: true,
+            skipBlankFilter: true,
+            message: `ADU is present in extracted photos (${preview}), so ADU File Check must reflect ADU presence (currently '${aduValue}').`
         };
     }
 
