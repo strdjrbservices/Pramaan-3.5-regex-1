@@ -295,45 +295,38 @@ export const checkReportDataSourceOfferingPriceDate = (field, text, data) => {
         upperVal.includes('FOR SALE') ||
         upperVal.includes('WAS LISTED') ||
         upperVal.includes('WAS OFFERED') ||
+        upperVal.includes('LISTED') ||
         String(data?.['Offered for Sale in Last 12 Months'] || '').trim().toLowerCase() === 'yes'
     );
 
     if (isListed) {
-        // 1. sale on date: offering date e.g. "offered for sale on 10/05/2026" or "sale on 10/05/2026"
-        const hasSaleOnDate = /(?:offered\s+for\s+sale\s+on|listed\s+(?:for\s+sale\s+)?on|sale\s+on|offered\s+on)\s*[:-]?\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})/i.test(val);
+        // 1. Offering / listing date (supports "on 09/25/2026", "listed 07/22/2026", "10/26", "Sept 25, 2026", etc.)
+        const hasOfferingDate = (
+            /\b\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b/.test(val) ||
+            /\b(?:0?[1-9]|1[0-2])[/.-]\d{2,4}\b/.test(val) ||
+            /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(?:\d{1,2},?\s+)?\d{4}\b/i.test(val)
+        );
 
-        // 2. for: offering price e.g. "for $1,189,900"
-        const hasForPrice = /\bfor\s+\$[\d,]+(?:\.\d+)?/i.test(val) || /\bfor\s+[\d,]{4,}/i.test(val);
+        // 2. Offering / list price (e.g. "for $418,000", "at $249,900", "Original Price $299,000", "list price")
+        const hasOfferingPrice = (
+            /\$\s*[\d,]+(?:\.\d+)?/.test(val) ||
+            /\b(?:for|at|price)\s*[:$]?\s*\$?\s*[\d,]{4,}(?:\.\d+)?/i.test(val) ||
+            /\b(?:list\s+price|listing\s+price|offering\s+price)\b/i.test(val)
+        );
 
-        // 3. law / CLAW / MLS data source
-        const hasLawOrMls = (
-            /\b(?:claw|law|mls)\b/i.test(val) ||
-            /#\s*[A-Z0-9]+/i.test(val) ||
-            upperVal.includes('CLAW') ||
-            upperVal.includes('LAW') ||
-            upperVal.includes('MLS') ||
+        // 3. Data source (e.g. FLEXMLS #22630440, MLS, CLAW, LAW, Public Records, FSBO, etc.)
+        const hasDataSource = (
+            /\b(?:claw|law|mls|fsbo|realtor|zillow|redfin|public\s+records?|tax\s+records?|county\s+records?|contract)\b/i.test(val) ||
+            /[A-Z0-9]*MLS\b/i.test(val) ||
+            /#\s*[A-Z0-9-]+/i.test(val) ||
+            upperVal.includes('MULTIPLE LISTING') ||
             upperVal.includes('DATA SOURCE')
         );
 
-        // 4. list price
-        const hasListPrice = (
-            /\b(?:list\s+price|listing\s+price|offering\s+price)\b/i.test(val) ||
-            upperVal.includes('LIST PRICE') ||
-            upperVal.includes('LISTING PRICE')
-        );
-
-        // 5. mls contract date
-        const hasContractDate = (
-            /(?:mls\s+)?contract\s+date/i.test(val) ||
-            (/\bcontract\b/i.test(val) && /\bdate\b/i.test(val) && /\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}/.test(val))
-        );
-
         const missing = [];
-        if (!hasSaleOnDate) missing.push("sale on date");
-        if (!hasForPrice) missing.push("for [price]");
-        if (!hasLawOrMls) missing.push("CLAW/MLS data source");
-        if (!hasListPrice) missing.push("list price");
-        if (!hasContractDate) missing.push("MLS contract date");
+        if (!hasDataSource) missing.push("data source (e.g., MLS)");
+        if (!hasOfferingPrice) missing.push("offering price");
+        if (!hasOfferingDate) missing.push("offering date");
 
         if (missing.length > 0) {
             return {
@@ -351,7 +344,7 @@ export const checkReportDataSourceOfferingPriceDate = (field, text, data) => {
     // Neither listed nor not listed
     return {
         isError: true,
-        message: "Must state whether the property is 'LISTED FOR SALE' (with sale on date, for [price], CLAW/MLS, list price, and MLS contract date) or 'NOT CURRENTLY LISTED FOR SALE'."
+        message: "Must state whether the property is offered/listed for sale (with data source, offering price, and date) or 'NOT CURRENTLY LISTED FOR SALE'."
     };
 };
 

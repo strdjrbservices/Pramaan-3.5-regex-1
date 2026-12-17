@@ -505,18 +505,30 @@ export const checkGeorgiaCoDetector = (data) => {
 
 // Illinois: Mandatory Appraisal Statement (Home Inspector License Act [225 ILCS 441] & 68 Ill. Adm. Code 1410)
 export const checkIllinoisMandatoryStatement = (data) => {
-    const fullText = String(
-        data?.raw ||
-        data?.full_doc_text ||
-        getVal(data, 'Subject', 'Comments on Improvements') ||
-        getVal(data, 'Subject', 'Appraisal Comments') ||
-        getVal(data, 'Certification', 'Appraiser Comments') ||
-        getVal(data, 'Reconciliation', 'Comments') ||
+    const predetected = String(
+        getVal(data, 'Certification', 'Illinois Mandatory Statement') ||
+        data?.['Illinois Mandatory Statement'] ||
         ''
-    ).toLowerCase();
+    ).trim().toLowerCase();
+    if (predetected === 'present' || predetected === 'yes') {
+        return true;
+    }
+
+    const fullText = [
+        data?.raw,
+        data?.full_doc_text,
+        getVal(data, 'Subject', 'Comments on Improvements'),
+        getVal(data, 'Subject', 'Appraisal Comments'),
+        getVal(data, 'Subject', 'Additional Comments'),
+        getVal(data, 'Subject', 'Appraisal Addendum'),
+        getVal(data, 'Certification', 'Appraiser Comments'),
+        getVal(data, 'Reconciliation', 'Comments'),
+    ].filter(Boolean).join(' ').toLowerCase();
 
     return (
         fullText.includes('225 ilcs 441') ||
+        fullText.includes('25 ilcs 441') ||
+        fullText.includes('25ilcs 441') ||
         fullText.includes('home inspector license act') ||
         fullText.includes('68 ill. adm. code 1410') ||
         (fullText.includes('standards of practice') && fullText.includes('home inspection'))

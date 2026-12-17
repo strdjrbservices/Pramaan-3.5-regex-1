@@ -12,6 +12,7 @@ import {
 } from '@mui/icons-material';
 import { EditableField } from './EditableField';
 import { isPriorSaleIncreaseOver15, extractIncreaseComment } from '../../../validations/priorSaleHistoryValidation';
+import { shouldShowContractPriceValueComment } from '../../../validations/contractValidation';
 import { InteractiveZoomImageViewer, DraggableDialogPaper } from './InteractiveZoomImageViewer.js';
 
 
@@ -71,6 +72,30 @@ export const GridInfoCard = ({ id, title, fields, data, cardClass = 'bg-secondar
 
 
     let dynamicFields = [...fields];
+
+    if (id === 'contract-section' || title === 'Contract Section' || title === 'Contract') {
+      const effectiveContractData = allData || data || {};
+      const existingCpValComment =
+        data?.['Purchase / Contract Price vs. Appraised Value Comment'] ??
+        data?.['Contract Price vs. Appraised Value Comment'] ??
+        effectiveContractData?.CONTRACT?.['Purchase / Contract Price vs. Appraised Value Comment'] ??
+        effectiveContractData?.CONTRACT?.['Contract Price vs. Appraised Value Comment'] ??
+        effectiveContractData?.['Purchase / Contract Price vs. Appraised Value Comment'] ??
+        '';
+      if (
+        (shouldShowContractPriceValueComment(effectiveContractData) || String(existingCpValComment).trim() !== '') &&
+        !dynamicFields.includes('Purchase / Contract Price vs. Appraised Value Comment')
+      ) {
+        const cpIdx = dynamicFields.findIndex(
+          f => typeof f === 'string' && ['contract price $', 'contract price', 'purchase price $', 'purchase price'].includes(f.toLowerCase())
+        );
+        if (cpIdx !== -1) {
+          dynamicFields.splice(cpIdx + 1, 0, 'Purchase / Contract Price vs. Appraised Value Comment');
+        } else {
+          dynamicFields.push('Purchase / Contract Price vs. Appraised Value Comment');
+        }
+      }
+    }
 
     if (id === 'site-section' || id === 'project-site-section') {
 
@@ -3194,12 +3219,29 @@ export const GridInfoCard = ({ id, title, fields, data, cardClass = 'bg-secondar
       ? data
       : (data?.PROJECT_INFO || data?.['Project Information'] || allData?.PROJECT_INFO || allData?.['Project Information'] || allData?.clean_data?.['Project Information'] || allData || {});
 
-    // Helper to get raw string value
+    // Helper to get raw string value, preferring structured PROJECT_INFO over empty root keys
     const getPiRawVal = (key, fallbackKey = null) => {
-      let v = piData[key];
-      if (v === undefined && fallbackKey) v = piData[fallbackKey];
-      if (v === undefined) v = allData?.PROJECT_INFO?.[key] ?? allData?.['Project Information']?.[key] ?? allData?.[key];
-      if (v === undefined && fallbackKey) v = allData?.PROJECT_INFO?.[fallbackKey] ?? allData?.['Project Information']?.[fallbackKey] ?? allData?.[fallbackKey];
+      const piSources = [
+        data?.PROJECT_INFO,
+        data?.['Project Information'],
+        allData?.PROJECT_INFO,
+        allData?.['Project Information'],
+        piData,
+        allData,
+      ];
+      const lookup = (targetKey) => {
+        if (!targetKey) return undefined;
+        for (const src of piSources) {
+          if (src && typeof src === 'object') {
+            const val = src[targetKey];
+            if (val !== undefined && val !== null && String(val).trim() !== '') {
+              return val;
+            }
+          }
+        }
+        return undefined;
+      };
+      const v = lookup(key) ?? lookup(fallbackKey);
       return renderValue(v ?? '');
     };
 

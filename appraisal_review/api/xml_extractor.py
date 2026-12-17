@@ -229,79 +229,29 @@ def _extract_fha_case_number(root: ET.Element, report: Optional[ET.Element] = No
 
 
 def _extract_appraiser_fee(full_narrative: str = "", embedded_doc: Optional[ET.Element] = None) -> str:
-    r"""
-    Extracts the Appraiser's Fee across report narrative and embedded PDF pages.
-    Searches for fee disclosure patterns such as:
-    - 'Fastapp has agreed to compensate the appraiser $350 for this appraisal assignment'
-    - 'Appraiser compensation is $400'
-    - 'Fee disclosures are $450.00'
-    - 'Fee paid to the appraiser: $500.00'
-    - 'Appraiser fee is $650'
-    - 'Appraiser's fee is $510'
-    - 'Total Appraiser Fee: $400'
-    - 'Appraisal Fee is $600'
-    - 'Appraiser Fee: $395.00'
-    - 'SERVICE FEE $750'
-    - 'Invoice Amount / Total: $...'
-    Returns clean numeric value as a string (e.g. '450.00').
     """
-    fee_patterns = [
-        # Compensation agreement sentences (e.g. 'Fastapp has agreed to compensate the appraiser $350 for this appraisal assignment.')
-        re.compile(
-            r'(?:(?:has\s+|have\s+)?agreed\s+to\s+)?(?:compensate|pay)\s+(?:the\s+|an?\s+)?(?:independent\s+)?appraiser'
-            r'(?:\s+(?:a\s+fee\s+of|in\s+the\s+amount\s+of|with\s+a\s+fee\s+of))?'
-            r'[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)',
-            re.IGNORECASE
-        ),
-        re.compile(
-            r'(?:appraiser(?:\'s)?\s+compensation|compensation\s+(?:paid\s+|due\s+)?to\s+(?:the\s+)?(?:independent\s+)?appraiser)'
-            r'[^0-9$\n]{0,50}\$?\s*([0-9,]+(?:\.\d{2})?)',
-            re.IGNORECASE
-        ),
-        re.compile(
-            r'(?:the\s+)?appraiser\s+(?:is|was|will\s+be|has\s+been)\s+(?:compensated|paid)'
-            r'[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)',
-            re.IGNORECASE
-        ),
-        re.compile(r'(?:Fee\s+disclosures?(?:\s+are|\s+is|\s+was)?|Appraisal\s+Fee\s+disclosure)[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)', re.IGNORECASE),
-        re.compile(r'Fee\s+paid\s+to\s+(?:the\s+)?appraiser[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)', re.IGNORECASE),
-        re.compile(r'(?:Total\s+|Actual\s+|Agreed\s+)?(?:Appraiser(?:\'s)?\s*Fee|Appraisal\s*Fee)[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)', re.IGNORECASE),
-        re.compile(r'(?:Appraisal\s*Service\s*Fee|Professional\s*Fee|Agreed\s*Fee|Fee\s*Charged|Fee\s*Amount)[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)', re.IGNORECASE),
-        re.compile(r'\bSERVICE\s+FEE[^0-9$\n]{0,20}\$?\s*([0-9,]+(?:\.\d{2})?)', re.IGNORECASE),
-        re.compile(r'(?:Invoice\s*Amount|Invoice\s*Total|Total\s*Amount\s*Due|TOTAL\s*DUE|Amount\s*Due)[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)', re.IGNORECASE),
-        re.compile(r'\bFee\s+(?:for\s+(?:this|the)\s+appraisal\s+)?(?:is|was|of|:|=)\s*\$?\s*([0-9,]+(?:\.\d{2})?)', re.IGNORECASE)
-    ]
+    Extracts the Appraiser's Fee across report narrative and embedded PDF pages
+    using the shared fee extractor in pdf_extractor_offline.
+    """
+    from .pdf_extractor_offline import extract_appraiser_fee_from_doc
 
-    candidate_texts = []
     if full_narrative:
-        candidate_texts.append(full_narrative)
+        fee = extract_appraiser_fee_from_doc(doc=None, full_doc_text=full_narrative)
+        if fee:
+            return fee
 
-    if embedded_doc is not None and embedded_doc.text:
+    if embedded_doc is not None and embedded_doc.text and fitz is not None:
         try:
             pdf_bytes = base64.b64decode(embedded_doc.text.strip())
-            if fitz is not None:
-                pdf_doc = fitz.open(stream=pdf_bytes, filetype="pdf")
-                for page in pdf_doc:
-                    txt = page.get_text() or ""
-                    if txt:
-                        candidate_texts.append(txt)
+            pdf_doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+            try:
+                fee = extract_appraiser_fee_from_doc(doc=pdf_doc)
+                if fee:
+                    return fee
+            finally:
                 pdf_doc.close()
         except Exception:
             pass
-
-    for pat in fee_patterns:
-        for txt in candidate_texts:
-            for m in pat.finditer(txt):
-                snippet = txt[max(0, m.start() - 30):min(len(txt), m.end() + 30)].lower()
-                if any(bad in snippet for bad in ['hoa', 'pud', 'per month', 'per year', 'late fee', 'cancellation', 'simple', 'sf', 'sq ft']):
-                    continue
-                raw = m.group(1).replace(',', '').strip()
-                try:
-                    val = float(raw)
-                    if 50.0 <= val <= 25000.0:
-                        return f"{val:.2f}"
-                except ValueError:
-                    pass
 
     return ""
 
@@ -817,6 +767,129 @@ def _extract_highest_and_best_use_comment(
     return ""
 
 
+_CONTRACT_PRICE_BOILERPLATE_RE = re.compile(
+    r'(?:'
+    r'nor\s+did\s+i\s+contract\s+to\s+have\s+completed'
+    r'|^\s*survey\s*:'
+    r'|combining\s+a\s+land\s+sale\s+with\s+the\s+contract\s+purchase\s+price'
+    r'|property\s+purchase\s+decision\s+or\s+an\s+appraisal\s+contingency'
+    r'|contract\s+month\s+of\s+the\s+comparable'
+    r'|dates\s+in\s+the\s+market\s+grid\s+are\s+contract\s+and\s+settled\s+dates'
+    r'|explain\s+the\s+results\s+of\s+the\s+analysis\s+of\s+the\s+contract\s+for\s+sale'
+    r'|is\s+the\s+property\s+seller\s+the\s+owner\s+of\s+public\s+record'
+    r'|uniform\s+appraisal\s+dataset\s+definitions'
+    r')',
+    re.IGNORECASE,
+)
+
+_CONTRACT_PRICE_TERM_RE = re.compile(
+    r'\b(?:contract(?:ed)?\s+(?:price|amount|value)|purchase\s+price|sales?\s+price\s+of\s+the\s+subject|subject(?:\'s)?\s+contract(?:\s+price)?)\b',
+    re.IGNORECASE,
+)
+
+_CONTRACT_VALUE_CMP_RE = re.compile(
+    r'(?:'
+    r'\b(?:exceed(?:s|ed|ing)?|higher\s+than|greater\s+than|more\s+than|above|over|lower\s+than|less\s+than|below|under|differs?\s+from|discrepancy|shortfall|gap|variance|not\s+fully\s+bracketed|unbracketed)\b'
+    r'|\b(?:below\s+market|above\s+market|package\s+deal|bulk\s+sale|off[-\s]*market|not\s+exposed\s+to\s+the\s+open\s+market|lesser\s+price\s+than\s+the\s+subject)\b'
+    r')',
+    re.IGNORECASE,
+)
+
+_OPINION_EXCEEDS_CONTRACT_RE = re.compile(
+    r'\b(?:opinion\s+of\s+(?:market\s+)?value|final\s+(?:opinion\s+of\s+)?value|appraised\s+value|market\s+value)\b'
+    r'[^.?!;]{0,80}\b(?:exceed(?:s|ed|ing)?|higher\s+than|greater\s+than|more\s+than|above|lower\s+than|less\s+than|below|differs?\s+from)\b'
+    r'[^.?!;]{0,60}\b(?:contract|purchase)\s+price\b',
+    re.IGNORECASE,
+)
+
+_CONTRACT_EXPLANATION_FOLLOWUP_RE = re.compile(
+    r'\b(?:package\s+deal|bulk\s+sale|not\s+(?:been\s+)?exposed|off[-\s]*market|market\s+comparison|predetermined\s+value|contract\s+price|purchase\s+price|appraised\s+value|opinion\s+of\s+value|market\s+value|discount|distressed|estate\s+sale|short\s+sale|renegotiat|arm\'?s[-\s]?length|favorable\s+terms|below\s+market|above\s+market|lack\s+of\s+similar)\b',
+    re.IGNORECASE,
+)
+
+
+def extract_contract_price_value_comment(
+    narrative_sources: List[str],
+    contract_price: str = "",
+    appraised_val: str = "",
+    contract_review_comment: str = "",
+) -> str:
+    """
+    Extracts commentary explaining why the Purchase/Contract Price is lower or
+    higher than the Appraised/Market Value, avoiding survey/certification boilerplate.
+    """
+    if not narrative_sources and not contract_review_comment:
+        return ""
+
+    sources = list(narrative_sources or [])
+    if contract_review_comment and contract_review_comment.strip():
+        sources.append(contract_review_comment.strip())
+
+    best_score = -1
+    best_comment = ""
+    seen_norms = set()
+
+    for src in sources:
+        if not src or not isinstance(src, str):
+            continue
+        if "uniform appraisal dataset" in src.lower() and "definitions" in src.lower():
+            continue
+        for para in re.split(r'\r?\n\s*\r?\n+', src):
+            norm_p = re.sub(r'[ \t]*\r?\n[ \t]*', ' ', para).strip()
+            if not norm_p or len(norm_p) < 20:
+                continue
+            p_key = norm_p.lower()
+            if p_key in seen_norms:
+                continue
+            seen_norms.add(p_key)
+
+            sentences = [s.strip() for s in re.split(r'(?<=[.?!;])\s+', norm_p) if s.strip()]
+            for idx, sent in enumerate(sentences):
+                if len(sent) < 20 or len(sent) > 600:
+                    continue
+                if _CONTRACT_PRICE_BOILERPLATE_RE.search(sent):
+                    continue
+                if re.search(r'\b(?:intended\s+user|not\s+identified\s+any\s+purchaser|form\s+\d{3,4}|page\s+\d+\s+of\s+\d+)\b', sent, re.I):
+                    continue
+
+                score = 0
+                if _OPINION_EXCEEDS_CONTRACT_RE.search(sent):
+                    score = 12
+                elif _CONTRACT_PRICE_TERM_RE.search(sent) and _CONTRACT_VALUE_CMP_RE.search(sent):
+                    score = 10
+                elif re.search(r'\b(?:contract\s+price|purchase\s+price)\b', sent, re.I) and re.search(
+                    r'\b(?:package\s+deal|bulk\s+sale|off[-\s]*market|not\s+(?:been\s+)?exposed|distressed|estate\s+sale|short\s+sale|discount(?:ed)?|non[-\s]*arm\'?s\s+length|family|related\s+party|renegotiat)\b',
+                    sent,
+                    re.I,
+                ):
+                    score = 7
+
+                if score <= 0:
+                    continue
+
+                # Include contiguous explanatory sentences in the same paragraph
+                collected = [sent]
+                for nxt in sentences[idx + 1 : idx + 5]:
+                    if len(nxt) < 12 or len(nxt) > 450:
+                        break
+                    if _CONTRACT_PRICE_BOILERPLATE_RE.search(nxt):
+                        break
+                    if re.search(r'\b(?:intended\s+user|not\s+identified\s+any\s+purchaser|see\s+page\s+#?\d|form\s+\d{3,4})\b', nxt, re.I):
+                        break
+                    if _CONTRACT_EXPLANATION_FOLLOWUP_RE.search(nxt):
+                        collected.append(nxt)
+                    else:
+                        break
+
+                cand = " ".join(collected).strip()
+                cand = re.sub(r'^(?:did(?:\s+not)?\s*:\s*)', '', cand, flags=re.IGNORECASE).strip()
+                if score > best_score or (score == best_score and len(cand) > len(best_comment)):
+                    best_score = score
+                    best_comment = cand
+
+    return best_comment
+
+
 _ADDENDUM_PLACEHOLDER_RE = re.compile(
     r'^(?:see\s+(?:attached\s+)?(?:addend(?:um|a)|additional\s+comments?|text(?:\s+addend(?:um|a))?|comments?|attached)|please\s+see\s+(?:additional\s+comments?|addend(?:um|a))|refer\s+to(?:\s+addend(?:um|a))?|n/?a|none|\*+)[\s.!]*$',
     re.IGNORECASE,
@@ -948,6 +1021,15 @@ def split_addendum_commentary(
     return s, ""
 
 
+def _strip_addendum_prefix_from_comment(val: str) -> str:
+    """If a comment field itself begins with 'See attached addenda. <text>', keep only <text>."""
+    s = (val or "").strip()
+    m = _ADDENDUM_PREFIX_RE.match(s)
+    if m and m.group(2).strip():
+        return m.group(2).strip()
+    return s
+
+
 def populate_addendum_comment_fields(
     section_dict: Dict[str, Any],
     addendum_texts: List[str],
@@ -955,8 +1037,8 @@ def populate_addendum_comment_fields(
 ) -> None:
     """
     Dynamically inspects every field in section_dict. Whenever a non-empty string
-    value refers to an addendum (e.g. 'See attached addenda.'), searches
-    addendum_texts for that field and stores the extracted comment under
+    value refers to an addendum (e.g. 'See attached addenda.' or 'See attached addenda. <text>'),
+    splits or looks up the commentary from addendum_texts and stores it under
     '<FieldName> Comment'.
     """
     if not isinstance(section_dict, dict) or not addendum_texts:
@@ -965,11 +1047,29 @@ def populate_addendum_comment_fields(
     for key, val in snapshot:
         if not isinstance(key, str) or not isinstance(val, str):
             continue
-        if key.lower().endswith("comment") or key.startswith("has_") or key.endswith(("_pages", "_details", "_presence")):
+        if key.lower().endswith(("comment", "commentary")) or key.startswith("has_") or key.endswith(("_pages", "_details", "_presence")):
             continue
-        if not val.strip() or not _is_addendum_placeholder(val):
+        s_val = val.strip()
+        if not s_val:
             continue
         comment_key = f"{key} Comment"
+
+        # 1. Inline addendum prefix + commentary in the same field (e.g. 'See attached addenda. <text>')
+        m_lead = re.match(r'^((?:did(?:\s+not)?\s*:|[QC][1-6]\s*[;:])\s*)([\s\S]+)$', s_val, re.IGNORECASE)
+        lead_prefix = m_lead.group(1).strip() if m_lead else ""
+        core_val = m_lead.group(2).strip() if m_lead else s_val
+        m_inline = _ADDENDUM_PREFIX_RE.match(core_val)
+        if m_inline and m_inline.group(2).strip():
+            box_part = m_inline.group(1).strip()
+            comm_part = m_inline.group(2).strip()
+            section_dict[key] = f"{lead_prefix} {box_part}".strip() if lead_prefix else box_part
+            if not str(section_dict.get(comment_key, "")).strip():
+                section_dict[comment_key] = comm_part
+            continue
+
+        # 2. Pure addendum placeholder (e.g. 'See attached addenda.')
+        if not _is_addendum_placeholder(s_val):
+            continue
         if str(section_dict.get(comment_key, "")).strip():
             continue
         patterns = _build_addendum_patterns_for_field(key, extra_aliases=extra_aliases)
@@ -5719,23 +5819,31 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
     elif street_desc:
         street_val = street_desc
 
-    # Dynamic Flood Zone
+    # Dynamic Flood Zone (supports both MISMO FLOOD_ZONE and UAD EXTENSION FLOOD_ZONE_INFORMATION)
     fema_zone = ""
     fema_special = ""
     fema_map_id = ""
     fema_map_date = ""
     flood_elem = root.find(".//FLOOD_ZONE")
+    flood_info_elem = root.find(".//FLOOD_ZONE_INFORMATION")
+    flood_attrs: Dict[str, str] = {}
+    if flood_info_elem is not None:
+        flood_attrs.update(flood_info_elem.attrib)
     if flood_elem is not None:
-        fema_zone = flood_elem.attrib.get("NFIPFloodZoneIdentifier", "")
-        fema_map_id = flood_elem.attrib.get("NFIPMapIdentifier", "")
-        raw_fema_date = flood_elem.attrib.get("NFIPMapPanelDate", "")
+        for fk, fv in flood_elem.attrib.items():
+            if fv or fk not in flood_attrs:
+                flood_attrs[fk] = fv
+    if flood_attrs:
+        fema_zone = flood_attrs.get("NFIPFloodZoneIdentifier") or flood_attrs.get("GSENFIPFloodZoneIdentifier") or ""
+        fema_map_id = flood_attrs.get("NFIPMapIdentifier") or flood_attrs.get("GSEFEMAFloodMapIdentifier") or ""
+        raw_fema_date = flood_attrs.get("NFIPMapPanelDate") or flood_attrs.get("GSEFEMAFloodMapPanelDate") or ""
         if raw_fema_date:
             m_date = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", raw_fema_date)
             if m_date:
                 fema_map_date = f"{m_date.group(2)}/{m_date.group(3)}/{m_date.group(1)}"
             else:
                 fema_map_date = raw_fema_date
-        sf_ind = flood_elem.attrib.get("SpecialFloodHazardAreaIndicator", "")
+        sf_ind = flood_attrs.get("SpecialFloodHazardAreaIndicator") or flood_attrs.get("GSEFEMASpecialFloodHazardAreaIndicator") or ""
         if sf_ind.upper() == "Y":
             fema_special = "Yes"
         elif sf_ind.upper() == "N":
@@ -6838,14 +6946,16 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
             if not age_desc and seq == "0":
                 age_desc = effective_age or (str(eff_year - int(year_built)) if year_built.isdigit() else "")
 
-            # Prior Sales for Comp
+            # Prior Sales for Comp (supports PRIOR_SALES attributes and UAD EXTENSION PRIOR_SALE attributes)
             ps_elem = comp.find("PRIOR_SALES")
-            ps_date = ps_elem.attrib.get("PropertySalesDate", "") if ps_elem is not None else ""
+            ps_ext = ps_elem.find(".//PRIOR_SALE") if ps_elem is not None else None
+            ps_date = (ps_elem.attrib.get("PropertySalesDate", "") if ps_elem is not None else "") or (ps_ext.attrib.get("GSEPriorSaleDate", "") if ps_ext is not None else "")
             if ps_date:
                 m_d = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", ps_date)
                 if m_d:
                     ps_date = f"{m_d.group(2)}/{m_d.group(3)}/{m_d.group(1)}"
-            ps_price = _clean_currency(ps_elem.attrib.get("PropertySalesAmount", "")) if ps_elem is not None else ""
+            raw_ps_price = (ps_elem.attrib.get("PropertySalesAmount", "") if ps_elem is not None else "") or (ps_ext.attrib.get("GSEPriorSaleAmount", "") if ps_ext is not None else "") or (ps_ext.attrib.get("PropertySalesAmount", "") if ps_ext is not None else "")
+            ps_price = _clean_currency(raw_ps_price)
             ps_src = ps_elem.attrib.get("DataSourceDescription", "") if ps_elem is not None else ""
             if seq == "0" and not ps_src:
                 ps_src = subj_prior_src
@@ -7677,6 +7787,12 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         "Describe common elements and recreational facilities.": common_elements
     }
 
+    def _get_subject_comparison_detail():
+        for cs in root.findall(".//COMPARABLE_SALE"):
+            if cs.attrib.get("PropertySequenceIdentifier") == "0":
+                return cs.find(".//COMPARISON_DETAIL")
+        return None
+
     # Listing History
     offered_12m = ""
     report_data_source = ""
@@ -7690,6 +7806,16 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         elif ind:
             offered_12m = ind
         report_data_source = lh_elem.attrib.get("ListedWithinPreviousYearDescription", "")
+    if (
+        offered_12m == "Yes"
+        and report_data_source
+        and not re.search(r"\bDOM\b", report_data_source, re.IGNORECASE)
+        and not re.search(r"\bnot\s+(?:been\s+|currently\s+)?(?:listed|offered)\b", report_data_source, re.IGNORECASE)
+    ):
+        subj_cd = _get_subject_comparison_detail()
+        subj_dom = (subj_cd.attrib.get("GSEDaysOnMarketDescription", "") if subj_cd is not None else "").strip()
+        if subj_dom and subj_dom.lower() not in ("n/a", "na", "none", "unk", "unknown"):
+            report_data_source = f"DOM {subj_dom};{report_data_source}"
 
     # Assignment Type
     assignment_type = ""
@@ -7744,26 +7870,51 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
                     lender_client_name = lender_name
 
 
+    # Narrative sources kept separate so line-wrapping inside a paragraph is healed
+    # without merging unrelated XML attributes or PDF pages together.
+    narrative_sources = []
+    if addendum_text.strip():
+        narrative_sources.append(addendum_text)
+    narrative_sources.extend(t for t in dom_narratives if t and t.strip())
+    if pdf_doc is not None:
+        for _p in pdf_doc:
+            _pt = _p.get_text() or ""
+            if _pt.strip():
+                narrative_sources.append(_pt)
+
+    def _iter_normalized_paragraphs(sources):
+        for src in sources:
+            for para in re.split(r'\r?\n\s*\r?\n+', src):
+                norm_p = re.sub(r'[ \t]*\r?\n[ \t]*', ' ', para).strip()
+                if norm_p:
+                    yield norm_p
+
     # ANSI (compulsory field)
     ansi_comment = "Not Present"
+    ansi_pat = re.compile(r'\b(?:ANSI(?:[-\s]+Z765(?:[-\s]*\d{4})?)?|American\s+National\s+Standards\s+Institute)\b', re.IGNORECASE)
     ansi_candidates = []
-    for s in re.split(r'(?<=[.?!;])\s+|[\r\n]+', full_narrative):
-        s_clean = s.strip(" \t\r\n-•*")
-        if re.search(r'\b(?:ANSI(?:[-\s]+Z765(?:[-\s]*\d{4})?)?|American\s+National\s+Standards\s+Institute)\b', s_clean, re.IGNORECASE):
-            if len(s_clean) > 15 and not s_clean.endswith(':'):
-                score = 0
-                if re.search(r'Z765', s_clean, re.IGNORECASE): score += 5
-                if re.search(r'standard', s_clean, re.IGNORECASE): score += 3
-                if re.search(r'measure|calculat|accordance|complian|adher', s_clean, re.IGNORECASE): score += 4
-                if len(s_clean) > 30: score += 2
-                ansi_candidates.append((score, s_clean))
+    for norm_p in _iter_normalized_paragraphs(narrative_sources):
+        if not ansi_pat.search(norm_p):
+            continue
+        for s in re.split(r'(?<=[.?!;])\s+', norm_p):
+            s_clean = s.strip(" \t\r\n-•*")
+            if ansi_pat.search(s_clean):
+                if len(s_clean) > 15 and not s_clean.endswith(':'):
+                    score = 0
+                    if re.search(r'Z765', s_clean, re.IGNORECASE): score += 5
+                    if re.search(r'standard', s_clean, re.IGNORECASE): score += 3
+                    if re.search(r'measure|calculat|accordance|complian|adher|protocol|follow', s_clean, re.IGNORECASE): score += 4
+                    if len(s_clean) > 30: score += 2
+                    ansi_candidates.append((score, s_clean))
     if ansi_candidates:
         ansi_candidates.sort(key=lambda x: x[0], reverse=True)
         ansi_comment = ansi_candidates[0][1]
     elif ansi_comment == "Not Present":
-        m_ansi = re.search(r'([^.?!;\n]*\b(?:ANSI(?:[-\s]+Z765(?:[-\s]*\d{4})?)?|American\s+National\s+Standards\s+Institute)\b[^.?!;\n]*(?:[.?!]|$))', full_narrative, re.IGNORECASE)
-        if m_ansi:
-            ansi_comment = m_ansi.group(0).strip(" \t\r\n-•*")
+        for norm_p in _iter_normalized_paragraphs(narrative_sources):
+            m_ansi = re.search(r'([^.?!;]*\b(?:ANSI(?:[-\s]+Z765(?:[-\s]*\d{4})?)?|American\s+National\s+Standards\s+Institute)\b[^.?!;]*(?:[.?!]|$))', norm_p, re.IGNORECASE)
+            if m_ansi:
+                ansi_comment = m_ansi.group(0).strip(" \t\r\n-•*")
+                break
     
     # Extract signatures from USPAP / Appraisal and Report Identification page if present
     appraiser_sig_b64 = ""
@@ -7840,14 +7991,18 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
             "retrospective opinion based on an analysis of past events",
         )
         for pat in exp_patterns:
-            for m in pat.finditer(full_narrative):
-                cand_exp = m.group(0).strip(" \t\r\n-•*")
-                cand_low = cand_exp.lower()
-                if len(cand_exp) > 10 and not any(sk in cand_low for sk in _exp_skip) and not re.match(r'^exposure\s+time\s*:?$', cand_low):
-                    exposure_comment = cand_exp
-                    break
+            for norm_p in _iter_normalized_paragraphs(narrative_sources):
+                m = pat.search(norm_p)
+                if m:
+                    cand_exp = " ".join(m.group(0).split()).strip(" \t\r\n-•*")
+                    cand_low = cand_exp.lower()
+                    if len(cand_exp) > 10 and not any(sk in cand_low for sk in _exp_skip) and not re.match(r'^exposure\s+time\s*:?$', cand_low):
+                        exposure_comment = cand_exp
+                        break
             if exposure_comment:
                 break
+    if exposure_comment:
+        exposure_comment = " ".join(exposure_comment.split()).strip()
 
     # Prior service comment (compulsory field - checks USPAP Addendum checkboxes first)
     prior_service_comment = ""
@@ -7884,19 +8039,22 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
 
     if not prior_service_comment:
         prior_patterns = [
-            re.compile(r'([^.?!;\n]*\b(?:performed\s+no\s+services|have\s+not\s+performed\s+(?:any\s+)?services|no\s+prior\s+services\s+performed|performed\s+any\s+prior\s+services)\b[^.?!;\n]*[.?!]?)', re.IGNORECASE),
-            re.compile(r'([^.?!;\n]*\b(?:prior\s+services?)\s*[:\-]\s*[^.?!;\n]+[.?!]?)', re.IGNORECASE),
-            re.compile(r'([^.?!;\n]*\bwithin\s+the\s+(?:three|3)\s*(?:-| )year\s*period\s*immediately\s*preceding[^.?!;\n]*[.?!]?)', re.IGNORECASE),
-            re.compile(r'([^.?!;\n]*\b(?:have|has)\s+(?:not\s+)?appraised\s+(?:or\s+provided\s+services\s+for\s+)?the\s+subject\s+property\s+within\b[^.?!;\n]*[.?!]?)', re.IGNORECASE),
-            re.compile(r'([^.?!;\n]*\b(?:not\s+appraised\s+the\s+subject\s+property\s+or\s+performed\s+any\s+prior\s+services)\b[^.?!;\n]*[.?!]?)', re.IGNORECASE),
+            re.compile(r'([^.?!;]*\b(?:performed\s+no\s+services|have\s+not\s+performed\s+(?:any\s+)?services|no\s+prior\s+services\s+performed|performed\s+any\s+prior\s+services)\b[^.?!;]*(?:[.?!]|$))', re.IGNORECASE),
+            re.compile(r'([^.?!;]*\b(?:prior\s+services?)\s*[:\-]\s*[^.?!;]+(?:[.?!]|$))', re.IGNORECASE),
+            re.compile(r'([^.?!;]*\bwithin\s+the\s+(?:three|3)\s*(?:-| )year\s*period\s*immediately\s*preceding[^.?!;]*(?:[.?!]|$))', re.IGNORECASE),
+            re.compile(r'([^.?!;]*\b(?:have|has)\s+(?:not\s+)?appraised\s+(?:or\s+provided\s+services\s+for\s+)?the\s+subject\s+property\s+within\b[^.?!;]*(?:[.?!]|$))', re.IGNORECASE),
+            re.compile(r'([^.?!;]*\b(?:not\s+appraised\s+the\s+subject\s+property\s+or\s+performed\s+any\s+prior\s+services)\b[^.?!;]*(?:[.?!]|$))', re.IGNORECASE),
         ]
         for pat in prior_patterns:
-            m = pat.search(full_narrative)
-            if m:
-                cand_ps = m.group(0).strip(" \t\r\n-•*")
-                if len(cand_ps) > 10:
-                    prior_service_comment = cand_ps
-                    break
+            for norm_p in _iter_normalized_paragraphs(narrative_sources):
+                m = pat.search(norm_p)
+                if m:
+                    cand_ps = " ".join(m.group(0).split()).strip(" \t\r\n-•*")
+                    if len(cand_ps) > 10 and "those services are described in the comments below" not in cand_ps.lower():
+                        prior_service_comment = cand_ps
+                        break
+            if prior_service_comment:
+                break
 
     # USPAP Reporting Option (Appraisal Report vs Restricted Appraisal Report)
     uspap_reporting_option = ""
@@ -7949,7 +8107,7 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
                         if c_words:
                             c_words.sort(key=lambda w: (round(w[1] / 5.0) * 5.0, w[0]))
                             c_text = " ".join(w[4] for w in c_words).strip()
-                            if not any(k in c_text.lower() for k in ["rl139943", "rd8685", "appraiser (only if required)", "supervisory appraiser"]) and len(re.findall(r'\b\d{1,2}/\d{1,2}/\d{4}\b', c_text)) < 2:
+                            if not any(k in c_text.lower() for k in ["rl139943", "rd8685", "appraiser (only if required)", "supervisory appraiser", "uspap standards rule 2-2", "my opinion of a reasonable exposure", "additional certifications", "marketing time and exposure time for the subject property"]) and len(re.findall(r'\b\d{1,2}/\d{1,2}/\d{4}\b', c_text)) < 2:
                                 if len(c_text) > 5:
                                     uspap_comment = c_text
 
@@ -7958,7 +8116,7 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         except Exception:
             pass
 
-    if not uspap_comment and full_narrative:
+    if not uspap_comment and full_narrative and "restricted" in uspap_reporting_option.lower():
         m_comm = re.search(
             r'(?:Comments\s+on\s+Appraisal\s+and\s+Report\s+Identification|Restricted\s+Appraisal\s+Report(?:\s+Comments)?)\s*[:\n]\s*([^\n]+(?:\n[^\n]+){1,8})',
             full_narrative,
@@ -7970,7 +8128,7 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
             # Clean prompt boilerplate
             c_cand = re.sub(r'^(?:Note\s+any\s+USPAP[-\s]*related\s+issues[^\n]*\n?)+', '', c_cand, flags=re.IGNORECASE).strip()
             # Reject if candidate contains license numbers, certified title, or appraiser names/dates
-            if not any(k in c_cand.lower() for k in ["rl139943", "rd8685", "certified res", "certified residential", "1-800-alamode", "aciweb"]) and len(re.findall(r'\b\d{1,2}/\d{1,2}/\d{4}\b', c_cand)) < 2:
+            if not any(k in c_cand.lower() for k in ["rl139943", "rd8685", "certified res", "certified residential", "1-800-alamode", "aciweb", "uspap standards rule 2-2", "marketing time and exposure time for the subject property"]) and len(re.findall(r'\b\d{1,2}/\d{1,2}/\d{4}\b', c_cand)) < 2:
                 if len(c_cand) > 5:
                     uspap_comment = c_cand
     
@@ -8195,10 +8353,19 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         "AMC Name": amc_name,
     }
 
+    contract_price_value_comment = extract_contract_price_value_comment(
+        narrative_sources=narrative_sources,
+        contract_price=contract_price,
+        appraised_val=appraised_val,
+        contract_review_comment=contract_comment,
+    )
+
     contract_section = {
         "Assignment Type": assignment_type,
         "I did did not analyze the contract for sale for the subject purchase transaction. Explain the results of the analysis of the contract for sale or why the analysis was not performed.": contract_comment,
         "Contract Price $": contract_price,
+        "Purchase / Contract Price vs. Appraised Value Comment": contract_price_value_comment,
+        "Contract Price vs. Appraised Value Comment": contract_price_value_comment,
         "Date of Contract": contract_date,
         "Is property seller owner of public record?": seller_is_owner,
         "Data Source(s)": contract_data_source,
@@ -8815,14 +8982,11 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
 
     # Condition rating for Subject from sales comparison grid
     cond_rating = ""
-    for cs in root.findall(".//COMPARABLE_SALE"):
-        if cs.attrib.get("PropertySequenceIdentifier") == "0":
-            cd = cs.find(".//COMPARISON_DETAIL")
-            if cd is not None:
-                r = cd.attrib.get("GSEOverallConditionType", "")
-                if re.match(r"^C[1-6]$", r, re.IGNORECASE):
-                    cond_rating = r.upper()
-            break
+    subj_cd = _get_subject_comparison_detail()
+    if subj_cd is not None:
+        r = subj_cd.attrib.get("GSEOverallConditionType", "")
+        if re.match(r"^C[1-6]$", r, re.IGNORECASE):
+            cond_rating = r.upper()
     if not cond_rating and cond_comment:
         m = re.match(r"^(C[1-6])\b", cond_comment.strip(), re.IGNORECASE)
         if m:
@@ -9626,6 +9790,7 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
 
         # Additional Info & E&O Insurance
         "Appraiser License": lic_id,
+        "Illinois Mandatory Statement": "Present" if re.search(r"225\s*ilcs\s*441|25\s*ilcs\s*441|home\s+inspector\s+license\s+act|68\s+ill\.?\s*adm\.?\s*code\s*1410", full_narrative, re.IGNORECASE) else "",
         "E&O": "Absent",
         "E&O Present": "Absent",
         "E&O Insurance": "",
@@ -9849,13 +10014,30 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
 
                     # Sanitize comments field from leaked credentials or boilerplate
                     c_curr = uspap_identification_section.get("Comments on Appraisal and Report Identification", "")
-                    if any(k in c_curr.lower() for k in ["rl139943", "rd8685", "appraiser (only if required)", "supervisory appraiser"]) or len(re.findall(r'\b\d{1,2}/\d{1,2}/\d{4}\b', c_curr)) >= 2:
+                    if any(k in c_curr.lower() for k in ["rl139943", "rd8685", "appraiser (only if required)", "supervisory appraiser", "uspap standards rule 2-2", "my opinion of a reasonable exposure", "additional certifications", "marketing time and exposure time for the subject property"]) or len(re.findall(r'\b\d{1,2}/\d{1,2}/\d{4}\b', c_curr)) >= 2:
                         uspap_identification_section["Comments on Appraisal and Report Identification"] = ""
                         uspap_identification_section["Restricted Appraisal Report Comment"] = ""
             except Exception:
                 pass
         except Exception as e:
             pass
+
+    # Sync enriched USPAP fields back to subject_section and top-level variables
+    if uspap_identification_section.get("USPAP Reporting Option"):
+        uspap_reporting_option = uspap_identification_section["USPAP Reporting Option"]
+        subject_section["USPAP Reporting Option"] = uspap_reporting_option
+        subject_section["USPAP Reporting Options"] = uspap_reporting_option
+        subject_section[uspap_long_key] = uspap_reporting_option
+        subject_section["This report was prepared under the following USPAP reporting option:"] = uspap_reporting_option
+    uspap_comment = uspap_identification_section.get("Comments on Appraisal and Report Identification", "")
+    subject_section["Comments on Appraisal and Report Identification"] = uspap_comment
+    subject_section["Restricted Appraisal Report Comment"] = uspap_comment
+    if uspap_identification_section.get("Prior Service Statement") and (
+        not prior_service_comment or len(uspap_identification_section["Prior Service Statement"]) > len(prior_service_comment)
+    ):
+        prior_service_comment = uspap_identification_section["Prior Service Statement"]
+        subject_section["Prior service comment"] = prior_service_comment
+        subject_section["Prior Service Comment"] = prior_service_comment
 
     # Market Conditions Addendum (Form 1004MC)
     market_elem = root.find(".//MARKET")
@@ -10917,6 +11099,15 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
             pass
     for sec in all_sections_for_addendum:
         populate_addendum_comment_fields(sec, dynamic_addendum_texts)
+    # Strip any leftover 'See attached addenda.' prefix inside dedicated comment fields
+    for hbu_k in ("Highest and Best Use Comment", "Highest and Best Use Commentary", "Highest & Best Use Comment"):
+        if site_section.get(hbu_k):
+            site_section[hbu_k] = _strip_addendum_prefix_from_comment(site_section[hbu_k])
+    for k_sub, v_sub in subject_section.items():
+        if isinstance(k_sub, str) and k_sub.endswith(" Comment") and v_sub:
+            clean_subject[k_sub] = v_sub
+        elif k_sub in clean_subject and isinstance(v_sub, str):
+            clean_subject[k_sub] = v_sub
     if not info_of_sales_section.get("Summary of Sales Comparison Approach Commentary") and _is_addendum_placeholder(info_of_sales_section.get("Summary of Sales Comparison Approach", "")):
         _, sc_comm_fallback = split_addendum_commentary(
             info_of_sales_section.get("Summary of Sales Comparison Approach", ""),
@@ -11139,7 +11330,10 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
     # Flatten category fields into root fields so data[field] is directly available to UI
     for cat_dict in [clean_subject, contract_section, neighborhood_section, site_section, improvements_section, reconciliation_section, income_approach_section, cost_approach_section, pud_info_section, project_info_section, project_analysis_section, unit_descriptions_section, prior_sale_history_section, market_conditions_section, condo_coop_section, condo_foreclosure_section, certification_section, uspap_identification_section, info_of_sales_section]:
         for k, v in cat_dict.items():
-            if k not in fields:
+            cur = fields.get(k)
+            cur_empty = cur is None or (isinstance(cur, str) and not cur.strip())
+            new_non_empty = v is not None and not (isinstance(v, str) and not v.strip())
+            if k not in fields or (cur_empty and new_non_empty):
                 fields[k] = v
 
     # Map individual comps for Form1025 and 1004 grids without overwriting Subject

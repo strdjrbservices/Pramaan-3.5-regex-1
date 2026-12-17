@@ -1,5 +1,5 @@
 import React from 'react';
-import { checkContractFieldsMandatory, checkFinancialAssistanceInconsistency, checkContractAnalysisConsistency, checkYesNoOnly, checkContractPriceVsFinalValue, checkContractDateVsAsOfDate } from '../../../validations/contractValidation';
+import { checkContractFieldsMandatory, checkFinancialAssistanceInconsistency, checkContractAnalysisConsistency, checkYesNoOnly, checkContractPriceVsFinalValue, checkContractPriceVsValueComment, checkContractDateVsAsOfDate } from '../../../validations/contractValidation';
 import { checkTaxYear, checkRETaxes, checkSpecialAssessments, checkPUD, checkHOA, checkHOAFrequency, checkOfferedForSale, checkReportDataSourceOfferingPriceDate, checkAnsi, checkFullAddressConsistency, checkPresence, checkAssignmentTypeConsistency, checkSubjectFieldsNotBlank, checkFhaCaseNo, checkOccupancy, checkPriorServicesDisclosure, checkAduFileCheck } from '../../../validations/subjectValidation';
 import { checkZoning, checkNonconformingComment, checkZoningDescription, checkSpecificZoningClassification, checkHighestAndBestUse, checkFemaInconsistency, checkFemaFieldsConsistency, checkSiteSectionBlank, checkArea, checkYesNoWithComment, checkUtilities } from '../../../validations/siteValidation';
 import { checkVersion1UtilitySubfields, checkZoningClassificationDescription, checkSiteSizesConsistency, checkVersion1EffectiveDatesConsistency, checkAboveGradeFinishedAreaConsistency, checkYearBuiltConsistency, checkAppraiserNameConsistency, checkVersion1ComparableListingStatusConsistency, checkVersion1ComparableTransferTermsConsistency, checkVersion1YearBuiltAdjustmentConsistency, checkVersion1ConstructionMethodAdjustmentConsistency, checkVersion1SiteSizeAdjustmentConsistency, checkVersion1LocationAdjustmentConsistency, checkVersion1AttachedDetachedAdjustmentConsistency, checkVersion1HeatingAdjustmentConsistency, checkVersion1AmenitiesAdjustmentConsistency, checkVersion1QualityConditionConsistency, checkVersion1AreaAdjustmentConsistency, checkVersion1OverallQualityConditionAdjustmentConsistency, checkVersion1VehicleStorageAdjustmentConsistency, checkVersion1ContractDateAdjustmentConsistency, checkVersion1ContractVsSaleDate, checkVersion1BathroomsAdjustmentConsistency } from '../Version1/version1Validation';
@@ -669,6 +669,8 @@ export const EditableField = ({ fieldPath, value, onDataChange, editingField, se
     "Contract Price": [checkContractFieldsMandatory, checkContractAnalysisConsistency, checkContractPriceVsFinalValue],
     "Purchase Price $": [checkContractFieldsMandatory, checkContractAnalysisConsistency, checkContractPriceVsFinalValue],
     "Purchase Price": [checkContractFieldsMandatory, checkContractAnalysisConsistency, checkContractPriceVsFinalValue],
+    "Purchase / Contract Price vs. Appraised Value Comment": [checkContractPriceVsValueComment],
+    "Contract Price vs. Appraised Value Comment": [checkContractPriceVsValueComment],
     "Date of Contract": [checkContractFieldsMandatory, checkContractAnalysisConsistency, checkContractDateVsAsOfDate],
     "Date Of Contract": [checkContractFieldsMandatory, checkContractAnalysisConsistency, checkContractDateVsAsOfDate],
     "Contract Date": [checkContractFieldsMandatory, checkContractAnalysisConsistency, checkContractDateVsAsOfDate, checkVersion1ContractDateAdjustmentConsistency, checkVersion1ContractVsSaleDate],
@@ -1246,7 +1248,31 @@ export const EditableField = ({ fieldPath, value, onDataChange, editingField, se
 
     const disallowedRes = checkDisallowedPhrases(lookupField, text);
     if (disallowedRes && disallowedRes.isError) {
-      validationResult = disallowedRes;
+      const msgUpper = String(disallowedRes.message || '').toUpperCase();
+      const isSeeAttachedOnly =
+        msgUpper.includes("'SEE ATTACHED'") ||
+        msgUpper.includes("'SEE ATTACHED ADDENDUM'") ||
+        msgUpper.includes("'SEE ATTACHED ADDENDUN'");
+      let hasExtractedComment = false;
+      if (isSeeAttachedOnly && typeof lookupField === 'string') {
+        const cKey1 = `${lookupField} Comment`;
+        const cKey2 = `${lookupField} Commentary`;
+        const secKey = Array.isArray(fieldPath) && fieldPath.length > 1 ? fieldPath[0] : null;
+        const cVal =
+          data?.[cKey1] ??
+          data?.[cKey2] ??
+          (secKey ? data?.[secKey]?.[cKey1] ?? data?.[secKey]?.[cKey2] : undefined) ??
+          allData?.[cKey1] ??
+          allData?.[cKey2] ??
+          (secKey ? allData?.[secKey]?.[cKey1] ?? allData?.[secKey]?.[cKey2] : undefined) ??
+          '';
+        if (String(cVal).trim() !== '' && !/^see\s+(?:attached|addend)/i.test(String(cVal).trim())) {
+          hasExtractedComment = true;
+        }
+      }
+      if (!hasExtractedComment) {
+        validationResult = disallowedRes;
+      }
     }
 
     if (!validationResult && customValidation && typeof customValidation === 'function') {

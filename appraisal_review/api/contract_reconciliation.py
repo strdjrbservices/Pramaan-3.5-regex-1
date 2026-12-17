@@ -49,6 +49,46 @@ def enhance_pixmap_for_ocr(pix) -> bytes:
 # 1. Utility Normalizers
 # ==============================================================================
 
+_CONCESSION_PATTERNS = [
+    re.compile(
+        r"seller\s+(?:agrees?\s+to\s+|shall\s+|will\s+|to\s+)?(?:contribute|pay|credit|provide|give|allow)(?:\s+with)?\s+[^.\r\n]{0,40}?\$\s*([0-9,]+(?:\.[0-9]{1,2})?)\s*(?:towards?|for|of)?[^.\r\n]{0,80}?(?:closing\s+costs?|pre[-\s]*paids?|concession|credit|settlement|buydown|buyer)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"seller(?:'s)?\s+(?:concession|credit|contribution)s?\s*(?:of|is|in\s+the\s+amount\s+of|up\s+to|:|-)?\s*\$\s*([0-9,]+(?:\.[0-9]{1,2})?)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:closing\s+cost|seller[-\s]+paid)\s+(?:credit|concession|contribution|assistance)\s*(?:of|is|up\s+to|:|-)?\s*\$\s*([0-9,]+(?:\.[0-9]{1,2})?)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:contribute|credit|pay|allow)\s+(?:with\s+|up\s+to\s+)?\$\s*([0-9,]+(?:\.[0-9]{1,2})?)\s+(?:towards?|for|of)\s+(?:the\s+)?buyer(?:'?s)?(?:'s)?\s+(?:closing\s+costs?|pre[-\s]*paids?|settlement)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\$\s*([0-9,]+(?:\.[0-9]{1,2})?)\s+(?:seller\s+(?:concession|credit|contribution)|towards?\s+(?:buyer(?:'?s)?(?:'s)?\s+)?closing\s+costs?)",
+        re.IGNORECASE,
+    ),
+]
+
+
+def extract_seller_concession_from_text(text: str) -> Tuple[Optional[float], Optional[int], Optional[int]]:
+    """
+    Extracts dollar-denominated seller concessions / closing cost contributions from
+    contract text without matching bare form margin line numbers (e.g. 'Seller Concession\\n750').
+    """
+    if not text:
+        return None, None, None
+    for pat in _CONCESSION_PATTERNS:
+        m = pat.search(text)
+        if m:
+            val = clean_currency(m.group(1))
+            if val is not None and val > 0:
+                return val, m.start(), m.end()
+    return None, None, None
+
+
 def clean_currency(val: Union[str, int, float, None]) -> Optional[float]:
     """
     Cleans and normalizes currency strings into floats.
@@ -1050,13 +1090,9 @@ class ContractPdfExtractor:
                         elif "buyer_signed" not in dates:
                             dates["buyer_signed"] = iso
 
-            m_cred = re.search(r'credit.*?[$]\s*([0-9.,]+)', all_text, re.I | re.DOTALL)
-            if not m_cred:
-                m_cred = re.search(r'seller.*?concession.*?[$]\s*([0-9.,]+)', all_text, re.I | re.DOTALL)
-            if m_cred:
-                concessions_val = clean_currency(m_cred.group(1))
-                if concessions_val:
-                    concessions = concessions_val
+            concessions_val, _, _ = extract_seller_concession_from_text(all_text)
+            if concessions_val:
+                concessions = concessions_val
 
         # ----------------------------------------------------------------------
         # Form Family 6: Ohio REALTORS Contract to Purchase / Standard Contract to Purchase
@@ -1245,9 +1281,17 @@ class ContractPdfExtractor:
                             dates["addendum_date"] = iso_ad
 
                     if not concessions:
-                        m_cred = re.search(r'credit.*?[$]\s*([0-9.,]+)', p_text, re.I | re.DOTALL)
-                        if m_cred:
-                            concessions = clean_currency(m_cred.group(1))
+                        c_val, _, _ = extract_seller_concession_from_text(p_text)
+                        if c_val:
+                            concessions = c_val
+
+        if concessions is None:
+            for p_idx in range(1, len(self.doc) + 1):
+                p_txt = self._page_cache.get(p_idx) or (self.doc[p_idx - 1].get_text("text") or "")
+                c_val, _, _ = extract_seller_concession_from_text(p_txt)
+                if c_val:
+                    concessions = c_val
+                    break
 
         # Milestone Priority Hierarchy:
         # Addendum Date / Effective Date > Seller Signed > Buyer Signature Date > Date Prepared / Contract Dated
@@ -2453,14 +2497,29 @@ class ContractGroundTruthVerifier:
     def verify_concessions(self) -> Optional[Dict[str, Any]]:
         t_conc = self.appraisal.get("concessions")
         c_conc = None
+        c_page = None
+        c_snip = None
+
         for p in self.pages_data:
             txt = p["text"]
-            m_c = re.search(r'seller\s+(?:concession|credit).*?\$?\s*([0-9.,]+)', txt, re.I)
-            if not m_c:
-                m_c = re.search(r'closing\s+cost\s+credit.*?\$?\s*([0-9.,]+)', txt, re.I)
-            if m_c:
-                c_conc = clean_currency(m_c.group(1))
+            val, s_idx, e_idx = extract_seller_concession_from_text(txt)
+            if val is not None:
+                c_conc = val
+                c_page = p["page"]
+                c_snip = self._extract_snippet(txt, s_idx, e_idx)
                 break
+
+        if c_conc is None and t_conc is not None and t_conc > 0:
+            for p in self.pages_data:
+                if p.get("is_scanned") and p.get("has_images"):
+                    ocr = self._ocr_page(p["page"])
+                    if ocr:
+                        val, s_idx, e_idx = extract_seller_concession_from_text(ocr)
+                        if val is not None:
+                            c_conc = val
+                            c_page = p["page"]
+                            c_snip = self._extract_snippet(ocr, s_idx, e_idx)
+                            break
 
         if c_conc is None and t_conc is not None and t_conc > 0:
             fb = self._get_fallback_contract_data()
@@ -2477,9 +2536,12 @@ class ContractGroundTruthVerifier:
                 "old_value": f"${t_conc:,.0f}" if t_conc is not None else "N/A",
                 "new_value": f"${c_conc:,.0f}" if c_conc is not None else "N/A",
                 "status": "Match" if conc_match else "Mismatch" if (t_conc is not None and c_conc is not None) else "Info",
-                "page": None,
-                "snippet": None,
-                "message": "Concessions match" if conc_match else "Seller concessions discrepancy"
+                "page": c_page,
+                "snippet": c_snip,
+                "message": (
+                    f"Concessions verified on Page {c_page}" if (conc_match and c_page)
+                    else ("Concessions match" if conc_match else "Seller concessions discrepancy")
+                )
             }
         return None
 

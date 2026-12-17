@@ -19,9 +19,9 @@ except ImportError:
     pymupdf = fitz
 
 try:
-    from .xml_extractor import find_comparable_rent_schedule_pages, extract_rent_schedule_from_pdf_page, merge_rent_schedule_comps, compute_blank_rent_comp_slots, classify_subject_view_label, _is_addendum_placeholder, _extract_urar_addendum_field, populate_addendum_comment_fields, split_addendum_commentary
+    from .xml_extractor import find_comparable_rent_schedule_pages, extract_rent_schedule_from_pdf_page, merge_rent_schedule_comps, compute_blank_rent_comp_slots, classify_subject_view_label, _is_addendum_placeholder, _extract_urar_addendum_field, populate_addendum_comment_fields, split_addendum_commentary, extract_contract_price_value_comment
 except ImportError:
-    from api.xml_extractor import find_comparable_rent_schedule_pages, extract_rent_schedule_from_pdf_page, merge_rent_schedule_comps, compute_blank_rent_comp_slots, classify_subject_view_label, _is_addendum_placeholder, _extract_urar_addendum_field, populate_addendum_comment_fields, split_addendum_commentary
+    from api.xml_extractor import find_comparable_rent_schedule_pages, extract_rent_schedule_from_pdf_page, merge_rent_schedule_comps, compute_blank_rent_comp_slots, classify_subject_view_label, _is_addendum_placeholder, _extract_urar_addendum_field, populate_addendum_comment_fields, split_addendum_commentary, extract_contract_price_value_comment
 
 try:
     from api.eo_extractor import extract_eo_insurance_from_doc, extract_eo_copy_data
@@ -2113,6 +2113,34 @@ def extract_uspap_identification_details(doc=None, uspap_page_idx=None, full_doc
         "Subject Property Date of Inspection (Interior/Exterior)": sup_insp_date if (sup_name and sup_int_ext == "Yes") else "",
     }
 
+APPRAISER_FEE_PATTERNS = [
+    re.compile(
+        r'(?:(?:has\s+|have\s+)?agreed\s+to\s+)?(?:compensate|pay)\s+(?:the\s+|an?\s+)?(?:independent\s+)?appraiser'
+        r'(?:\s+(?:a\s+fee\s+of|in\s+the\s+amount\s+of|with\s+a\s+fee\s+of))?'
+        r'[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)',
+        re.IGNORECASE
+    ),
+    re.compile(
+        r'(?:appraiser(?:\'s)?\s+compensation|compensation\s+(?:paid\s+|due\s+)?to\s+(?:the\s+)?(?:independent\s+)?appraiser)'
+        r'[^0-9$\n]{0,50}\$?\s*([0-9,]+(?:\.\d{2})?)',
+        re.IGNORECASE
+    ),
+    re.compile(
+        r'(?:the\s+)?appraiser\s+(?:is|was|will\s+be|has\s+been)\s+(?:compensated|paid)'
+        r'[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)',
+        re.IGNORECASE
+    ),
+    re.compile(r'(?:Fee\s+disclosures?(?:\s+are|\s+is|\s+was)?|Appraisal\s+Fee\s+disclosure)[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)', re.IGNORECASE),
+    re.compile(r'Fee\s+paid\s+to\s+(?:the\s+)?appraiser[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)', re.IGNORECASE),
+    re.compile(r'(?:Total\s+|Actual\s+|Agreed\s+)?(?:Appraiser(?:\'s)?\s*Fee|Appraisal\s*Fee)[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)', re.IGNORECASE),
+    re.compile(r'(?:Appraisal\s*Service\s*Fee|Professional\s*Fee|Agreed\s*Fee|Fee\s*Charged|Fee\s*Amount)[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)', re.IGNORECASE),
+    re.compile(r'\bSERVICE\s+FEE[^0-9$\n]{0,20}\$?\s*([0-9,]+(?:\.\d{2})?)', re.IGNORECASE),
+    re.compile(r'(?:Invoice\s*Amount|Invoice\s*Total|Total\s*Amount\s*Due|TOTAL\s*DUE|Amount\s*Due)[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)', re.IGNORECASE),
+    re.compile(r'\bFee\s+(?:for\s+(?:this|the)\s+appraisal\s+)?(?:is|was|of|:|=)\s*\$?\s*([0-9,]+(?:\.\d{2})?)', re.IGNORECASE),
+    re.compile(r'\b(?:the\s+)?compensation\s+(?:for\s+(?:this|the)\s+appraisal(?:\s+assignment)?|for\s+this\s+assignment)\s+(?:is|was|of|:|=)\s*\$?\s*([0-9,]+(?:\.\d{2})?)', re.IGNORECASE),
+]
+
+
 def extract_appraiser_fee_from_doc(doc=None, full_doc_text=""):
     """
     Extracts the Appraiser's Fee across all pages of the document
@@ -2126,33 +2154,7 @@ def extract_appraiser_fee_from_doc(doc=None, full_doc_text=""):
     if not candidate_texts and full_doc_text:
         candidate_texts.append(full_doc_text)
 
-    fee_patterns = [
-        re.compile(
-            r'(?:(?:has\s+|have\s+)?agreed\s+to\s+)?(?:compensate|pay)\s+(?:the\s+|an?\s+)?(?:independent\s+)?appraiser'
-            r'(?:\s+(?:a\s+fee\s+of|in\s+the\s+amount\s+of|with\s+a\s+fee\s+of))?'
-            r'[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)',
-            re.IGNORECASE
-        ),
-        re.compile(
-            r'(?:appraiser(?:\'s)?\s+compensation|compensation\s+(?:paid\s+|due\s+)?to\s+(?:the\s+)?(?:independent\s+)?appraiser)'
-            r'[^0-9$\n]{0,50}\$?\s*([0-9,]+(?:\.\d{2})?)',
-            re.IGNORECASE
-        ),
-        re.compile(
-            r'(?:the\s+)?appraiser\s+(?:is|was|will\s+be|has\s+been)\s+(?:compensated|paid)'
-            r'[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)',
-            re.IGNORECASE
-        ),
-        re.compile(r'(?:Fee\s+disclosures?(?:\s+are|\s+is|\s+was)?|Appraisal\s+Fee\s+disclosure)[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)', re.IGNORECASE),
-        re.compile(r'Fee\s+paid\s+to\s+(?:the\s+)?appraiser[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)', re.IGNORECASE),
-        re.compile(r'(?:Total\s+|Actual\s+|Agreed\s+)?(?:Appraiser(?:\'s)?\s*Fee|Appraisal\s*Fee)[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)', re.IGNORECASE),
-        re.compile(r'(?:Appraisal\s*Service\s*Fee|Professional\s*Fee|Agreed\s*Fee|Fee\s*Charged|Fee\s*Amount)[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)', re.IGNORECASE),
-        re.compile(r'\bSERVICE\s+FEE[^0-9$\n]{0,20}\$?\s*([0-9,]+(?:\.\d{2})?)', re.IGNORECASE),
-        re.compile(r'(?:Invoice\s*Amount|Invoice\s*Total|Total\s*Amount\s*Due|TOTAL\s*DUE|Amount\s*Due)[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)', re.IGNORECASE),
-        re.compile(r'\bFee\s+(?:for\s+(?:this|the)\s+appraisal\s+)?(?:is|was|of|:|=)\s*\$?\s*([0-9,]+(?:\.\d{2})?)', re.IGNORECASE)
-    ]
-
-    for pat in fee_patterns:
+    for pat in APPRAISER_FEE_PATTERNS:
         for txt in candidate_texts:
             for m in pat.finditer(txt):
                 snippet = txt[max(0, m.start() - 30):min(len(txt), m.end() + 30)].lower()
@@ -2226,9 +2228,13 @@ def extract_amc_license_from_text(txt: str) -> str:
         re.compile(r'\bAMC(?:\s+(?:Registration|License|Reg|Lic)(?:\s*/\s*(?:Registration|License|Reg|Lic))?)?\.?\s*(?:Number\b|Num\b|No\.?|#)?\s*[:=\-#]\s*([A-Za-z0-9\.\-]+)', re.IGNORECASE),
         re.compile(r'\b(?:AMC\s+)?(?:(?:Registration|License)(?:\s*/\s*(?:Registration|License))?)\s*(?:Number\b|Num\b|No\.?|#)\s*[:=\-#]?\s*([A-Za-z0-9\.\-]*\d[A-Za-z0-9\.\-]*)', re.IGNORECASE),
         re.compile(r'\bAMC(?:\s+(?:Registration|License|Reg|Lic)(?:\s*/\s*(?:Registration|License|Reg|Lic))?)?\.?\s*(?:Number\b|Num\b|No\.?|#)?\s*(?:is\b)?\s*([A-Za-z0-9\.\-]*\d[A-Za-z0-9\.\-]*)', re.IGNORECASE),
+        re.compile(r'\bAMC\b[^\n;]{0,35}?(?:\b[A-Z]{2}\b\s*)?#\s*([A-Za-z0-9\.\-]*\d[A-Za-z0-9\.\-]*)', re.IGNORECASE),
     ]
     for p in amc_patterns:
         for m in p.finditer(txt):
+            prefix = txt[max(0, m.start()):m.start(1)].lower()
+            if any(bad in prefix for bad in ("mls", "file", "loan", "unit", "apt", "parcel", "case", "fha")):
+                continue
             val = m.group(1).strip().strip(".,;:)")
             if re.search(r'\d', val) and val.lower() not in stop_words:
                 return val
@@ -7899,6 +7905,21 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
                             if not existing or not existing.get("Address") or not existing.get("Sale Price"):
                                 merged_comp = {**comp_info, **existing}
                                 data["SALES_GRID"][comp_grid_key] = merged_comp
+
+            # Extract Contract Price vs. Appraised Value comment across entire document
+            contract_section_obj = data.get("CONTRACT")
+            if isinstance(contract_section_obj, dict) and not contract_section_obj.get("Purchase / Contract Price vs. Appraised Value Comment"):
+                _did_key = "I did did not analyze the contract for sale for the subject purchase transaction. Explain the results of the analysis of the contract for sale or why the analysis was not performed."
+                _pdf_sources = [p.get_text("text") or "" for p in doc] if doc is not None else ([full_doc_text] if full_doc_text else [])
+                _cp_val_comment = extract_contract_price_value_comment(
+                    narrative_sources=_pdf_sources,
+                    contract_price=str(contract_section_obj.get("Contract Price $") or ""),
+                    appraised_val=str(data.get("Appraised Value") or data.get("RECONCILIATION", {}).get("Final Value $", "") or ""),
+                    contract_review_comment=str(contract_section_obj.get(_did_key) or ""),
+                )
+                contract_section_obj["Purchase / Contract Price vs. Appraised Value Comment"] = _cp_val_comment
+                contract_section_obj["Contract Price vs. Appraised Value Comment"] = _cp_val_comment
+                data["Purchase / Contract Price vs. Appraised Value Comment"] = _cp_val_comment
 
             # Extract ANSI sentence from across the entire document
             ansi_doc_sentence = extract_ansi_sentence_from_doc(doc=doc, full_doc_text=full_doc_text) or "Not Present"

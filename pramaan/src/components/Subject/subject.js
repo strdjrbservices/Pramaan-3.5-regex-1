@@ -1062,6 +1062,8 @@ function Subject({ defaultFormType }) {
       "Contract Price": [contractValidation.checkContractFieldsMandatory, contractValidation.checkContractAnalysisConsistency, contractValidation.checkContractPriceVsFinalValue],
       "Purchase Price $": [contractValidation.checkContractFieldsMandatory, contractValidation.checkContractAnalysisConsistency, contractValidation.checkContractPriceVsFinalValue],
       "Purchase Price": [contractValidation.checkContractFieldsMandatory, contractValidation.checkContractAnalysisConsistency, contractValidation.checkContractPriceVsFinalValue],
+      "Purchase / Contract Price vs. Appraised Value Comment": [contractValidation.checkContractPriceVsValueComment],
+      "Contract Price vs. Appraised Value Comment": [contractValidation.checkContractPriceVsValueComment],
       "Date of Contract": [contractValidation.checkContractFieldsMandatory, contractValidation.checkContractAnalysisConsistency, contractValidation.checkContractDateVsAsOfDate],
       "Date Of Contract": [contractValidation.checkContractFieldsMandatory, contractValidation.checkContractAnalysisConsistency, contractValidation.checkContractDateVsAsOfDate],
       "Contract Date": [contractValidation.checkContractFieldsMandatory, contractValidation.checkContractAnalysisConsistency, contractValidation.checkContractDateVsAsOfDate, version1Validation.checkVersion1ContractDateAdjustmentConsistency, version1Validation.checkVersion1ContractVsSaleDate],
@@ -1507,7 +1509,7 @@ function Subject({ defaultFormType }) {
     if (comparableRents.includes(key) || ComparableRentAdjustments.includes(key)) return 'Rent Schedule';
 
     if (summaryFields.includes(fieldToCheck) || (typeof fieldToCheck === 'string' && fieldToCheck.includes('Project Type'))) return 'Subject Information';
-    if (contractFields.includes(fieldToCheck) || (typeof fieldToCheck === 'string' && (fieldToCheck.includes('manufacturer’s invoice') || fieldToCheck.includes("manufacturer's invoice") || fieldToCheck.includes("Retailer's Name")))) return 'Contract Section';
+    if (contractFields.includes(fieldToCheck) || (typeof fieldToCheck === 'string' && (fieldToCheck.includes('manufacturer’s invoice') || fieldToCheck.includes("manufacturer's invoice") || fieldToCheck.includes("Retailer's Name") || fieldToCheck.includes('Contract Price vs. Appraised Value Comment')))) return 'Contract Section';
     if (neighborhoodFields.includes(fieldToCheck)) return 'Neighborhood Section';
     if (siteFields.includes(fieldToCheck) || siteFieldsVersion1.includes(fieldToCheck) || (typeof fieldToCheck === 'string' && (fieldToCheck.includes('topography generally conforming') || fieldToCheck.includes('adequate vehicular access') || fieldToCheck.includes('street properly maintained')))) return 'Site Section';
     if (improvementsFields.includes(fieldToCheck)) return 'Improvements Section';

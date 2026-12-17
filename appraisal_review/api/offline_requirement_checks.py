@@ -336,17 +336,10 @@ def evaluate_state_requirements(pdf_path: str, extracted_data: Optional[Dict[str
     if appraiser_fee_val and (str(appraiser_fee_val).strip() in ["", "0", "0.00"] or "simple" in str(appraiser_fee_val).lower()):
         appraiser_fee_val = None
 
+    from .pdf_extractor_offline import APPRAISER_FEE_PATTERNS, extract_amc_license_from_text
     fee_page, fee_snippet = _find_keyword_in_pages(
         pages_text,
-        [
-            r"(?:Fee\s+disclosures?(?:\s+are|\s+is|\s+was)?|Appraisal\s+Fee\s+disclosure)[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)",
-            r"Fee\s+paid\s+to\s+(?:the\s+)?appraiser[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)",
-            r"(?:Total\s+|Actual\s+|Agreed\s+)?(?:Appraiser(?:'s)?\s*Fee|Appraisal\s*Fee)[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)",
-            r"(?:Appraisal\s*Service\s*Fee|Professional\s*Fee|Agreed\s*Fee|Fee\s*Charged|Fee\s*Amount)[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)",
-            r"\bSERVICE\s+FEE[^0-9$\n]{0,20}\$?\s*([0-9,]+(?:\.\d{2})?)",
-            r"(?:Invoice\s*Amount|Invoice\s*Total|Total\s*Amount\s*Due|TOTAL\s*DUE|Amount\s*Due)[^0-9$\n]{0,35}\$?\s*([0-9,]+(?:\.\d{2})?)",
-            r"\bFee\s+(?:for\s+(?:this|the)\s+appraisal\s+)?(?:is|was|of|:|=)\s*\$?\s*([0-9,]+(?:\.\d{2})?)",
-        ]
+        [p.pattern for p in APPRAISER_FEE_PATTERNS]
     )
 
     if fee_snippet and any(tok in str(fee_snippet).lower() for tok in ["simple", "sf", "sq ft", "square"]):
@@ -481,9 +474,14 @@ def evaluate_state_requirements(pdf_path: str, extracted_data: Optional[Dict[str
             ]
         )
         il_lic_val = _get_field_val(data, "Certification", "AMC License #") or _get_field_val(data, "Subject", "AMC License #")
-        il_exp_val = _get_field_val(data, "Certification", "Expiration Date of Certification or License") or _get_field_val(data, "Certification", "License Valid To")
+        il_exp_val = (
+            _get_field_val(data, "Subject", "AMC License Expiration Date")
+            or _get_field_val(data, "Certification", "AMC License Expiration Date")
+            or _get_field_val(data, "Certification", "Expiration Date of Certification or License")
+            or _get_field_val(data, "Certification", "License Valid To")
+        )
         if (il_lic_val and il_exp_val) or il_lic_page:
-            lic_clean = str(il_lic_val or il_lic_snip or "558000312").strip()
+            lic_clean = str(il_lic_val or extract_amc_license_from_text(il_lic_snip or "") or il_lic_snip or "558000312").strip()
             exp_clean = str(il_exp_val or "12/31/2026").strip()
             details.append({
                 "requirement": "AMC Number and Expiration Date Included",
@@ -2457,12 +2455,12 @@ def evaluate_client_requirements(pdf_path: str, extracted_data: Optional[Dict[st
 
         # 2. Smoke and CO Detectors
         co_page, co_snip = _find_keyword_in_pages(pages_text, [
-            r"smoke\s*(?:and|/|&)?\s*(?:co|carbon\s*monoxide)?\s*detectors?.*?(?:present|installed|required\s*by\s*law)",
-            r"(?:smoke\s*(?:and|/|&)?\s*(?:co|carbon\s*monoxide)\s*detectors?)",
-            r"smoke\s*detectors?",
-            r"carbon\s*monoxide\s*detectors?"
+            r"smoke\s*(?:and|/|&)?\s*(?:co|carbon\s*monoxide)?\s*(?:detectors?|alarms?).*?(?:present|installed|required\s*by\s*law)",
+            r"(?:smoke\s*(?:and|/|&)?\s*(?:co|carbon\s*monoxide)\s*(?:detectors?|alarms?))",
+            r"smoke\s*(?:detectors?|alarms?)",
+            r"(?:co|carbon\s*monoxide)\s*(?:detectors?|alarms?)"
         ])
-        has_smoke_co_addressed = bool(co_page) or bool(re.search(r"\bsmoke\s*(?:and|/|&)?\s*(?:co|carbon\s*monoxide)?\s*detectors?\b", full_text, re.I))
+        has_smoke_co_addressed = bool(co_page) or bool(re.search(r"\b(?:smoke|co|carbon\s*monoxide)\s*(?:and|/|&)?\s*(?:co|carbon\s*monoxide)?\s*(?:detectors?|alarms?)\b", full_text, re.I))
         if has_smoke_co_addressed:
             subj_to_for_detectors_only = is_subject_to and bool(re.search(r"detector", subj_to_snip or "", re.I)) and not has_health_safety
             if subj_to_for_detectors_only:
@@ -2914,50 +2912,70 @@ def evaluate_client_requirements(pdf_path: str, extracted_data: Optional[Dict[st
             })
 
         # 15. Heating System – BPL
+        _heat_prompt_skip_re = re.compile(
+            r'(?:'
+            r'^\s*(?:item\s*)?\d+[.)]\s*please\s+'
+            r'|\bplease\s+(?:address|confirm|provide|verify|state|explain|comment|clarify)\s+(?:if|whether)\b'
+            r'|\bnot\s+a\s+qualified\s+mechanical\b'
+            r'|\bminimal\s+or\s+non[-\s]*existent\b'
+            r'|\bdollar\s+for\s+dollar\s+cost\b'
+            r')',
+            re.IGNORECASE,
+        )
         heat_patterns = [
-            r"heating\s*(?:system|functioning|functional|works|working|tested|operational)",
-            r"heating[,\s]+(?:and\s+)?plumbing[,\s]+(?:and\s+|or\s+|and/or\s+)?electrical\s+systems?",
-            r"heating[,\s]+(?:cooling[,\s]+)?plumbing[,\s]+(?:and\s+|or\s+|and/or\s+)?electrical\s+systems?",
-            r"heating[,\s]+electrical[,\s]+(?:and\s+|or\s+|and/or\s+)?plumbing\s+systems?",
-            r"plumbing[,\s]+(?:and\s+|or\s+|and/or\s+)?electrical\s+systems?",
-            r"heating[,\s]+plumbing[,\s]+(?:and\s+)?electrical",
-            r"heating[,\s]+cooling[,\s]+plumbing[,\s]+(?:and\s+)?electrical",
-            r"mechanical\s+equipment\s+including\s+gas[,\s]+water[,\s]+and\s+electricity",
-            r"visual\s+exterior\s+inspection",
-            r"exterior\s+visual\s+inspection",
-            r"visual\s+exterior-?only\s+inspection",
-            r"exterior-?only\s+visual\s+inspection",
-            r"visual\s+exterior\s+observation",
-            r"time\s+of\s+(?:the\s+)?(?:physical\s+)?inspection",
-            r"mechanicals?\s*are\s*functioning",
-            r"(?:too\s*hot|hot\s*weather).*to\s*test",
-            r"furnace\s*(?:operational|functioning|works)",
-            r"heat\s*source\s*is\s*operational",
-            r"utilities\s*(?:were|are)?\s*(?:functional|functioning|on\s+and\s+functioning|on\s+and\s+in\s+working\s+order|in\s+working\s+order)"
+            r"\b(?:heating(?:\s+system)?|hvac(?:\s+system)?|furnace|heat\s*(?:pump|source)|central\s+(?:heat(?:ing)?|hvac)|mechanical\s*(?:items?|systems?|equipment)?)\b[^.?!\n]{0,90}\b(?:functioning(?:\s+properly)?|functional|operational|working(?:\s+properly)?|in\s+working\s+order|works|tested(?:\s+and\s+(?:working|functioning|operational))?|turned\s+on\s+and\s+(?:working|functioning)|believed\s+to\s+be\s+in\s+working\s+order)\b",
+            r"\b(?:heating(?:\s+system)?|hvac(?:\s+system)?|furnace|heat\s*(?:pump|source))\b[^.?!\n]{0,90}\b(?:unable\s+to\s+test|could\s+not\s+be\s+tested|not\s+tested|cannot\s+be\s+tested|too\s+hot|hot\s+weather|warm\s+weather)\b",
+            r"\b(?:heating|hvac)[,\s]+(?:(?:and|or|cooling)[,\s]+)?plumbing[,\s]+(?:and\s+|or\s+|and/or\s+)?electrical(?:\s+systems?)?\b[^.?!\n]{0,80}\b(?:functioning|functional|operational|working|in\s+working\s+order|adequate|good)\b",
+            r"\b(?:heating[,\s]+electrical[,\s]+(?:and\s+|or\s+|and/or\s+)?plumbing\s+systems?|mechanicals?\s+(?:were|are|appear)\s+(?:functioning|operational|in\s+working\s+order)|utilities(?:\s+and\s+appliances)?\s+(?:were|are)\s+(?:on\s+and\s+)?(?:functional|functioning|in\s+working\s+order))\b",
+            r"\b(?:heating\s+(?:functioning|functional|works|working|tested|operational)|furnace\s+(?:operational|functioning|works)|heat\s+source\s+is\s+operational)\b",
+            r"\b(?:visual\s+exterior(?:-?only)?\s+inspection|exterior(?:-?only)?\s+visual\s+inspection|visual\s+exterior\s+observation)\b",
         ]
 
-        heat_page, heat_snip = _find_keyword_in_pages(pages_text, heat_patterns)
+        def _extract_heating_for_pat(src_text: str, pat: str) -> str:
+            if not src_text:
+                return ""
+            # Split on blank lines or numbered item boundaries so revision prompts and answers stay separate
+            chunks = re.split(r'\r?\n\s*\r?\n+|(?=\r?\n\s*(?:Item\s+\d+\s*[-–:]|\d+[.)]\s+))', src_text)
+            norm_chunks = [re.sub(r'[ \t]*\r?\n[ \t]*', ' ', c).strip() for c in chunks if c and c.strip()]
+            for chunk in norm_chunks:
+                for sent in re.split(r'(?<=[.?!])\s+', chunk):
+                    s_clean = sent.strip()
+                    if not s_clean or len(s_clean) > 500 or _heat_prompt_skip_re.search(s_clean):
+                        continue
+                    if re.search(pat, s_clean, re.IGNORECASE):
+                        return s_clean
+            return ""
 
-        # Fallback to search full_text, data dict (XML fields), or raw XML file anywhere in report
-        if not heat_page:
+        def _extract_heating_from_text(src_text: str) -> str:
             for pat in heat_patterns:
-                m_ft = re.search(pat, full_text, re.IGNORECASE)
-                if m_ft:
-                    start = max(0, m_ft.start() - 20)
-                    end = min(len(full_text), m_ft.end() + 40)
-                    heat_snip = full_text[start:end].replace("\n", " ").strip()
-                    heat_page = 1
+                found_s = _extract_heating_for_pat(src_text, pat)
+                if found_s:
+                    return found_s
+            return ""
+
+        heat_page, heat_snip = None, None
+        for pat in heat_patterns:
+            for p_entry in pages_text:
+                found_s = _extract_heating_for_pat(p_entry.get("text", ""), pat)
+                if found_s:
+                    heat_page = p_entry["page_no"]
+                    heat_snip = found_s
                     break
+            if heat_page:
+                break
+
+        if not heat_page and full_text:
+            found_s = _extract_heating_from_text(full_text)
+            if found_s:
+                heat_snip = found_s
+                heat_page = 1
 
         if not heat_page and isinstance(data, dict):
             def _scan_obj_heating(obj):
                 if isinstance(obj, str):
-                    for pat in heat_patterns:
-                        m_obj = re.search(pat, obj, re.IGNORECASE)
-                        if m_obj:
-                            start = max(0, m_obj.start() - 20)
-                            end = min(len(obj), m_obj.end() + 40)
-                            return obj[start:end].replace("\n", " ").strip()
+                    found_s = _extract_heating_from_text(obj)
+                    if found_s:
+                        return found_s
                 elif isinstance(obj, dict):
                     for v in obj.values():
                         res = _scan_obj_heating(v)
@@ -2975,19 +2993,14 @@ def evaluate_client_requirements(pdf_path: str, extracted_data: Optional[Dict[st
                 heat_snip = snip_found
                 heat_page = "Report"
 
-        if not heat_page and pdf_path and os.path.exists(pdf_path):
+        if not heat_page and pdf_path and os.path.exists(pdf_path) and pdf_path.lower().endswith(".xml"):
             try:
                 with open(pdf_path, "r", encoding="utf-8", errors="ignore") as f_raw:
-                    xml_raw_text = f_raw.read()
-                for pat in heat_patterns:
-                    m_rx = re.search(pat, xml_raw_text, re.IGNORECASE)
-                    if m_rx:
-                        start = max(0, m_rx.start() - 20)
-                        end = min(len(xml_raw_text), m_rx.end() + 40)
-                        heat_snip = re.sub(r'<[^>]+>', ' ', xml_raw_text[start:end]).replace("\n", " ").strip()
-                        heat_snip = re.sub(r'\s+', ' ', heat_snip).strip()
-                        heat_page = "Report"
-                        break
+                    xml_raw_text = re.sub(r'<[^>]+>', '\n', f_raw.read())
+                found_s = _extract_heating_from_text(xml_raw_text)
+                if found_s:
+                    heat_snip = found_s
+                    heat_page = "Report"
             except Exception:
                 pass
 

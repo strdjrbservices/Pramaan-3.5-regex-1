@@ -163,24 +163,8 @@ export const checkYesNoOnly = (field, text, data, fieldConfig) => {
     return { isMatch: true };
 };
 
-export const checkContractPriceVsFinalValue = (field, text, data) => {
-    if (!field) return null;
-    const cleanField = String(field).trim().toLowerCase();
-    const isContractPriceField =
-        cleanField === 'contract price $' ||
-        cleanField === 'contract price' ||
-        cleanField === 'purchase price $' ||
-        cleanField === 'purchase price' ||
-        cleanField.includes('contract price');
-
-    if (!isContractPriceField) return null;
-
-    const assignmentType = getAssignmentType(data).toLowerCase();
-    if (assignmentType.includes('refinance')) {
-        return null;
-    }
-
-    let rawVal = text;
+export const getContractAndFinalNumericValues = (data, contractText = '') => {
+    let rawVal = contractText;
     if (rawVal === undefined || rawVal === null || String(rawVal).trim() === '') {
         rawVal = data?.CONTRACT?.['Contract Price $'] ??
                  data?.CONTRACT?.['Contract Price'] ??
@@ -192,10 +176,7 @@ export const checkContractPriceVsFinalValue = (field, text, data) => {
 
     const valStr = typeof rawVal === 'object' && rawVal !== null ? (rawVal.value ?? '') : String(rawVal || '');
     const cleanText = valStr.trim();
-    if (!cleanText) return null;
-
-    const contractPrice = parseFloat(cleanText.replace(/[^0-9.]/g, ''));
-    if (isNaN(contractPrice) || contractPrice <= 0) return null;
+    const contractPrice = cleanText ? parseFloat(cleanText.replace(/[^0-9.]/g, '')) : NaN;
 
     let finalValue = getOpinionOfMarketValue(data);
     if (!finalValue && data) {
@@ -213,7 +194,89 @@ export const checkContractPriceVsFinalValue = (field, text, data) => {
         }
     }
 
-    if (!finalValue || isNaN(finalValue) || finalValue <= 0) return null;
+    return {
+        contractPrice: !isNaN(contractPrice) && contractPrice > 0 ? contractPrice : null,
+        finalValue: finalValue && !isNaN(finalValue) && finalValue > 0 ? finalValue : null,
+    };
+};
+
+export const shouldShowContractPriceValueComment = (data) => {
+    if (!data || typeof data !== 'object') return false;
+    const existingComment =
+        data?.CONTRACT?.['Purchase / Contract Price vs. Appraised Value Comment'] ??
+        data?.CONTRACT?.['Contract Price vs. Appraised Value Comment'] ??
+        data?.['Purchase / Contract Price vs. Appraised Value Comment'] ??
+        data?.['Contract Price vs. Appraised Value Comment'] ??
+        '';
+    if (String(existingComment).trim() !== '') return true;
+
+    const assignmentType = getAssignmentType(data).toLowerCase();
+    if (assignmentType.includes('refinance')) return false;
+
+    const { contractPrice, finalValue } = getContractAndFinalNumericValues(data);
+    if (!contractPrice || !finalValue) return false;
+    return contractPrice > finalValue || contractPrice < finalValue * 0.9 - 0.01;
+};
+
+export const checkContractPriceVsValueComment = (field, text, data) => {
+    const cleanField = String(field || '').trim().toLowerCase();
+    if (
+        cleanField !== 'purchase / contract price vs. appraised value comment' &&
+        cleanField !== 'contract price vs. appraised value comment'
+    ) {
+        return null;
+    }
+
+    const assignmentType = getAssignmentType(data).toLowerCase();
+    if (assignmentType.includes('refinance')) return null;
+
+    const val = String(text || '').trim();
+    if (val) {
+        return {
+            isMatch: true,
+            message: 'Verified: Supporting comment for Purchase / Contract Price vs. Appraised Value is present.'
+        };
+    }
+
+    const { contractPrice, finalValue } = getContractAndFinalNumericValues(data);
+    if (contractPrice && finalValue) {
+        if (contractPrice > finalValue) {
+            return {
+                isError: true,
+                skipBlankFilter: true,
+                message: `Contract Price ($${contractPrice.toLocaleString()}) is higher than Appraised Value ($${finalValue.toLocaleString()}) without a supporting explanation comment.`
+            };
+        }
+        if (contractPrice < finalValue * 0.9 - 0.01) {
+            return {
+                isError: true,
+                skipBlankFilter: true,
+                message: `Contract Price ($${contractPrice.toLocaleString()}) is more than 10% lower than Appraised Value ($${finalValue.toLocaleString()}) without a supporting explanation comment.`
+            };
+        }
+    }
+    return null;
+};
+
+export const checkContractPriceVsFinalValue = (field, text, data) => {
+    if (!field) return null;
+    const cleanField = String(field).trim().toLowerCase();
+    const isContractPriceField =
+        cleanField === 'contract price $' ||
+        cleanField === 'contract price' ||
+        cleanField === 'purchase price $' ||
+        cleanField === 'purchase price' ||
+        (cleanField.includes('contract price') && !cleanField.includes('comment'));
+
+    if (!isContractPriceField) return null;
+
+    const assignmentType = getAssignmentType(data).toLowerCase();
+    if (assignmentType.includes('refinance')) {
+        return null;
+    }
+
+    const { contractPrice, finalValue } = getContractAndFinalNumericValues(data, text);
+    if (!contractPrice || !finalValue) return null;
 
     // Rule 2: If the contract price is higher than the final value it should be highlighted.
     if (contractPrice > finalValue) {
