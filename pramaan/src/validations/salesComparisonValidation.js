@@ -444,6 +444,133 @@ export const checkQualityOfConstructionAdjustment = (field, arg2, arg3, arg4, ar
     return { isMatch: true };
 };
 
+export const evaluateProximityGuideline = ({
+    proximityText,
+    allData,
+    compObj = {},
+    saleName = '',
+    currentComment = '',
+    isCommentField = false,
+    extraNarratives = [],
+    compPrefixes = ['comp', 'comparable', 'comparable sale'],
+}) => {
+    const match = String(proximityText || '').match(/\d*\.?\d+/);
+    const proximityValue = match ? parseFloat(match[0]) : NaN;
+    if (isNaN(proximityValue)) {
+        if (isCommentField && currentComment) {
+            return { isMatch: true, message: 'Proximity comment is present.' };
+        }
+        return null;
+    }
+
+    const rawLocation = String(
+        allData?.NEIGHBORHOOD?.Location ||
+        allData?.Neighborhood?.Location ||
+        allData?.neighborhood?.location ||
+        allData?.Location ||
+        allData?.location ||
+        allData?.NEIGHBORHOOD?.['Location'] ||
+        ''
+    ).toLowerCase().trim();
+
+    let threshold = 3.0;
+    let displayLocation = 'Suburban';
+
+    if (rawLocation.includes('suburban')) {
+        threshold = 3.0;
+        displayLocation = 'Suburban';
+    } else if (rawLocation.includes('urban')) {
+        threshold = 1.0;
+        displayLocation = 'Urban';
+    } else if (rawLocation.includes('rural')) {
+        threshold = 5.0;
+        displayLocation = 'Rural';
+    }
+
+    const article = displayLocation === 'Urban' ? 'an' : 'a';
+    const mileWord = threshold === 1.0 ? '1.0 mile' : `${threshold}.0 miles`;
+
+    const commentaryFromNarrative = [
+        allData?.['Summary of Sales Comparison Approach Commentary'],
+        allData?.['Summary of Sales Comparison Approach'],
+        allData?.['Sales Comparison Commentary'],
+        allData?.Subject?.['Summary of Sales Comparison Approach'],
+        allData?.SALES_GRID?.Subject?.['Summary of Sales Comparison Approach'],
+        ...extraNarratives,
+    ]
+        .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
+        .map((v) => String(v).trim())
+        .join('\n');
+
+    const compNumMatch = String(saleName).match(/\d+/);
+    const compNum = compNumMatch ? compNumMatch[0] : '';
+    let narrativeMentionsCompDistance = false;
+
+    if (commentaryFromNarrative && compNum) {
+        const normNarr = commentaryFromNarrative.toLowerCase();
+        const mentionsComp = compPrefixes.some((pfx) => {
+            const p = pfx.toLowerCase();
+            return normNarr.includes(`${p} ${compNum}`) || normNarr.includes(`${p} #${compNum}`);
+        });
+        const mentionsDistance = normNarr.includes('mile') ||
+            normNarr.includes('distance') ||
+            normNarr.includes('proximity') ||
+            normNarr.includes(String(proximityText).toLowerCase());
+        if (mentionsComp && mentionsDistance) {
+            narrativeMentionsCompDistance = true;
+        }
+    }
+
+    // Strip out distance, units (miles, mi), direction words/abbreviations to check if real comment text exists
+    const strippedComment = String(currentComment || '').toLowerCase()
+        .replace(/([0-9.]+|\b(miles|mile|mi|north|south|east|west|ne|nw|se|sw|n|s|e|w|approx|approximately)\b|[^a-z0-9])/g, '')
+        .trim();
+
+    const hasSpecificCompComment = Boolean(currentComment && strippedComment.length > 0);
+    const hasExplanatoryComment = Boolean(hasSpecificCompComment || narrativeMentionsCompDistance);
+
+    if (proximityValue > threshold) {
+        if (!hasExplanatoryComment) {
+            if (isCommentField) {
+                return {
+                    isError: true,
+                    skipBlankFilter: true,
+                    message: `An explanatory comment is required because Proximity to Subject (${proximityText}) exceeds ${mileWord} for ${article} ${displayLocation} location.`
+                };
+            }
+            return {
+                isError: true,
+                skipBlankFilter: true,
+                message: `Proximity to Subject (${proximityText}) is greater than ${mileWord} for ${article} ${displayLocation} location. An explanatory comment is required.`
+            };
+        }
+        if (isCommentField) {
+            return {
+                isMatch: true,
+                message: `Explanatory comment provided for comp exceeding distance guideline (${proximityText} > ${mileWord}).`
+            };
+        }
+        return {
+            isMatch: true,
+            message: `Proximity to Subject (${proximityText}) exceeds ${mileWord} for ${article} ${displayLocation} location, supported by explanatory comment.`
+        };
+    }
+
+    if (isCommentField) {
+        return currentComment
+            ? {
+                isMatch: true,
+                message: `Proximity to Subject (${proximityText}) is within the ${threshold}.0 mile guideline for ${article} ${displayLocation} location.`
+            }
+            : null;
+    }
+
+    return {
+        isMatch: true,
+        message: `Proximity to Subject (${proximityText}) is within the ${threshold}.0 mile guideline for ${article} ${displayLocation} location.`
+    };
+};
+
 export const checkProximityToSubject = (field, arg2, arg3, arg4, arg5) => {
     let { allData, saleName, textVal } = normalizeCheckArgs(field, arg2, arg3, arg4, arg5);
     if (!saleName && Array.isArray(arg4) && arg4.length > 0) saleName = arg4[0];
@@ -489,45 +616,6 @@ export const checkProximityToSubject = (field, arg2, arg3, arg4, arg5) => {
         return null;
     }
 
-    const match = proximityText.match(/\d*\.?\d+/);
-    const proximityValue = match ? parseFloat(match[0]) : NaN;
-    if (isNaN(proximityValue)) {
-        if (isCommentField && textVal && String(textVal).trim()) {
-            return { isMatch: true, message: 'Proximity comment is present.' };
-        }
-        return null;
-    }
-
-    const rawLocation = String(
-        allData?.NEIGHBORHOOD?.Location ||
-        allData?.Neighborhood?.Location ||
-        allData?.neighborhood?.location ||
-        allData?.Location ||
-        allData?.location ||
-        allData?.NEIGHBORHOOD?.['Location'] ||
-        ''
-    ).toLowerCase().trim();
-
-    let threshold = 3.0;
-    let displayLocation = 'Suburban';
-
-    if (rawLocation.includes('suburban')) {
-        threshold = 3.0;
-        displayLocation = 'Suburban';
-    } else if (rawLocation.includes('urban')) {
-        threshold = 1.0;
-        displayLocation = 'Urban';
-    } else if (rawLocation.includes('rural')) {
-        threshold = 5.0;
-        displayLocation = 'Rural';
-    } else {
-        threshold = 3.0;
-        displayLocation = 'Suburban';
-    }
-
-    const article = displayLocation === 'Urban' ? 'an' : 'a';
-    const mileWord = threshold === 1.0 ? '1.0 mile' : `${threshold}.0 miles`;
-
     const commentFromComp = String(
         compObj['Proximity to Subject comment'] ||
         compObj['Proximity to Subject Comment'] ||
@@ -539,93 +627,18 @@ export const checkProximityToSubject = (field, arg2, arg3, arg4, arg5) => {
         ''
     ).trim();
 
-    const commentaryFromNarrative = String(
-        allData?.['Summary of Sales Comparison Approach Commentary'] ||
-        allData?.['Summary of Sales Comparison Approach'] ||
-        allData?.['Sales Comparison Commentary'] ||
-        allData?.Subject?.['Summary of Sales Comparison Approach'] ||
-        allData?.SALES_GRID?.Subject?.['Summary of Sales Comparison Approach'] ||
-        ''
-    ).trim();
-
     const currentComment = isCommentField && textVal !== null && textVal !== undefined && String(textVal).trim() !== ''
         ? String(textVal).trim()
         : commentFromComp;
 
-    const compNumMatch = String(saleName).match(/\d+/);
-    const compNum = compNumMatch ? compNumMatch[0] : '';
-    let narrativeMentionsCompDistance = false;
-
-    if (commentaryFromNarrative && compNum) {
-        const normNarr = commentaryFromNarrative.toLowerCase();
-        const mentionsComp = normNarr.includes(`comp ${compNum}`) ||
-            normNarr.includes(`comp #${compNum}`) ||
-            normNarr.includes(`comparable ${compNum}`) ||
-            normNarr.includes(`comparable #${compNum}`) ||
-            normNarr.includes(`comparable sale ${compNum}`) ||
-            normNarr.includes(`comparable sale #${compNum}`);
-        const mentionsDistance = normNarr.includes('mile') ||
-            normNarr.includes('distance') ||
-            normNarr.includes('proximity') ||
-            normNarr.includes(proximityText.toLowerCase());
-        if (mentionsComp && mentionsDistance) {
-            narrativeMentionsCompDistance = true;
-        }
-    }
-
-    // Strip out distance, units (miles, mi), direction words/abbreviations to check if real comment text exists
-    const strippedComment = currentComment.toLowerCase()
-        .replace(/([0-9.]+|\b(miles|mile|mi|north|south|east|west|ne|nw|se|sw|n|s|e|w|approx|approximately)\b|[^a-z0-9])/g, '')
-        .trim();
-
-    const hasSpecificCompComment = Boolean(currentComment && strippedComment.length > 0);
-
-    const hasExplanatoryComment = Boolean(
-        hasSpecificCompComment || narrativeMentionsCompDistance
-    );
-
-    if (proximityValue > threshold) {
-        if (!hasExplanatoryComment) {
-            if (isProximityField) {
-                return {
-                    isError: true,
-                    skipBlankFilter: true,
-                    message: `Proximity to Subject (${proximityText}) is greater than ${mileWord} for ${article} ${displayLocation} location. An explanatory comment is required.`
-                };
-            }
-            return {
-                isError: true,
-                skipBlankFilter: true,
-                message: `An explanatory comment is required because Proximity to Subject (${proximityText}) exceeds ${mileWord} for ${article} ${displayLocation} location.`
-            };
-        }
-        if (isProximityField) {
-            return {
-                isMatch: true,
-                message: `Proximity to Subject (${proximityText}) exceeds ${mileWord} for ${article} ${displayLocation} location, supported by explanatory comment.`
-            };
-        }
-        return {
-            isMatch: true,
-            message: `Explanatory comment provided for comp exceeding distance guideline (${proximityText} > ${mileWord}).`
-        };
-    }
-
-    if (isProximityField) {
-        return {
-            isMatch: true,
-            message: `Proximity to Subject (${proximityText}) is within the ${threshold}.0 mile guideline for ${article} ${displayLocation} location.`
-        };
-    }
-
-    if (currentComment) {
-        return {
-            isMatch: true,
-            message: `Proximity to Subject (${proximityText}) is within the ${threshold}.0 mile guideline for ${article} ${displayLocation} location.`
-        };
-    }
-
-    return null;
+    return evaluateProximityGuideline({
+        proximityText,
+        allData,
+        compObj,
+        saleName,
+        currentComment,
+        isCommentField,
+    });
 };
 
 export const parseAreaToSqFt = (areaStr) => {

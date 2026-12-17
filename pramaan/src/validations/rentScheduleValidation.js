@@ -1,5 +1,6 @@
 import { parseDesignStyle } from './improvementsValidation';
 import { is1004And1007Form } from './form1004And1007Validation';
+import { evaluateProximityGuideline } from './salesComparisonValidation';
 
 export const isLeaseTermKeyword = (str) => {
     if (!str || typeof str !== 'string') return false;
@@ -310,7 +311,9 @@ export const checkRentProximityToSubject = (field, text, allData, path, saleName
     }
 
     const normField = String(field || '').trim().toLowerCase();
-    if (normField !== 'proximity to subject') return null;
+    const isProximityField = normField === 'proximity to subject';
+    const isCommentField = normField === 'proximity to subject comment' || normField === 'proximity comment';
+    if (!isProximityField && !isCommentField) return null;
 
     if (!actualSaleName || String(actualSaleName).trim().toLowerCase() === 'subject') {
         return null;
@@ -331,23 +334,43 @@ export const checkRentProximityToSubject = (field, text, allData, path, saleName
 
     if (!isRentComp) return null;
 
-    let proximityText = (actualText !== null && actualText !== undefined) ? String(actualText).trim() : '';
-
-    if (!proximityText && actualAllData && typeof actualAllData === 'object') {
-        const compData = actualAllData[actualSaleName] ||
+    const compData = (actualAllData && typeof actualAllData === 'object')
+        ? (
+            actualAllData[actualSaleName] ||
             actualAllData['Comparable Rental Data']?.[actualSaleName] ||
             actualAllData.clean_data?.['Comparable Rental Data']?.[actualSaleName] ||
+            actualAllData['Comparable Rent Schedule']?.[actualSaleName] ||
+            actualAllData.clean_data?.['Comparable Rent Schedule']?.[actualSaleName] ||
             actualAllData['Single Family Rent Schedule']?.[actualSaleName] ||
+            actualAllData.clean_data?.['Single Family Rent Schedule']?.[actualSaleName] ||
             actualAllData.RENTAL_GRID?.[actualSaleName] ||
-            {};
+            {}
+        )
+        : {};
+
+    let proximityText = isProximityField && actualText !== null && actualText !== undefined
+        ? String(actualText).trim()
+        : '';
+
+    if (!proximityText) {
         proximityText = String(compData['Proximity to Subject'] || compData['Proximity'] || '').trim();
     }
 
-    if (!proximityText) return null;
+    if (!proximityText) {
+        if (isCommentField && actualText && String(actualText).trim()) {
+            return { isMatch: true, message: 'Proximity comment is present.' };
+        }
+        return null;
+    }
 
     const match = proximityText.match(/\d*\.?\d+/);
     const proximityValue = match ? parseFloat(match[0]) : NaN;
-    if (isNaN(proximityValue)) return null;
+    if (isNaN(proximityValue)) {
+        if (isCommentField && actualText && String(actualText).trim()) {
+            return { isMatch: true, message: 'Proximity comment is present.' };
+        }
+        return null;
+    }
 
     if (proximityValue > 10) {
         return {
@@ -357,10 +380,40 @@ export const checkRentProximityToSubject = (field, text, allData, path, saleName
         };
     }
 
-    return {
-        isMatch: true,
-        message: `Valid: The miles of rental is not more than 10 miles (${proximityText}).`
-    };
+    const commentFromComp = String(
+        compData['Proximity to Subject comment'] ||
+        compData['Proximity to Subject Comment'] ||
+        compData['Proximity Comment'] ||
+        compData['comment'] ||
+        ''
+    ).trim();
+
+    const currentComment = isCommentField && actualText !== null && actualText !== undefined && String(actualText).trim() !== ''
+        ? String(actualText).trim()
+        : commentFromComp;
+
+    return evaluateProximityGuideline({
+        proximityText,
+        allData: actualAllData,
+        compObj: compData,
+        saleName: actualSaleName,
+        currentComment,
+        isCommentField,
+        extraNarratives: [
+            actualAllData?.['Rental Data Analysis Comment'],
+            actualAllData?.['Comments on Rent Schedule'],
+            actualAllData?.['Comments on Comparable Rent Schedule'],
+            actualAllData?.['Comparable Rent Schedule Comments'],
+            actualAllData?.['Analysis of rental data and support for estimated market rents for the individual subject units reported below (including the adequacy of the comparables, rental concessions, etc.)'],
+            actualAllData?.RENT_RECONCILIATION?.['Comments'],
+            actualAllData?.['Rent Reconciliation']?.['Comments'],
+            actualAllData?.['Single Family Rent Schedule']?.['Comments'],
+        ],
+        compPrefixes: [
+            'comp', 'comparable', 'comparable no.', 'comparable no',
+            'rental', 'rental comp', 'comparable rental', 'rent comp', 'rent'
+        ],
+    });
 };
 
 export const isNA = (val) => {

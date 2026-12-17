@@ -5398,9 +5398,7 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
                 if first or last:
                     lender_client_name = f"{first} {last}".strip()
 
-    # Priority 3: Fallback to lender_name if no separate ordering client/AMC exists
-    if not lender_client_name:
-        lender_client_name = lender_name
+    # Keep lender_client_name strictly from XML client/AMC name elements (do not fall back to lender_name / Company Name)
 
     # Property info
     prop_addr = ""
@@ -7867,8 +7865,8 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
             cand_l = re.split(r"\s+[-:]+", cand_l)[0].strip(" -:;,")
             if cand_l and not re.match(r"^(?:see\s+(?:addendum|attached)|n/?a|none)\b", cand_l, re.I):
                 lender_name = cand_l
-                if not lender_client_name or re.match(r"^(?:see\s+(?:addendum|attached|text|addenda)|refer\s+to|n/?a|none|undefined|null)\b", lender_client_name.strip(), re.I):
-                    lender_client_name = lender_name
+    if lender_client_name and re.match(r"^(?:see\s+(?:addendum|attached|text|addenda)|refer\s+to|n/?a|none|undefined|null)\b", lender_client_name.strip(), re.I):
+        lender_client_name = ""
 
 
     # Narrative sources kept separate so line-wrapping inside a paragraph is healed
@@ -9771,7 +9769,7 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         "LENDER/CLIENT Name": lender_client_name,
         "Lender/Client Name": lender_client_name,
         "Lender/Client": lender_name,
-        "Client Name": lender_client_name,
+        "Client Name": lender_client_name or lender_name,
         "Lender Name": lender_name,
         "Lender/Client Company Name": lender_name,
         "Lender/Client Company Address": lender_address,

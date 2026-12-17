@@ -322,35 +322,70 @@ export const checkSubjectLenderNameVsHtml = (field, text, allData) => {
 export const checkLenderClientHtmlConsistency = checkSubjectLenderNameVsHtml;
 export const checkClientLenderOnReportHtmlConsistency = checkSubjectLenderNameVsHtml;
 
+const BORROWER_ENTITY_SUFFIXES = new Set([
+    'llc', 'inc', 'corp', 'corporation', 'ltd', 'limited', 'lp', 'llp',
+    'pllc', 'pc', 'pa', 'co', 'company', 'trust', 'estate', 'holdings'
+]);
+
+const normalizeBorrowerTokens = (name) =>
+    String(name || '')
+        .toLowerCase()
+        .replace(/\bl\s*\.\s*l\s*\.\s*c\.?\b/g, 'llc')
+        .replace(/\bp\s*\.\s*l\s*\.\s*l\s*\.\s*c\.?\b/g, 'pllc')
+        .replace(/\bl\s*\.\s*l\s*\.\s*p\.?\b/g, 'llp')
+        .replace(/\bl\s*\.\s*p\.?\b/g, 'lp')
+        .replace(/\bp\s*\.\s*c\.?\b/g, 'pc')
+        .replace(/\bp\s*\.\s*a\.?\b/g, 'pa')
+        .replace(/&/g, ' and ')
+        .split(/[^a-z0-9]+/)
+        .filter(Boolean);
+
 export const checkBorrowerNameVsHtml = (field, text, allData) => {
-    if (!allData || !allData.comparisonData || !allData.comparisonData['Borrower (and Co-Borrower)']) {
+    const isHtmlSide = field === 'Borrower (and Co-Borrower)';
+    const htmlBorrower = String(
+        isHtmlSide ? text : (allData?.comparisonData?.['Borrower (and Co-Borrower)'] || '')
+    ).trim();
+    const reportBorrower = String(
+        isHtmlSide
+            ? (allData?.Subject?.['Borrower'] || allData?.SUBJECT?.['Borrower'] || allData?.['Borrower'] || '')
+            : text
+    ).trim();
+
+    if (!htmlBorrower || htmlBorrower === 'N/A' || !reportBorrower) {
         return null;
     }
 
-    const htmlBorrower = allData.comparisonData['Borrower (and Co-Borrower)'];
-    const pdfBorrower = text;
+    const htmlTokens = normalizeBorrowerTokens(htmlBorrower);
+    const reportTokens = normalizeBorrowerTokens(reportBorrower);
+    const htmlWords = new Set(htmlTokens);
+    const reportWords = new Set(reportTokens);
 
-    if (!htmlBorrower || htmlBorrower === 'N/A' || !pdfBorrower) {
-        return null;
-    }
+    const missingInHtml = reportTokens.filter(word => !htmlWords.has(word));
+    const missingEntitiesInReport = htmlTokens.filter(
+        word => BORROWER_ENTITY_SUFFIXES.has(word) && !reportWords.has(word)
+    );
 
-    const getWords = (name) =>
-        new Set(
-            String(name || '')
-                .toLowerCase()
-                .split(/[^a-z0-9]+/)
-                .filter(Boolean)
-        );
+    // Strip trailing ", LLC" / ", Inc." punctuation before checking for multi-borrower delimiters
+    const htmlWithoutTrailingEntityComma = htmlBorrower.replace(
+        /,\s*(?:l\.?l\.?c\.?|inc\.?|corp\.?|ltd\.?|l\.?p\.?|l\.?l\.?p\.?|p\.?l\.?l\.?c\.?|p\.?c\.?|p\.?a\.?)\s*$/i,
+        ''
+    );
+    const hasCoBorrowerDelimiter = /(?:\s&\s|\band\b|\/|;|,)/i.test(htmlWithoutTrailingEntityComma);
+    const missingMainTokensInReport = hasCoBorrowerDelimiter
+        ? []
+        : htmlTokens.filter(word => (word.length > 1 || /^\d+$/.test(word)) && !reportWords.has(word));
 
-    const htmlWords = getWords(htmlBorrower);
-    const pdfWords = Array.from(getWords(pdfBorrower));
-
-    const isMismatch = !pdfWords.every(word => htmlWords.has(word));
-
-    if (isMismatch) {
+    if (missingInHtml.length > 0 || missingEntitiesInReport.length > 0 || missingMainTokensInReport.length > 0) {
+        if (missingEntitiesInReport.length > 0) {
+            const missingStr = Array.from(new Set(missingEntitiesInReport)).map(s => s.toUpperCase()).join(', ');
+            return {
+                isError: true,
+                message: `Borrower mismatch: '${missingStr}' missing in Report. HTML: '${htmlBorrower}', Report: '${reportBorrower}'.`
+            };
+        }
         return {
             isError: true,
-            message: `Borrower mismatch. HTML: '${htmlBorrower}', PDF: '${pdfBorrower}'.`
+            message: `Borrower mismatch. HTML: '${htmlBorrower}', Report: '${reportBorrower}'.`
         };
     }
 

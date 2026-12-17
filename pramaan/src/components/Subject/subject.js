@@ -517,6 +517,11 @@ function Subject({ defaultFormType }) {
         appraiserLenderValidation.checkUnpaidLender
       ],
       'LENDER/CLIENT Name': [
+        appraiserLenderValidation.checkLenderClientFastappName,
+        appraiserLenderValidation.checkUnpaidLender
+      ],
+      'Lender/Client Name': [
+        appraiserLenderValidation.checkLenderClientFastappName,
         appraiserLenderValidation.checkUnpaidLender
       ],
       'Client Name': [
@@ -884,7 +889,7 @@ function Subject({ defaultFormType }) {
       'Baths': [salesComparisonValidation.checkBathsAdjustment], 'Baths Adjustment': [salesComparisonValidation.checkBathsAdjustment],
       'Quality of Construction': [salesComparisonValidation.checkQualityOfConstructionAdjustment], 'Quality of Construction Adjustment': [salesComparisonValidation.checkQualityOfConstructionAdjustment],
       'Proximity to Subject': [rentScheduleValidation.checkRentProximityToSubject, salesComparisonValidation.checkProximityToSubject],
-      'Proximity to Subject comment': [salesComparisonValidation.checkProximityToSubject],
+      'Proximity to Subject comment': [rentScheduleValidation.checkRentProximityToSubject, salesComparisonValidation.checkProximityToSubject],
       'Site': [salesComparisonValidation.checkSiteAdjustment, version1Validation.checkSiteSizesConsistency], 'Site Adjustment': [salesComparisonValidation.checkSiteAdjustment],
       'Gross Living Area': [salesComparisonValidation.checkGrossLivingAreaAdjustment], 'Gross Living Area Adjustment': [salesComparisonValidation.checkGrossLivingAreaAdjustment],
       'Design (Style) Adjustment': [salesComparisonValidation.checkDesignStyleAdjustment],
@@ -1449,6 +1454,7 @@ function Subject({ defaultFormType }) {
     'Location': [form1025Validation.check1025SameCompDetailsMatch],
     'Actual Age': [form1025Validation.check1025SameCompDetailsMatch],
     'Proximity to Subject': [rentScheduleValidation.checkRentProximityToSubject],
+    'Proximity to Subject comment': [rentScheduleValidation.checkRentProximityToSubject],
     'Date Lease Begins': [rentScheduleValidation.checkLeaseDates],
     'Date Lease Expires': [rentScheduleValidation.checkLeaseDates],
     'Monthly Rental': [rentScheduleValidation.checkSubjectMonthlyRental],

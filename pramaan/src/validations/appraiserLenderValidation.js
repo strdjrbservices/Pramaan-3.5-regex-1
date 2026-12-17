@@ -1,5 +1,5 @@
 import { findUnpaidLenderMatch } from '../utils/unpaidLenders';
-import { areLenderNamesMatching, checkSubjectLenderNameVsHtml, checkLenderAddressHtmlConsistency, checkPropertyAddressHtmlConsistency as checkPropertyAddressHtmlConsistencyImpl, checkAppraiserVendorNameConsistency as checkAppraiserVendorNameConsistencyImpl } from './htmldatavaliadtion';
+import { areLenderNamesMatching, checkSubjectLenderNameVsHtml, checkLenderAddressHtmlConsistency, checkBorrowerNameVsHtml, checkPropertyAddressHtmlConsistency as checkPropertyAddressHtmlConsistencyImpl, checkAppraiserVendorNameConsistency as checkAppraiserVendorNameConsistencyImpl } from './htmldatavaliadtion';
 
 const checkNotBlank = (field, text, fieldName) => {
     if (field === fieldName) {
@@ -53,53 +53,10 @@ export const checkClientAddressHtmlConsistency = (field, text, allData) => {
 };
 
 export const checkBorrowerHtmlConsistency = (field, text, allData) => {
-    const normalize = (str) =>
-        String(str || '')
-            .toLowerCase()
-            .replace(/&/g, 'and')
-            .replace(/[^a-z0-9]/g, '')
-            .trim();
-
-    if (field === 'Borrower') {
-        if (!allData.comparisonData || !allData.comparisonData['Borrower (and Co-Borrower)'] || allData.comparisonData['Borrower (and Co-Borrower)'] === 'N/A') {
-            return null;
-        }
-
-        const reportBorrower = String(text || '').trim();
-        const htmlBorrower = String(allData.comparisonData['Borrower (and Co-Borrower)'] || '').trim();
-
-        if (!htmlBorrower || !reportBorrower) {
-            return null;
-        }
-
-        const normHtml = normalize(htmlBorrower);
-        const normReport = normalize(reportBorrower);
-
-        if (!normHtml.includes(normReport) && !normReport.includes(normHtml)) {
-            return {
-                isError: true,
-                message: `Borrower mismatch. HTML: '${htmlBorrower}', Report: '${reportBorrower}'.`
-            };
-        }
-        return { isMatch: true };
-    } else if (field === 'Borrower (and Co-Borrower)') {
-        const htmlBorrower = String(text || '').trim();
-        const reportBorrower = String(allData?.Subject?.['Borrower'] || '').trim();
-
-        if (!htmlBorrower || !reportBorrower || htmlBorrower === 'N/A') return null;
-
-        const normHtml = normalize(htmlBorrower);
-        const normReport = normalize(reportBorrower);
-
-        if (!normHtml.includes(normReport) && !normReport.includes(normHtml)) {
-            return {
-                isError: true,
-                message: `Borrower mismatch. HTML: '${htmlBorrower}', Report: '${reportBorrower}'.`
-            };
-        }
-        return { isMatch: true };
+    if (field !== 'Borrower' && field !== 'Borrower (and Co-Borrower)') {
+        return null;
     }
-    return null;
+    return checkBorrowerNameVsHtml(field, text, allData);
 };
 
 export const checkPropertyAddressHtmlConsistency = (field, text, allData, fieldPath) => {
@@ -499,6 +456,40 @@ export const checkAppraiserInspection = (field, text, allData) => {
         }
     }
     return null;
+};
+
+const ALLOWED_FASTAPP_LENDER_CLIENT_NAMES = new Set([
+    'fastapp appraisal management company',
+    'fastapp appraisal',
+    'fastapp company',
+    'fastapp management company',
+]);
+
+export const checkLenderClientFastappName = (field, text) => {
+    const fLower = String(field || '').trim().toLowerCase();
+    if (fLower !== 'lender/client name') return null;
+
+    const raw = String(text || '').trim();
+    const norm = raw
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    if (!raw || !ALLOWED_FASTAPP_LENDER_CLIENT_NAMES.has(norm)) {
+        return {
+            isError: true,
+            skipBlankFilter: true,
+            message: raw
+                ? `Invalid LENDER/CLIENT Name ('${raw}'). Must be one of: Fastapp Appraisal Management Company, Fastapp Appraisal, Fastapp Company, Fastapp Management Company.`
+                : `LENDER/CLIENT Name is not present. Must be one of: Fastapp Appraisal Management Company, Fastapp Appraisal, Fastapp Company, Fastapp Management Company.`
+        };
+    }
+
+    return {
+        isMatch: true,
+        message: `Valid LENDER/CLIENT Name ('${raw}').`
+    };
 };
 
 export const checkUnpaidLender = (field, text, data) => {
