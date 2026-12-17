@@ -3487,17 +3487,44 @@ def evaluate_client_requirements(pdf_path: str, extracted_data: Optional[Dict[st
     elif "NATIONAL LOAN" in lender_upper or "EASY STREET" in lender_upper:
         has_prior_services = False
         ps_page = None
-        ps_pattern = re.compile(r'(?:\[X\]|\[x\]|X\s*)?(?:I\s+have|I\s+did|appraiser\s+(?:has|did)|have|did)\s+(?:[A-Za-z]+\s+)?(?:performed|perform)\s+services\b.*?\b(?:three|3)[-\s]*years?\b', re.I)
-        for p in pages_text:
-            txt = str(p.get("text", "") or "")
-            m = ps_pattern.search(txt)
-            if m:
-                matched = m.group(0)
-                before_services = matched[:matched.lower().find("service")]
-                if not re.search(r"\b(?:not|no|never|neither)\b", before_services, re.I):
-                    has_prior_services = True
-                    ps_page = p.get("page_no")
-                    break
+        prior_svc_extracted = str(
+            _get_field_val(data, "Subject", "Prior Service Comment") or
+            _get_field_val(data, "Subject", "Prior service comment") or
+            data.get("Prior Service Comment") or
+            data.get("Prior service comment") or
+            ""
+        ).strip()
+        prior_svc_low = prior_svc_extracted.lower()
+        explicit_no_prior = bool(
+            prior_svc_low and
+            re.search(r"\b(?:not\s+performed\s+(?:any\s+)?services|performed\s+no\s+services|no\s+prior\s+services)\b", prior_svc_low) and
+            not re.search(r"\bhave\s+performed\s+services\b", prior_svc_low)
+        )
+        explicit_yes_prior = bool(
+            prior_svc_low and
+            re.search(r"\b(?:have|did)\s+performed?\s+services\b", prior_svc_low) and
+            not re.search(r"\b(?:not|no|never)\b", prior_svc_low[:prior_svc_low.find("service") + 1])
+        )
+
+        if explicit_yes_prior:
+            has_prior_services = True
+            ps_page = 14
+        elif not explicit_no_prior:
+            ps_pattern = re.compile(r'(?:\[X\]|\[x\]|X\s*)?(?:I\s+have|I\s+did|appraiser\s+(?:has|did)|have|did)\s+(?:[A-Za-z]+\s+)?(?:performed|perform)\s+services\b.*?\b(?:three|3)[-\s]*years?\b', re.I)
+            for p in pages_text:
+                txt = str(p.get("text", "") or "")
+                m = ps_pattern.search(txt)
+                if m:
+                    matched = m.group(0)
+                    before_services = matched[:matched.lower().find("service")]
+                    if not re.search(r"\b(?:not|no|never|neither)\b", before_services, re.I):
+                        # Ignore unchecked boilerplate USPAP option when both NOT and HAVE options appear without explicit [X]
+                        both_options_present = bool(re.search(r"\bhave\s+not\s+performed\s+services\b", txt, re.I))
+                        has_explicit_mark = bool(re.search(r"(?:\[[xX8]\]|[☒☑✓]|^X\s)", matched.strip(), re.I))
+                        if not both_options_present or has_explicit_mark:
+                            has_prior_services = True
+                            ps_page = p.get("page_no")
+                            break
 
         if has_prior_services:
             pg_txt = f" (Page {ps_page})" if ps_page else ""
@@ -3514,18 +3541,39 @@ def evaluate_client_requirements(pdf_path: str, extracted_data: Optional[Dict[st
             })
 
         # 2. Supervisory Section Inspection
-        sup_name = str(
-            _get_field_val(data, "CERTIFICATION", "Supervisory Signature") or 
-            _get_field_val(data, "CERTIFICATION", "Supervisory Name") or 
-            _get_field_val(data, "Appraiser", "Supervisory Appraiser") or 
-            _get_field_val(data, "Appraiser", "Supervisory Name") or
-            ""
-        ).strip()
-        sup_page, _ = _find_keyword_in_pages(pages_text, [
-            r"SUPERVISORY\s+APPRAISER\s*(?:CERTIFICATION)?.*?SUPERVISORY\s+APPRAISER\s*[:\s]*([^\n\r]+)",
-            r"SUPERVISORY\s+APPRAISER['’]S\s+CERTIFICATION",
-            r"\bSupervisory\s+Appraiser\s*[:\-]\s*([A-Za-z\s.,]+)"
-        ])
+        _non_signer_tokens = {
+            "signature", "name", "company", "company name", "company address",
+            "telephone number", "email address", "date of signature",
+            "state certification #", "or state license #", "only if required",
+            "only if applicable", "none", "n/a", "na"
+        }
+        sup_name = ""
+        for cand_sup in (
+            _get_field_val(data, "CERTIFICATION", "Supervisory Signature"),
+            _get_field_val(data, "CERTIFICATION", "Supervisory Name"),
+            _get_field_val(data, "CERTIFICATION", "Supervisory Date of Signature"),
+            _get_field_val(data, "CERTIFICATION", "Supervisory State Certification #"),
+            _get_field_val(data, "CERTIFICATION", "Supervisory or State License #"),
+            _get_field_val(data, "Appraiser", "Supervisory Appraiser"),
+            _get_field_val(data, "Appraiser", "Supervisory Name"),
+        ):
+            s_cand = str(cand_sup or "").strip()
+            if s_cand and s_cand.lower() not in _non_signer_tokens:
+                sup_name = s_cand
+                break
+
+        sup_page = None
+        if not sup_name:
+            m_sup = re.search(
+                r"\bSupervisory\s+Appraiser\s*(?:\(only\s+if\s+(?:required|applicable)\))?\s*(?:Signature|Name)\s*[:\-]\s*([^\n\r]{2,60})",
+                full_text,
+                re.I,
+            )
+            if m_sup:
+                cand_line = m_sup.group(1).strip()
+                if cand_line and cand_line.lower() not in _non_signer_tokens and not re.match(r"^(?:company|date|state|or\s+state|supervisory)\b", cand_line, re.I):
+                    sup_name = cand_line
+                    sup_page = 6
 
         did_inspect_both = False
         inspect_val = str(_get_field_val(data, "CERTIFICATION", "Did inspect interior and exterior of subject property") or _get_field_val(data, "Supervisory Appraiser", "Did inspect interior and exterior") or "").lower()
@@ -3539,7 +3587,7 @@ def evaluate_client_requirements(pdf_path: str, extracted_data: Optional[Dict[st
             if m_both:
                 did_inspect_both = True
 
-        has_sup_signature = bool(sup_name) or bool(sup_page) or bool(re.search(r"SUPERVISORY\s+APPRAISER\s*\(?ONLY\s+IF\s+APPLICABLE\)?\s*[:\-]?\s*([A-Za-z\s.,]+)", full_text, re.I))
+        has_sup_signature = bool(sup_name) or bool(sup_page)
 
         if has_sup_signature:
             if did_inspect_both:

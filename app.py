@@ -147,7 +147,7 @@ def _bootstrap_once():
 # Setup FastAPI App for Static Assets and React SPA
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 
@@ -173,15 +173,24 @@ if MEDIA_DIR.exists():
 async def status():
     return {"status": "running", "service": "Pramaan Full-Stack"}
 
+_NO_CACHE_HEADERS = {
+    "Cache-Control": "no-cache, no-store, must-revalidate",
+    "Pragma": "no-cache",
+    "Expires": "0",
+}
+
 # 3. Catch-all router for React SPA
 @fastapi_app.get("/{full_path:path}")
 async def serve_frontend(full_path: str):
+    if full_path.startswith("static/"):
+        return JSONResponse(status_code=404, content={"detail": "Static asset not found"})
     target = BUILD_DIR / full_path
     if full_path and target.is_file():
-        return FileResponse(str(target))
+        headers = _NO_CACHE_HEADERS if target.name in ("index.html", "asset-manifest.json") else None
+        return FileResponse(str(target), headers=headers)
     index_file = BUILD_DIR / "index.html"
     if index_file.exists():
-        return FileResponse(str(index_file))
+        return FileResponse(str(index_file), headers=_NO_CACHE_HEADERS)
     return {"message": "Pramaan frontend build not found."}
 
 # Master ASGI Dispatcher: routes /api, /admin, and /token directly to Django ASGI

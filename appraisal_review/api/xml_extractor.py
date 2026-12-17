@@ -606,24 +606,25 @@ def _extract_other_land_use_comment(
     pct_str = re.sub(r'[^0-9]', '', other_percent or '')
 
     specific_patterns = [
-        re.compile(r'(?:["\']?other["\']?\s+land\s+uses?\s*[:\-]\s*[\r\n]+[^\r\n]*?\bincludes?\s+)([^\.\n;\r]+)', re.IGNORECASE),
-        re.compile(r'(?:\bthe\s+["\']?other["\']?\s+land\s+uses?\b[^\.\n;\r]*?\b(?:is|are|includes?|consists\s+of)\s+)([^\.\n;\r]+)', re.IGNORECASE),
-        re.compile(r'(?:\b(?:\d{1,2}%|\d{1,2}\s*percent)\s*other\b[^\.\n;\r]*?(?:is\s+|are\s+|includes?\s+|consists\s+of\s+|[:\-])\s*)([^\.\n;\r]+)', re.IGNORECASE),
-        re.compile(r'(?:(?:\b["\']?other["\']?\s*(?:present\s+)?land\s*uses?\b|present\s+land\s+use\s+(?:for\s+)?other\b)[^\.\n;\r]*?(?:is\s+|are\s+|includes?\s+|consists\s+of\s+|[:\-])\s*)([^\.\n;\r]+)', re.IGNORECASE),
-        re.compile(r'(?:\bother\s+(?:land\s+uses?\s*)?(?:is|are|includes?|consists\s+of|[:\-])\s*)([^\.\n;\r]+)', re.IGNORECASE),
-        re.compile(r'(?:\bother\s*[:\-]\s*)([^\.\n;\r]+)', re.IGNORECASE),
+        re.compile(r'(?:["\']?other["\']?\s+land\s+uses?\s*[:\-]\s*[^\r\n]*?\bincludes?\s+)([^\.;\r\n]+)', re.IGNORECASE),
+        re.compile(r'(?:\bthe\s+["\']?other["\']?\s+land\s+uses?\b[^\.;\r\n]*?\b(?:is|are|includes?|consists\s+of)\s+)([^\.;\r\n]+)', re.IGNORECASE),
+        re.compile(r'(?:\b(?:\d{1,2}%|\d{1,2}\s*percent)\s*other\b[^\.;\r\n]*?(?:is\s+|are\s+|includes?\s+|consists\s+of\s+|[:\-])\s*)([^\.;\r\n]+)', re.IGNORECASE),
+        re.compile(r'(?:(?:\b["\']?other["\']?\s*(?:present\s+)?land\s*uses?\b|present\s+land\s+use\s+(?:for\s+)?other\b)[^\.;\r\n]*?(?:is\s+|are\s+|includes?\s+|consists\s+of\s+|[:\-])\s*)([^\.;\r\n]+)', re.IGNORECASE),
+        re.compile(r'(?:\bother\s+(?:land\s+uses?\s*)?(?:is|are|includes?|consists\s+of|[:\-])\s*)([^\.;\r\n]+)', re.IGNORECASE),
+        re.compile(r'(?:\bother\s*[:\-]\s*)([^\.;\r\n]+)', re.IGNORECASE),
     ]
 
     for t in search_texts:
         if not t:
             continue
+        t_unfolded = re.sub(r'(?<!\n)\r?\n(?!\n)', ' ', t)
         for pat in specific_patterns:
-            for m in pat.finditer(t):
+            for m in pat.finditer(t_unfolded):
                 candidate = m.group(1).strip()
                 clean_cand = re.sub(r'^(?:is\s+|are\s+|includes\s+|consists\s+of\s+|[:\-\s]+)+', '', candidate, flags=re.IGNORECASE)
                 clean_cand = clean_cand.strip(" \t\r\n.,;:\"'-")
                 
-                if not clean_cand or len(clean_cand) < 2 or len(clean_cand) > 150:
+                if not clean_cand or len(clean_cand) < 2 or len(clean_cand) > 250:
                     continue
                 cand_lower = clean_cand.lower()
                 if cand_lower in ["other", "see addendum", "see attached", "see addenda", "n/a", "none", "see narrative", "see comments", "unknown"]:
@@ -8003,6 +8004,37 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
     if exposure_comment:
         exposure_comment = " ".join(exposure_comment.split()).strip()
 
+    def _detect_checked_uspap_box(page_obj, words_list, box_a, box_b) -> Optional[str]:
+        """Return 'A' or 'B' based on text X markers or vector checkbox strokes."""
+        for w in words_list:
+            w_text = w[4].strip().upper()
+            if w_text in ["X", "[X]", "8", "[8]", "☒", "☑", "✓"] and w[0] < 130:
+                if box_a and abs(w[1] - box_a[1]) < 30:
+                    return "A"
+                if box_b and abs(w[1] - box_b[1]) < 30:
+                    return "B"
+        try:
+            drawings = page_obj.get_drawings() or []
+            def _score(bbox):
+                if not bbox:
+                    return 0
+                hits = 0
+                for dr in drawings:
+                    r = dr.get("rect")
+                    if not r or r.x0 > 130 or r.width > 35 or r.height > 35:
+                        continue
+                    if (bbox[1] - 8.0) <= r.y0 <= (bbox[1] + 22.0):
+                        hits += max(1, len(dr.get("items", [])))
+                return hits
+            sa, sb = _score(box_a), _score(box_b)
+            if sa > sb and sa >= 2:
+                return "A"
+            if sb > sa and sb >= 2:
+                return "B"
+        except Exception:
+            pass
+        return None
+
     # Prior service comment (compulsory field - checks USPAP Addendum checkboxes first)
     prior_service_comment = ""
     if pdf_doc is not None:
@@ -8022,15 +8054,11 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
                             opt_have_bbox = b[:4]
 
                     if opt_no_bbox or opt_have_bbox:
-                        for w in words:
-                            w_text = w[4].strip().upper()
-                            if w_text in ["X", "[X]", "8", "[8]", "☒", "☑", "✓"] and w[0] < 50:
-                                if opt_no_bbox and abs(w[1] - opt_no_bbox[1]) < 30:
-                                    prior_service_comment = "I have NOT performed services, as an appraiser or in any other capacity, regarding the property that is the subject of this report within the three-year period immediately preceding acceptance of this assignment."
-                                    break
-                                elif opt_have_bbox and abs(w[1] - opt_have_bbox[1]) < 30:
-                                    prior_service_comment = "I HAVE performed services, as an appraiser or in another capacity, regarding the property that is the subject of this report within the three-year period immediately preceding acceptance of this assignment."
-                                    break
+                        picked = _detect_checked_uspap_box(page, words, opt_no_bbox, opt_have_bbox)
+                        if picked == "A":
+                            prior_service_comment = "I have NOT performed services, as an appraiser or in any other capacity, regarding the property that is the subject of this report within the three-year period immediately preceding acceptance of this assignment."
+                        elif picked == "B":
+                            prior_service_comment = "I HAVE performed services, as an appraiser or in another capacity, regarding the property that is the subject of this report within the three-year period immediately preceding acceptance of this assignment."
                     if prior_service_comment:
                         break
         except Exception:
@@ -8038,17 +8066,17 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
 
     if not prior_service_comment:
         prior_patterns = [
-            re.compile(r'([^.?!;]*\b(?:performed\s+no\s+services|have\s+not\s+performed\s+(?:any\s+)?services|no\s+prior\s+services\s+performed|performed\s+any\s+prior\s+services)\b[^.?!;]*(?:[.?!]|$))', re.IGNORECASE),
+            re.compile(r'([^.?!;:]*\b(?:performed\s+no\s+services|have\s+not\s+performed\s+(?:any\s+)?services|no\s+prior\s+services\s+performed|performed\s+any\s+prior\s+services)\b[^.?!;]*(?:[.?!]|$))', re.IGNORECASE),
             re.compile(r'([^.?!;]*\b(?:prior\s+services?)\s*[:\-]\s*[^.?!;]+(?:[.?!]|$))', re.IGNORECASE),
-            re.compile(r'([^.?!;]*\bwithin\s+the\s+(?:three|3)\s*(?:-| )year\s*period\s*immediately\s*preceding[^.?!;]*(?:[.?!]|$))', re.IGNORECASE),
-            re.compile(r'([^.?!;]*\b(?:have|has)\s+(?:not\s+)?appraised\s+(?:or\s+provided\s+services\s+for\s+)?the\s+subject\s+property\s+within\b[^.?!;]*(?:[.?!]|$))', re.IGNORECASE),
-            re.compile(r'([^.?!;]*\b(?:not\s+appraised\s+the\s+subject\s+property\s+or\s+performed\s+any\s+prior\s+services)\b[^.?!;]*(?:[.?!]|$))', re.IGNORECASE),
+            re.compile(r'([^.?!;:]*\bwithin\s+the\s+(?:three|3)\s*(?:-| )year\s*period\s*immediately\s*preceding[^.?!;]*(?:[.?!]|$))', re.IGNORECASE),
+            re.compile(r'([^.?!;:]*\b(?:have|has)\s+(?:not\s+)?appraised\s+(?:or\s+provided\s+services\s+for\s+)?the\s+subject\s+property\s+within\b[^.?!;]*(?:[.?!]|$))', re.IGNORECASE),
+            re.compile(r'([^.?!;:]*\b(?:not\s+appraised\s+the\s+subject\s+property\s+or\s+performed\s+any\s+prior\s+services)\b[^.?!;]*(?:[.?!]|$))', re.IGNORECASE),
         ]
         for pat in prior_patterns:
             for norm_p in _iter_normalized_paragraphs(narrative_sources):
                 m = pat.search(norm_p)
                 if m:
-                    cand_ps = " ".join(m.group(0).split()).strip(" \t\r\n-•*")
+                    cand_ps = " ".join(m.group(0).split()).strip(" \t\r\n-•*:")
                     if len(cand_ps) > 10 and "those services are described in the comments below" not in cand_ps.lower():
                         prior_service_comment = cand_ps
                         break
@@ -8079,15 +8107,11 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
                         elif "standards rule 2-2(b)" in bt or "restricted appraisal report" in bt:
                             rep_restr_bbox = b[:4]
                     if rep_appr_bbox or rep_restr_bbox:
-                        for w in words:
-                            wt = w[4].strip().upper()
-                            if wt in ["X", "[X]", "8", "[8]", "☒", "☑", "✓"] and w[0] < 50:
-                                if rep_appr_bbox and abs(w[1] - rep_appr_bbox[1]) < 30:
-                                    uspap_reporting_option = "Appraisal Report (USPAP Standards Rule 2-2(a))"
-                                    break
-                                elif rep_restr_bbox and abs(w[1] - rep_restr_bbox[1]) < 30:
-                                    uspap_reporting_option = "Restricted Appraisal Report (USPAP Standards Rule 2-2(b))"
-                                    break
+                        picked_opt = _detect_checked_uspap_box(page, words, rep_appr_bbox, rep_restr_bbox)
+                        if picked_opt == "A":
+                            uspap_reporting_option = "Appraisal Report (USPAP Standards Rule 2-2(a))"
+                        elif picked_opt == "B":
+                            uspap_reporting_option = "Restricted Appraisal Report (USPAP Standards Rule 2-2(b))"
 
                     # Extract comments from USPAP page if present
                     comments_start_y = None
