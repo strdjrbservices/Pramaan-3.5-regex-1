@@ -4698,7 +4698,7 @@ def extract_photos_from_xml(
                  if other is not frame and other.y1 < frame.y0 + 5 and not (other.x1 < frame.x0 or other.x0 > frame.x1)),
                 default=82.0
             )
-            sub_y1 = min(frame.y1 + 65, next_row_y0 + 2)
+            sub_y1 = min(frame.y1 + 95, next_row_y0 + 2)
             above_y0 = max(82.0, frame.y0 - 35, prev_row_y1 - 2)
             # Enforce two-column split boundaries when frame sits cleanly on one side of page_mid_x
             col_x0 = max(0.0, frame.x0 - 20)
@@ -4824,11 +4824,12 @@ def extract_photos_from_xml(
                     for cr in crop_regions:
                         if cr[2] > cr[0] + 10 and cr[3] > cr[1] + 5:
                             cr_txt = (page.get_text("text", clip=fitz.Rect(*cr)) or "").strip()
-                            for cr_ln in cr_txt.split("\n"):
-                                cr_ln = cr_ln.strip()
-                                if not _is_boilerplate_photo_label(cr_ln):
-                                    best_label = cr_ln
-                                    break
+                            cr_lines = [
+                                ln.strip() for ln in cr_txt.split("\n")
+                                if ln.strip() and not _is_boilerplate_photo_label(ln.strip())
+                            ]
+                            if cr_lines:
+                                best_label = " ".join(cr_lines[:2])
                         if best_label:
                             break
                 except Exception:

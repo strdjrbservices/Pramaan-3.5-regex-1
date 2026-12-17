@@ -1,9 +1,51 @@
-import React from 'react';
-import { Paper, Box, Typography, Tooltip, IconButton, LinearProgress } from '@mui/material';
+import React, { useState, useMemo } from 'react';
+import {
+  Paper, Box, Typography, Tooltip, IconButton, LinearProgress,
+  Dialog, DialogTitle, DialogContent
+} from '@mui/material';
 import LibraryBooksIcon from '@mui/icons-material/LibraryBooks';
+import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
+import CloseIcon from '@mui/icons-material/Close';
 import { EditableField } from './EditableField';
 
+const STATE_NAME_TO_CODE = {
+  CALIFORNIA: 'CA',
+  GEORGIA: 'GA',
+  ILLINOIS: 'IL',
+  TEXAS: 'TX',
+  VIRGINIA: 'VA',
+  WISCONSIN: 'WI',
+};
+
+const STATES_REQUIRING_SMOKE_CO = new Set(['CA', 'IL', 'VA', 'WI', 'TX']);
+const SMOKE_CO_PHOTO_RE = /\b(?:smoke|carbon\s*monoxide|co\s*(?:detector|alarm)s?|smoke\s*[/&]\s*co|co\s*[/&]\s*smoke|sm\s*[/&]\s*co)\b/i;
+
+const resolveStateCode = (raw) => {
+  const clean = String(raw || '').trim().toUpperCase();
+  return STATE_NAME_TO_CODE[clean] || clean;
+};
+
 export const SubjectInfoCard = ({ id, title, fields, data, extractionAttempted, onDataChange, isEditable = true, editingField, setEditingField, highlightedFields, allData, comparisonData, getComparisonStyle, loading, loadingSection, contractExtracted, setContractExtracted, handleExtract, manualValidations, handleManualValidation, onRevisionButtonClick, revisionHandlers, hideEmptyFields = false }) => {
+  const [smokeCoDialogOpen, setSmokeCoDialogOpen] = useState(false);
+
+  const smokeCoPhotos = useMemo(() => {
+    const rawPhotos =
+      allData?.extracted_photos ||
+      allData?.EXTRACTED_PHOTOS ||
+      data?.extracted_photos ||
+      data?.EXTRACTED_PHOTOS ||
+      allData?.clean_data?.extracted_photos ||
+      allData?.clean_data?.EXTRACTED_PHOTOS ||
+      [];
+    if (!Array.isArray(rawPhotos)) return [];
+    return rawPhotos.filter((p) => {
+      if (!p || p.is_blank === true || p.is_blank === 'True') return false;
+      const text = [p.caption, p.title, p.normalized_label, p.original_label]
+        .filter(Boolean)
+        .join(' ');
+      return SMOKE_CO_PHOTO_RE.test(text);
+    });
+  }, [allData, data]);
 
   const getFieldValue = (field) => {
     const candidateKeys = [field];
@@ -163,6 +205,56 @@ export const SubjectInfoCard = ({ id, title, fields, data, extractionAttempted, 
       ? 'HOA (per year)'
       : field;
 
+    const isStateField = field === 'State';
+    const stateCode = isStateField ? resolveStateCode(displayValue) : '';
+    const rawYearBuilt = String(
+      data?.['Year Built'] || data?.Improvements?.['Year Built'] || allData?.['Year Built'] || ''
+    );
+    const yrMatch = rawYearBuilt.match(/\b(19\d\d|20\d\d)\b/);
+    const gaRequiresCo = stateCode === 'GA' && (yrMatch ? parseInt(yrMatch[1], 10) > 2008 : false);
+    const showSmokeCoIndicator =
+      isStateField && (STATES_REQUIRING_SMOKE_CO.has(stateCode) || gaRequiresCo || (stateCode === 'GA' && smokeCoPhotos.length > 0));
+
+    const smokeCoCommentText = showSmokeCoIndicator
+      ? [
+          getFieldValue('Smoke detector comment'),
+          getFieldValue('CO detector comment'),
+          getFieldValue('CO detector(s) comment'),
+          data?.['Smoke detector comment'],
+          data?.['CO detector comment'],
+          allData?.['Smoke detector comment'],
+          allData?.['CO detector comment'],
+          allData?.Subject?.['Smoke detector comment'],
+          allData?.Subject?.['CO detector comment'],
+          allData?.Improvements?.['Additional features'],
+          allData?.IMPROVEMENTS?.['Additional features'],
+        ]
+          .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
+          .map((v) => (typeof v === 'object' && v.value !== undefined ? String(v.value) : String(v)))
+          .join(' ')
+          .toLowerCase()
+      : '';
+    const hasSmokeCoComment =
+      showSmokeCoIndicator &&
+      (smokeCoCommentText.includes('smoke') ||
+        smokeCoCommentText.includes('carbon monoxide') ||
+        smokeCoCommentText.includes('co detector') ||
+        smokeCoCommentText.includes('co alarm') ||
+        smokeCoCommentText.includes('smoke/co'));
+
+    const hasSmokeCoPhoto = smokeCoPhotos.length > 0;
+    const smokeCoLabel = hasSmokeCoPhoto
+      ? (hasSmokeCoComment ? `CO/SM Photo (${smokeCoPhotos.length})` : `CO/SM Photo (${smokeCoPhotos.length}) · No Comment`)
+      : 'No CO/SM Photo';
+    const smokeCoTooltip = hasSmokeCoPhoto
+      ? `Smoke/CO detector photo present (${smokeCoPhotos.length})${hasSmokeCoComment ? ' & comment present' : ' (comment not found)'} — click to view image${smokeCoPhotos.length > 1 ? 's' : ''}`
+      : `No Smoke/CO detector photo found${hasSmokeCoComment ? ' (comment present)' : ' (comment & photo missing)'}`;
+    const smokeCoBadgeColors = hasSmokeCoPhoto
+      ? (hasSmokeCoComment
+          ? { bg: '#dcfce7', color: '#166534', border: '#86efac' }
+          : { bg: '#fef3c7', color: '#92400e', border: '#fcd34d' })
+      : { bg: '#fee2e2', color: '#991b1b', border: '#fca5a5' };
+
     return (
       <div 
         key={field} 
@@ -174,13 +266,44 @@ export const SubjectInfoCard = ({ id, title, fields, data, extractionAttempted, 
           gridColumn: isLongCommentField ? '1 / -1' : 'auto'
         }}
       >
-        <span 
-          className="field-label" 
-          onClick={() => isEditable !== false && setEditingField && setEditingField(fieldPath)}
-          style={{ cursor: isEditable !== false ? 'pointer' : 'default', userSelect: 'none' }}
-        >
-          {displayLabel}
-        </span>
+        <div style={showSmokeCoIndicator ? { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '0.25rem' } : undefined}>
+          <span 
+            className="field-label" 
+            onClick={() => isEditable !== false && setEditingField && setEditingField(fieldPath)}
+            style={{ cursor: isEditable !== false ? 'pointer' : 'default', userSelect: 'none', ...(showSmokeCoIndicator ? { marginBottom: 0 } : {}) }}
+          >
+            {displayLabel}
+          </span>
+          {showSmokeCoIndicator && (
+            <Tooltip title={smokeCoTooltip}>
+              <Box
+                component={hasSmokeCoPhoto ? 'button' : 'span'}
+                type={hasSmokeCoPhoto ? 'button' : undefined}
+                onClick={hasSmokeCoPhoto ? (e) => { e.stopPropagation(); setSmokeCoDialogOpen(true); } : undefined}
+                sx={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  px: 0.9,
+                  py: 0.25,
+                  borderRadius: '999px',
+                  fontSize: '0.72rem',
+                  fontWeight: 700,
+                  lineHeight: 1.2,
+                  bgcolor: smokeCoBadgeColors.bg,
+                  color: smokeCoBadgeColors.color,
+                  border: `1px solid ${smokeCoBadgeColors.border}`,
+                  cursor: hasSmokeCoPhoto ? 'pointer' : 'default',
+                  whiteSpace: 'nowrap',
+                  '&:hover': hasSmokeCoPhoto ? { filter: 'brightness(0.95)' } : undefined,
+                }}
+              >
+                <PhotoCameraIcon sx={{ fontSize: 13 }} />
+                <span>{smokeCoLabel}</span>
+              </Box>
+            </Tooltip>
+          )}
+        </div>
 
         <EditableField
           fieldPath={fieldPath}
@@ -224,6 +347,63 @@ export const SubjectInfoCard = ({ id, title, fields, data, extractionAttempted, 
           .map(field => renderGridItem(field))
         }
       </Box>
+
+      <Dialog
+        open={smokeCoDialogOpen}
+        onClose={() => setSmokeCoDialogOpen(false)}
+        maxWidth="md"
+        fullWidth
+      >
+        <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', py: 1.5 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <PhotoCameraIcon fontSize="small" color="primary" />
+            <Typography variant="subtitle1" fontWeight={700}>
+              Smoke / CO Detector Photos ({smokeCoPhotos.length})
+            </Typography>
+          </Box>
+          <IconButton size="small" onClick={() => setSmokeCoDialogOpen(false)} aria-label="Close">
+            <CloseIcon fontSize="small" />
+          </IconButton>
+        </DialogTitle>
+        <DialogContent dividers>
+          <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 2 }}>
+            {smokeCoPhotos.map((photo, idx) => {
+              const src = photo.base64_preview || photo.image_data || photo.url || '';
+              const label = photo.caption || photo.title || photo.normalized_label || `Photo ${idx + 1}`;
+              return (
+                <Paper key={photo.id || idx} variant="outlined" sx={{ p: 1.25, borderRadius: 2 }}>
+                  {src ? (
+                    <Box
+                      component="img"
+                      src={src}
+                      alt={label}
+                      sx={{
+                        width: '100%',
+                        maxHeight: 280,
+                        objectFit: 'contain',
+                        borderRadius: 1,
+                        bgcolor: '#0f172a',
+                        display: 'block',
+                        mb: 1,
+                      }}
+                    />
+                  ) : (
+                    <Box sx={{ p: 3, textAlign: 'center', color: 'text.secondary', bgcolor: 'grey.100', borderRadius: 1, mb: 1 }}>
+                      Image preview unavailable
+                    </Box>
+                  )}
+                  <Typography variant="body2" fontWeight={600}>{label}</Typography>
+                  {photo.page && (
+                    <Typography variant="caption" color="text.secondary">
+                      Page {photo.page}
+                    </Typography>
+                  )}
+                </Paper>
+              );
+            })}
+          </Box>
+        </DialogContent>
+      </Dialog>
     </Paper>
   );
 };

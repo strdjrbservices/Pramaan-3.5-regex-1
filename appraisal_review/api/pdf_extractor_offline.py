@@ -6523,13 +6523,18 @@ def extract_photos_and_captions(doc, pdf_path=None, pages_text: Optional[List[st
                     for other in real_images if other != img
                 )
 
+                next_row_y0 = min(
+                    (other['bbox'][1] for other in real_images
+                     if other != img and other['bbox'][1] > bbox.y1 - 5 and not (other['bbox'][2] < bbox.x0 or other['bbox'][0] > bbox.x1)),
+                    default=page.rect.height
+                )
                 words_below = [
                     w for w in words
-                    if (bbox.y1 - 3) <= w[1] <= min(bbox.y1 + 25, page.rect.height - 45)
+                    if (bbox.y1 - 3) <= w[1] <= min(bbox.y1 + 85, next_row_y0 - 2, page.rect.height - 45)
                     and not (w[2] < bbox.x0 - 15 or w[0] > bbox.x1 + 15)
                     and not is_noise_word(w)
                 ]
-                words_below.sort(key=lambda x: (x[1], x[0]))
+                words_below.sort(key=lambda x: (round(x[1] / 4.0), x[0]))
                 cap_below = " ".join(w[4] for w in words_below).strip()
 
                 cap_right = ""
