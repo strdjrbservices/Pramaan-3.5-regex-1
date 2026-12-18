@@ -525,9 +525,10 @@ def sync_users_from_mongo_to_django(min_interval_sec=0.0):
                     is_superuser=True
                 )
 
-            # 2. Sync all Mongo users into local Django SQLite
+            # 2. Sync all Mongo users into local Django SQLite (only save changed/new rows)
             mongo_users = mongo_get_all_users()
             logger.info(f"Found {len(mongo_users)} user(s) in MongoDB to sync.")
+            existing_users = User.objects.in_bulk(field_name="username")
             mongo_usernames = set()
 
             for m_user in mongo_users:
@@ -543,20 +544,44 @@ def sync_users_from_mongo_to_django(min_interval_sec=0.0):
                     is_staff = bool(m_user.get("is_staff", False))
                     is_superuser = bool(m_user.get("is_superuser", False))
 
-                    u, created = User.objects.get_or_create(username=uname)
-                    u._skip_mongo_sync = True
-                    u.email = email
-                    if pwd_hash:
-                        if not pwd_hash.startswith("pbkdf2_") and not pwd_hash.startswith("argon2"):
-                            pwd_hash = make_password(pwd_hash)
-                        u.password = pwd_hash
-                    elif created or not u.password:
-                        u.set_unusable_password()
-                    u.is_active = is_active
-                    u.is_staff = is_staff
-                    u.is_superuser = is_superuser
-                    u.save()
-                    logger.info(f"Synchronized user '{uname}' (active={is_active}, created={created})")
+                    if pwd_hash and not pwd_hash.startswith("pbkdf2_") and not pwd_hash.startswith("argon2"):
+                        pwd_hash = make_password(pwd_hash)
+
+                    u = existing_users.get(uname)
+                    if u is None:
+                        u = User(username=uname)
+                        u._skip_mongo_sync = True
+                        u.email = email
+                        if pwd_hash:
+                            u.password = pwd_hash
+                        else:
+                            u.set_unusable_password()
+                        u.is_active = is_active
+                        u.is_staff = is_staff
+                        u.is_superuser = is_superuser
+                        u.save()
+                        logger.info(f"Synchronized new user '{uname}' (active={is_active})")
+                    else:
+                        target_pwd = pwd_hash or u.password
+                        changed = (
+                            (u.email or "") != email
+                            or (target_pwd and u.password != target_pwd)
+                            or u.is_active != is_active
+                            or u.is_staff != is_staff
+                            or u.is_superuser != is_superuser
+                        )
+                        if changed:
+                            u._skip_mongo_sync = True
+                            u.email = email
+                            if target_pwd:
+                                u.password = target_pwd
+                            elif not u.password:
+                                u.set_unusable_password()
+                            u.is_active = is_active
+                            u.is_staff = is_staff
+                            u.is_superuser = is_superuser
+                            u.save()
+                            logger.info(f"Updated synchronized user '{uname}' (active={is_active})")
                 except Exception as u_err:
                     logger.warning(f"Skipping user sync error for {m_user.get('username')}: {u_err}")
 
@@ -657,101 +682,171 @@ class MongoAuthBackend(ModelBackend):
 
 _LAST_REPORTS_SYNC = 0.0
 _LAST_MESSAGES_SYNC = 0.0
+_SYNC_REPORTS_LOCK = threading.Lock()
+_SYNC_MESSAGES_LOCK = threading.Lock()
+
+
+def _to_utc_dt(val):
+    if not isinstance(val, datetime):
+        return None
+    if val.tzinfo is None:
+        return val.replace(tzinfo=timezone.utc)
+    return val.astimezone(timezone.utc)
 
 
 def sync_reports_from_mongo_to_django(limit=200, min_interval_sec=0.0):
     """
-    Syncs appraisal_reports from MongoDB Atlas into Django's AppraisalReport table
-    so the Django Admin portal always reflects all MongoDB reports.
+    Incrementally syncs new or updated appraisal_reports from MongoDB Atlas
+    into Django's AppraisalReport table without re-downloading unchanged blobs.
     """
     global _LAST_REPORTS_SYNC
     import time
-    now_ts = time.time()
-    if min_interval_sec > 0 and (now_ts - _LAST_REPORTS_SYNC) < min_interval_sec:
-        return 0
-    _LAST_REPORTS_SYNC = now_ts
+    with _SYNC_REPORTS_LOCK:
+        now_ts = time.time()
+        if min_interval_sec > 0 and (now_ts - _LAST_REPORTS_SYNC) < min_interval_sec:
+            return 0
+        _LAST_REPORTS_SYNC = now_ts
 
-    synced = 0
-    try:
-        from .models import AppraisalReport
-        col = get_reports_collection()
-        ensure_reports_indexes(col)
-        cursor = col.find().sort("created_at", pymongo.DESCENDING).limit(limit)
-        for doc in cursor:
-            raw_id = str(doc.get("id") or doc.get("_id") or "")
-            if not raw_id:
-                continue
-            try:
-                rid = uuid.UUID(raw_id)
-            except ValueError:
-                rid = uuid.uuid5(uuid.NAMESPACE_DNS, raw_id)
+        synced = 0
+        try:
+            from .models import AppraisalReport
+            col = get_reports_collection()
+            ensure_reports_indexes(col)
 
-            report_data = doc.get("report_data")
-            if not isinstance(report_data, (dict, list)):
-                report_data = {}
-            validation_log = doc.get("validation_log")
-            user_name = doc.get("user_name")
-            file_name = doc.get("file_name")
-            status_val = doc.get("status") or "Completed"
-            created_at = doc.get("created_at")
-
-            obj, created = AppraisalReport.objects.update_or_create(
-                id=rid,
-                defaults={
-                    "user_name": user_name,
-                    "file_name": file_name,
-                    "report_data": report_data,
-                    "validation_log": validation_log,
-                    "status": status_val,
-                },
+            # 1. Fetch lightweight metadata only
+            meta_cursor = (
+                col.find({}, {"_id": 1, "id": 1, "updated_at": 1, "created_at": 1})
+                .sort("created_at", pymongo.DESCENDING)
+                .limit(limit)
             )
-            if created and isinstance(created_at, datetime):
-                if created_at.tzinfo is None:
-                    created_at = created_at.replace(tzinfo=timezone.utc)
-                AppraisalReport.objects.filter(id=rid).update(created_at=created_at)
-            synced += 1
-        logger.info(f"Synced {synced} appraisal reports from MongoDB into Django.")
-    except Exception as e:
-        logger.warning(f"sync_reports_from_mongo_to_django note: {e}")
-    return synced
+            candidates = []
+            for m in meta_cursor:
+                raw_id = str(m.get("id") or m.get("_id") or "")
+                if not raw_id:
+                    continue
+                try:
+                    rid = uuid.UUID(raw_id)
+                except ValueError:
+                    rid = uuid.uuid5(uuid.NAMESPACE_DNS, raw_id)
+                candidates.append((raw_id, rid, _to_utc_dt(m.get("updated_at"))))
+
+            if not candidates:
+                return 0
+
+            # 2. Diff against local SQLite in one query
+            local_map = {
+                row_id: _to_utc_dt(row_updated)
+                for row_id, row_updated in AppraisalReport.objects.filter(
+                    id__in=[c[1] for c in candidates]
+                ).values_list("id", "updated_at")
+            }
+
+            raw_ids_to_fetch = []
+            for raw_id, rid, mongo_upd in candidates:
+                local_upd = local_map.get(rid)
+                if rid not in local_map:
+                    raw_ids_to_fetch.append(raw_id)
+                elif mongo_upd is not None and (local_upd is None or mongo_upd > local_upd):
+                    raw_ids_to_fetch.append(raw_id)
+
+            if not raw_ids_to_fetch:
+                return 0
+
+            # 3. Fetch only new/updated full documents
+            cursor = col.find(
+                {"$or": [{"id": {"$in": raw_ids_to_fetch}}, {"_id": {"$in": raw_ids_to_fetch}}]},
+                {"clean_json": 0, "raw_text": 0, "html_data": 0, "engagement_letter_data": 0},
+            )
+            for doc in cursor:
+                raw_id = str(doc.get("id") or doc.get("_id") or "")
+                if not raw_id:
+                    continue
+                try:
+                    rid = uuid.UUID(raw_id)
+                except ValueError:
+                    rid = uuid.uuid5(uuid.NAMESPACE_DNS, raw_id)
+
+                report_data = doc.get("report_data")
+                if not isinstance(report_data, (dict, list)):
+                    report_data = {}
+                validation_log = doc.get("validation_log")
+                user_name = doc.get("user_name")
+                file_name = doc.get("file_name")
+                status_val = doc.get("status") or "Completed"
+                created_at = _to_utc_dt(doc.get("created_at"))
+                updated_at = _to_utc_dt(doc.get("updated_at"))
+
+                obj, created = AppraisalReport.objects.update_or_create(
+                    id=rid,
+                    defaults={
+                        "user_name": user_name,
+                        "file_name": file_name,
+                        "report_data": report_data,
+                        "validation_log": validation_log,
+                        "status": status_val,
+                    },
+                )
+                update_ts = {}
+                if created and created_at is not None:
+                    update_ts["created_at"] = created_at
+                if updated_at is not None:
+                    update_ts["updated_at"] = updated_at
+                if update_ts:
+                    AppraisalReport.objects.filter(id=rid).update(**update_ts)
+                synced += 1
+            logger.info(f"Synced {synced} new/updated appraisal report(s) from MongoDB into Django.")
+        except Exception as e:
+            logger.warning(f"sync_reports_from_mongo_to_django note: {e}")
+        return synced
 
 
 def sync_messages_from_mongo_to_django(limit=200, min_interval_sec=0.0):
     """
-    Syncs contact_messages from MongoDB Atlas into Django's ContactMessage table.
+    Syncs new contact_messages from MongoDB Atlas into Django's ContactMessage table.
     """
     global _LAST_MESSAGES_SYNC
     import time
-    now_ts = time.time()
-    if min_interval_sec > 0 and (now_ts - _LAST_MESSAGES_SYNC) < min_interval_sec:
-        return 0
-    _LAST_MESSAGES_SYNC = now_ts
+    with _SYNC_MESSAGES_LOCK:
+        now_ts = time.time()
+        if min_interval_sec > 0 and (now_ts - _LAST_MESSAGES_SYNC) < min_interval_sec:
+            return 0
+        _LAST_MESSAGES_SYNC = now_ts
 
-    synced = 0
-    try:
-        from .models import ContactMessage
-        col = get_messages_collection()
-        cursor = col.find().sort("created_at", pymongo.DESCENDING).limit(limit)
-        for doc in cursor:
-            name = doc.get("name") or ""
-            email = doc.get("email") or ""
-            subject = doc.get("subject") or ""
-            message = doc.get("message") or ""
-            send_copy = bool(doc.get("send_copy", False))
-            created_at = doc.get("created_at")
+        synced = 0
+        try:
+            from .models import ContactMessage
+            col = get_messages_collection()
+            cursor = col.find().sort("created_at", pymongo.DESCENDING).limit(limit)
+            docs = list(cursor)
+            if not docs:
+                return 0
 
-            obj, created = ContactMessage.objects.get_or_create(
-                name=name,
-                email=email,
-                subject=subject,
-                message=message,
-                defaults={"send_copy": send_copy},
+            existing_keys = set(
+                ContactMessage.objects.values_list("name", "email", "subject", "message")
             )
-            if created and isinstance(created_at, datetime):
-                if created_at.tzinfo is None:
-                    created_at = created_at.replace(tzinfo=timezone.utc)
-                ContactMessage.objects.filter(pk=obj.pk).update(created_at=created_at)
-            synced += 1
-    except Exception as e:
-        logger.warning(f"sync_messages_from_mongo_to_django note: {e}")
-    return synced
+            to_create = []
+            for doc in docs:
+                name = doc.get("name") or ""
+                email = doc.get("email") or ""
+                subject = doc.get("subject") or ""
+                message = doc.get("message") or ""
+                send_copy = bool(doc.get("send_copy", False))
+                key = (name, email, subject, message)
+                if key in existing_keys:
+                    continue
+                existing_keys.add(key)
+                to_create.append(
+                    ContactMessage(
+                        name=name,
+                        email=email,
+                        subject=subject,
+                        message=message,
+                        send_copy=send_copy,
+                    )
+                )
+            if to_create:
+                ContactMessage.objects.bulk_create(to_create)
+                synced = len(to_create)
+        except Exception as e:
+            logger.warning(f"sync_messages_from_mongo_to_django note: {e}")
+        return synced

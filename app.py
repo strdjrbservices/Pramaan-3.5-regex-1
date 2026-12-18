@@ -161,9 +161,17 @@ fastapi_app.add_middleware(
     allow_headers=["*"],
 )
 
+class CachedStaticFiles(StaticFiles):
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code == 200 and "cache-control" not in response.headers:
+            response.headers["Cache-Control"] = "public, max-age=86400"
+        return response
+
+
 # 1. Mount static & media directories
 if STATIC_DIR.exists():
-    fastapi_app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+    fastapi_app.mount("/static", CachedStaticFiles(directory=str(STATIC_DIR)), name="static")
 
 if MEDIA_DIR.exists():
     fastapi_app.mount("/media", StaticFiles(directory=str(MEDIA_DIR)), name="media")

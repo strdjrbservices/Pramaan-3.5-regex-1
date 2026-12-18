@@ -10,6 +10,19 @@ class ApiConfig(AppConfig):
         import os
         import sys
         import threading
+        from django.db.backends.signals import connection_created
+
+        def _configure_sqlite(sender, connection, **kwargs):
+            if connection.vendor == "sqlite":
+                try:
+                    with connection.cursor() as cursor:
+                        cursor.execute("PRAGMA journal_mode=WAL;")
+                        cursor.execute("PRAGMA synchronous=NORMAL;")
+                        cursor.execute("PRAGMA temp_store=MEMORY;")
+                except Exception:
+                    pass
+
+        connection_created.connect(_configure_sqlite, dispatch_uid="api_sqlite_wal")
 
         # Skip pre-warming and Mongo sync during management commands like migrate/makemigrations/check/test
         if any(cmd in sys.argv for cmd in ("makemigrations", "migrate", "collectstatic", "check", "shell", "test")):

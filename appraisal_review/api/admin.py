@@ -1,9 +1,21 @@
+import threading
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.models import User
 from .models import UploadedFile, AppraisalReport, ContactMessage
 from django.utils.safestring import mark_safe
 from django.utils.html import escape
+
+
+def _run_mongo_sync(sync_fn, has_cached_rows, *args, **kwargs):
+    """
+    Runs MongoDB sync in a background daemon thread when local cache already has rows,
+    so Admin pages render immediately without waiting on remote network round-trips.
+    """
+    if has_cached_rows:
+        threading.Thread(target=sync_fn, args=args, kwargs=kwargs, daemon=True).start()
+    else:
+        sync_fn(*args, **kwargs)
 
 
 try:
@@ -21,7 +33,11 @@ class MongoSyncedUserAdmin(BaseUserAdmin):
     def get_queryset(self, request):
         try:
             from .mongo_db import sync_users_from_mongo_to_django
-            sync_users_from_mongo_to_django(min_interval_sec=10.0)
+            _run_mongo_sync(
+                sync_users_from_mongo_to_django,
+                User.objects.exists(),
+                min_interval_sec=60.0,
+            )
         except Exception:
             pass
         return super().get_queryset(request)
@@ -66,6 +82,8 @@ class AppraisalReportAdmin(admin.ModelAdmin):
     """
     list_display = ('user_name', 'file_name', 'status', 'created_at')  # pyrefly: ignore [bad-override-mutable-attribute]  # type: ignore
     list_filter = ('status', 'created_at', 'user_name')
+    list_per_page = 25
+    show_full_result_count = False
     search_fields = (
         'user_name',
         'file_name',
@@ -78,10 +96,19 @@ class AppraisalReportAdmin(admin.ModelAdmin):
     def get_queryset(self, request):
         try:
             from .mongo_db import sync_reports_from_mongo_to_django
-            sync_reports_from_mongo_to_django(limit=200, min_interval_sec=10.0)
+            _run_mongo_sync(
+                sync_reports_from_mongo_to_django,
+                AppraisalReport.objects.exists(),
+                limit=200,
+                min_interval_sec=60.0,
+            )
         except Exception:
             pass
-        return super().get_queryset(request)
+        qs = super().get_queryset(request)
+        url_name = getattr(getattr(request, 'resolver_match', None), 'url_name', '')
+        if url_name == 'api_appraisalreport_changelist':
+            return qs.defer('report_data', 'validation_log')
+        return qs
 
     def save_model(self, request, obj, form, change):
         super().save_model(request, obj, form, change)
@@ -131,31 +158,49 @@ class AppraisalReportAdmin(admin.ModelAdmin):
         }),
     )
 
-    def _json_to_table(self, data):
+    def _json_to_table(self, data, depth=0):
         """
-        Recursively converts a dictionary or list to a more readable HTML table/list.
+        Recursively converts a dictionary or list to a readable HTML table/list,
+        truncating massive strings/base64 blobs so detail pages render fast.
         """
+        if depth > 8:
+            return escape(str(data)[:300] + ("..." if len(str(data)) > 300 else ""))
         if isinstance(data, dict):
-            html = '<table class="table table-bordered table-sm" style="width: 100%; margin-bottom: 0;">'
+            parts = ['<table class="table table-bordered table-sm" style="width: 100%; margin-bottom: 0;">']
             for key, value in data.items():
-                html += '<tr>'
-                html += f'<th style="vertical-align: top; text-align: left; padding: 4px 8px; background-color: #f8f9fa;">{escape(key)}</th>'
+                parts.append('<tr>')
+                parts.append(
+                    f'<th style="vertical-align: top; text-align: left; padding: 4px 8px; background-color: #f8f9fa;">{escape(str(key))}</th>'
+                )
                 if isinstance(value, (dict, list)):
-                    html += f'<td style="padding: 0;">{self._json_to_table(value)}</td>'
+                    parts.append(f'<td style="padding: 0;">{self._json_to_table(value, depth + 1)}</td>')
                 else:
-                    html += f'<td style="padding: 4px 8px; white-space: pre-wrap; word-break: break-word;">{self._json_to_table(value)}</td>'
-                html += '</tr>'
-            html += '</table>'
-            return html
+                    parts.append(
+                        f'<td style="padding: 4px 8px; white-space: pre-wrap; word-break: break-word;">{self._json_to_table(value, depth + 1)}</td>'
+                    )
+                parts.append('</tr>')
+            parts.append('</table>')
+            return ''.join(parts)
         elif isinstance(data, list):
-            if not data: return "[]"
-            html = '<ul>'
-            for item in data:
-                html += f'<li>{self._json_to_table(item)}</li>'
-            html += '</ul>'
-            return html
+            if not data:
+                return "[]"
+            limit = 50
+            parts = ['<ul>']
+            for item in data[:limit]:
+                parts.append(f'<li>{self._json_to_table(item, depth + 1)}</li>')
+            if len(data) > limit:
+                parts.append(f'<li><em>... {len(data) - limit} more items omitted</em></li>')
+            parts.append('</ul>')
+            return ''.join(parts)
         else:
-            return escape(str(data) if data is not None else "")
+            if data is None:
+                return ""
+            s = str(data)
+            if s.startswith("data:image/") or (len(s) > 1000 and " " not in s[:200]):
+                return escape(f"[binary/base64 data, {len(s):,} chars]")
+            if len(s) > 800:
+                return escape(s[:800] + f"... ({len(s):,} chars total)")
+            return escape(s)
 
     @admin.display(description='Report Data')
     def pretty_report_data(self, instance):
@@ -186,7 +231,12 @@ class ContactMessageAdmin(admin.ModelAdmin):
     def get_queryset(self, request):
         try:
             from .mongo_db import sync_messages_from_mongo_to_django
-            sync_messages_from_mongo_to_django(limit=200, min_interval_sec=10.0)
+            _run_mongo_sync(
+                sync_messages_from_mongo_to_django,
+                ContactMessage.objects.exists(),
+                limit=200,
+                min_interval_sec=60.0,
+            )
         except Exception:
             pass
         return super().get_queryset(request)
