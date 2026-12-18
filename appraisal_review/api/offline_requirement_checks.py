@@ -2850,14 +2850,27 @@ def evaluate_client_requirements(pdf_path: str, extracted_data: Optional[Dict[st
 
         # 13. Photo Addendum – Maximum Photos
         from collections import Counter
-        photo_page_counts = Counter(p.get("page") for p in photos if p.get("page"))
-        pages_over_6 = [p for p, cnt in photo_page_counts.items() if cnt > 6]
+        _non_photo_cats = {"building sketch", "sketch", "maps & aerials", "map", "invoice", "e&o insurance", "e&o"}
+        photo_page_counts = Counter(
+            p.get("page")
+            for p in photos
+            if isinstance(p, dict)
+            and p.get("page") is not None
+            and not p.get("is_blank")
+            and p.get("slot_status") != "EMPTY_SLOT"
+            and str(p.get("category") or "").strip().lower() not in _non_photo_cats
+        )
+        pages_over_6 = sorted(
+            ((pg, cnt) for pg, cnt in photo_page_counts.items() if cnt > 6),
+            key=lambda item: (int(item[0]) if str(item[0]).isdigit() else 0, str(item[0])),
+        )
 
         if pages_over_6:
+            pages_desc = ", ".join(f"Page {pg} ({cnt} photos)" for pg, cnt in pages_over_6)
             details.append({
                 "requirement": "13. Photo Addendum – Maximum Photos",
                 "status": "Not Fulfilled",
-                "value_or_comment": "Per client instructions, please include no more than 6 photos on each photo addendum page."
+                "value_or_comment": f"Per client instructions, please include no more than 6 photos on each photo addendum page. Exceeded on: {pages_desc}."
             })
         else:
             details.append({

@@ -316,7 +316,26 @@ export const PhotosGallerySection = ({
 
     const blankPhotosCount = photosList.filter(p => p.is_blank || p.slot_status === 'EMPTY_SLOT' || p.image_quality?.is_blank).length;
     const missingLabelCount = photosList.filter(p => !(p.is_blank || p.slot_status === 'EMPTY_SLOT' || p.image_quality?.is_blank) && (p.is_label_missing || p.slot_status === 'MISSING_LABEL' || p.caption === 'Caption not found')).length;
+
+    const nonPhotoExhibitCats = new Set(['Building Sketch', 'Maps & Aerials', 'Invoice', 'E&O Insurance']);
+    const pagePhotoCounts = {};
+    photosList.forEach(p => {
+      if (!p || p.is_blank || p.slot_status === 'EMPTY_SLOT' || p.image_quality?.is_blank) return;
+      if (p.page === undefined || p.page === null || p.page === '') return;
+      const normCat = normalizeCategory(p.category, p);
+      if (nonPhotoExhibitCats.has(normCat)) return;
+      const pgKey = String(p.page);
+      pagePhotoCounts[pgKey] = (pagePhotoCounts[pgKey] || 0) + 1;
+    });
+    const pagesOver6 = Object.entries(pagePhotoCounts)
+      .filter(([, cnt]) => cnt > 6)
+      .sort((a, b) => Number(a[0]) - Number(b[0]));
+
     checks.push({ label: `Comparable Photos (${compPhotosCount} Found)`, pass: compPhotosCount >= 3 });
+    if (pagesOver6.length > 0) {
+      const pageSummary = pagesOver6.map(([pg, cnt]) => `Pg ${pg} (${cnt})`).join(', ');
+      checks.push({ label: `>6 Photos on Page: ${pageSummary}`, pass: false });
+    }
     if (blankPhotosCount > 0) {
       checks.push({ label: `${blankPhotosCount} Blank / Empty Photo Slot${blankPhotosCount > 1 ? 's' : ''} Detected`, pass: false });
     }
