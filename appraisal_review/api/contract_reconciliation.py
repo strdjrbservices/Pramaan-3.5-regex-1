@@ -49,25 +49,53 @@ def enhance_pixmap_for_ocr(pix) -> bytes:
 # 1. Utility Normalizers
 # ==============================================================================
 
+def _is_page_scanned(page, raw_txt: str) -> bool:
+    """
+    Determines whether a PDF page requires OCR.
+    Handles scanned/flattened image pages that carry short digital copy-certification
+    stamps, headers, footers, or page numbers (e.g. 'I HEREBY CERTIFY...').
+    """
+    alnum_chars = re.findall(r"[a-zA-Z0-9]", raw_txt or "")
+    alnum_count = len(alnum_chars)
+    if alnum_count < 25:
+        return True
+    if raw_txt:
+        control_chars = re.findall(r"[\x00-\x1f\x7f-\x9f]", raw_txt)
+        if len(control_chars) / len(raw_txt) > 0.3:
+            return True
+    has_img = len(page.get_images()) > 0
+    if has_img and alnum_count < 220:
+        return True
+    return False
+
+
 _CONCESSION_PATTERNS = [
     re.compile(
-        r"seller\s+(?:agrees?\s+to\s+|shall\s+|will\s+|to\s+)?(?:contribute|pay|credit|provide|give|allow)(?:\s+with)?\s+[^.\r\n]{0,40}?\$\s*([0-9,]+(?:\.[0-9]{1,2})?)\s*(?:towards?|for|of)?[^.\r\n]{0,80}?(?:closing\s+costs?|pre[-\s]*paids?|concession|credit|settlement|buydown|buyer)",
+        r"seller\s+(?:agrees?\s+to\s+|shall\s+|will\s+|to\s+)?(?:contribute|pay|credit|provide|give|allow)(?:\s+with)?\s+[^.\r\n]{0,40}?\$\s*([0-9.,uUoOD]+)\s*(?:towards?|for|of)?[^.\r\n]{0,80}?(?:closing\s+costs?|pre[-\s]*paids?|concession|credit|settlement|buydown|buyer)",
         re.IGNORECASE,
     ),
     re.compile(
-        r"seller(?:'s)?\s+(?:concession|credit|contribution)s?\s*(?:of|is|in\s+the\s+amount\s+of|up\s+to|:|-)?\s*\$\s*([0-9,]+(?:\.[0-9]{1,2})?)",
+        r"seller\s+payment\s+to\s+cover\s+buyer\s+expenses(?:\s+and\s+costs)?[^\n\r$]{0,40}\$\s*([0-9.,uUoOD]+)",
         re.IGNORECASE,
     ),
     re.compile(
-        r"(?:closing\s+cost|seller[-\s]+paid)\s+(?:credit|concession|contribution|assistance)\s*(?:of|is|up\s+to|:|-)?\s*\$\s*([0-9,]+(?:\.[0-9]{1,2})?)",
+        r"\$\s*([0-9.,uUoOD]+)\s*(?:G\s*\(?\s*1\s*\)?)?\s*seller\s+credit\s+to\s+buyer",
         re.IGNORECASE,
     ),
     re.compile(
-        r"(?:contribute|credit|pay|allow)\s+(?:with\s+|up\s+to\s+)?\$\s*([0-9,]+(?:\.[0-9]{1,2})?)\s+(?:towards?|for|of)\s+(?:the\s+)?buyer(?:'?s)?(?:'s)?\s+(?:closing\s+costs?|pre[-\s]*paids?|settlement)",
+        r"seller(?:'s)?\s+(?:concession|credit|contribution)s?\s*(?:of|is|in\s+the\s+amount\s+of|up\s+to|:|-)?\s*\$\s*([0-9.,uUoOD]+)",
         re.IGNORECASE,
     ),
     re.compile(
-        r"\$\s*([0-9,]+(?:\.[0-9]{1,2})?)\s+(?:seller\s+(?:concession|credit|contribution)|towards?\s+(?:buyer(?:'?s)?(?:'s)?\s+)?closing\s+costs?)",
+        r"(?:closing\s+cost|seller[-\s]+paid)\s+(?:credit|concession|contribution|assistance)\s*(?:of|is|up\s+to|:|-)?\s*\$\s*([0-9.,uUoOD]+)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:contribute|credit|pay|allow)\s+(?:with\s+|up\s+to\s+)?\$\s*([0-9.,uUoOD]+)\s+(?:towards?|for|of)\s+(?:the\s+)?buyer(?:'?s)?(?:'s)?\s+(?:closing\s+costs?|pre[-\s]*paids?|settlement)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\$\s*([0-9.,uUoOD]+)\s+(?:seller\s+(?:concession|credit|contribution)|towards?\s+(?:buyer(?:'?s)?(?:'s)?\s+)?closing\s+costs?)",
         re.IGNORECASE,
     ),
 ]
@@ -608,12 +636,8 @@ class ContractPdfExtractor:
         page = self.doc[page_num - 1]
         raw_txt = page.get_text("text").strip()
 
-        # Check alphanumeric characters to detect scanned, empty, or custom-font garbled pages
-        alnum_chars = re.findall(r'[a-zA-Z0-9]', raw_txt)
-        control_chars = re.findall(r'[\x00-\x1f\x7f-\x9f]', raw_txt)
-
-        # Trigger OCR if < 25 alphanumeric chars or excessive control/glyph characters
-        needs_ocr = (len(alnum_chars) < 25) or (len(raw_txt) > 0 and len(control_chars) / len(raw_txt) > 0.3)
+        # Trigger OCR if scanned, stamped/sparse with image, or garbled custom-font glyphs
+        needs_ocr = _is_page_scanned(page, raw_txt)
 
         if needs_ocr:
             cache_key = f"{self.pdf_path}:{page_num}"
@@ -623,9 +647,12 @@ class ContractPdfExtractor:
                     raw_txt = f"{raw_txt}\n{ocr_txt}".strip()
             else:
                 try:
-                    pix = page.get_pixmap(dpi=100)
-                    enhanced = enhance_pixmap_for_ocr(pix)
-                    ocr_txt = _fast_ocr_text(enhanced, ensure_easyocr_fn=self._ensure_reader, easyocr_reader=self.reader)
+                    pix = page.get_pixmap(dpi=96, colorspace=fitz.csRGB)
+                    arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+                    ocr_txt = _fast_ocr_text(arr, ensure_easyocr_fn=self._ensure_reader, easyocr_reader=self.reader)
+                    if not ocr_txt.strip():
+                        enhanced = enhance_pixmap_for_ocr(page.get_pixmap(dpi=100))
+                        ocr_txt = _fast_ocr_text(enhanced, ensure_easyocr_fn=self._ensure_reader, easyocr_reader=self.reader)
                     _GLOBAL_OCR_CACHE[cache_key] = ocr_txt
                     if ocr_txt.strip():
                         raw_txt = f"{raw_txt}\n{ocr_txt}".strip()
@@ -681,9 +708,9 @@ class ContractPdfExtractor:
 
         detected_family = _matches_family(header_upper)
 
-        # If not matched on page 1, check pages 2 and 3
+        # If not matched on page 1, check pages 2 through 5 (covers packages preceded by Counter Offers/Addenda)
         if not detected_family:
-            for p_num in range(2, min(4, len(self.doc) + 1)):
+            for p_num in range(2, min(6, len(self.doc) + 1)):
                 header += " " + self.get_text(p_num)
             header_upper = header.upper()
             detected_family = _matches_family(header_upper)
@@ -714,13 +741,25 @@ class ContractPdfExtractor:
         # Form Family 1: California C.A.R. Form RPA
         # ----------------------------------------------------------------------
         if form_family == "California C.A.R. Form RPA":
-            for p in range(1, min(5, len(self.doc) + 1)):
+            for p in range(1, min(6, len(self.doc) + 1)):
                 txt = self.get_text(p)
-                m_p = re.search(r"PURCHASE\s+PRICE\s+TOTAL.*?\$\s*([\d,]+(?:\.\d{2})?)", txt, re.I | re.DOTALL)
-                if not m_p:
-                    m_p = re.search(r"PURCHASE\s+PRICE.*?\$?\s*([\d,]+(?:\.\d{2})?)", txt, re.I)
-                if m_p and not price:
-                    price = clean_currency(m_p.group(1))
+                if not price:
+                    for p_pat in (
+                        r"PURCHASE\s+PRICE\s+TOTAL[^0-9$\n]{0,40}\$\s*([\d.,]+)",
+                        r"\$\s*([\d.,]+)\s+(?:[0-9A-Za-z(),\s]{0,20})?Purchase\s+Price\b",
+                        r"PURCHASE\s+PRICE[^0-9$\n]{0,40}\$\s*([\d.,]+)",
+                    ):
+                        m_p = re.search(p_pat, txt, re.I)
+                        if m_p:
+                            cand_p = clean_currency(m_p.group(1))
+                            if cand_p and cand_p >= 1000:
+                                price = cand_p
+                                break
+
+                if concessions is None:
+                    c_val, _, _ = extract_seller_concession_from_text(txt)
+                    if c_val:
+                        concessions = c_val
 
                 m_d = re.search(r"Date\s+Prepared:\s*([A-Za-z]+\s+\d{1,2},?\s+\d{4}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})", txt, re.I)
                 if m_d and "date_prepared" not in dates:
@@ -745,8 +784,8 @@ class ContractPdfExtractor:
                     if m_addr and len(m_addr.group(1).strip()) > 3:
                         property_address = m_addr.group(1).strip()
 
-            # Check signature / acceptance pages for Effective / Acceptance Date
-            for p in range(max(1, len(self.doc) - 3), len(self.doc) + 1):
+            # Check signature / acceptance pages (last 2 pages) for Effective / Acceptance Date
+            for p in range(max(1, len(self.doc) - 1), len(self.doc) + 1):
                 txt = self.get_text(p)
                 m_acc = re.search(r"(?:ACCEPTANCE\s+OF\s+OFFER|Confirmation\s+of\s+Acceptance).*?Date\s*[:\-]?\s*(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})", txt, re.I | re.DOTALL)
                 if m_acc and "effective_date" not in dates:
@@ -1255,11 +1294,12 @@ class ContractPdfExtractor:
                 if p_idx in self._page_cache:
                     p_text = self._page_cache[p_idx]
                 else:
-                    dig_txt = self.doc[p_idx - 1].get_text("text") or ""
-                    if len(re.findall(r"[a-zA-Z0-9]", dig_txt)) >= 25:
+                    page_obj = self.doc[p_idx - 1]
+                    dig_txt = page_obj.get_text("text") or ""
+                    if not _is_page_scanned(page_obj, dig_txt):
                         p_text = dig_txt
                         self._page_cache[p_idx] = dig_txt
-                    elif p_idx > max(1, total_pages - 3):
+                    elif p_idx > max(1, total_pages - 2):
                         p_text = self.get_text(p_idx)
                     else:
                         continue
@@ -1735,9 +1775,8 @@ class ContractGroundTruthVerifier:
         for idx in range(len(self.doc)):
             page = self.doc[idx]
             txt = page.get_text("text").strip()
-            alnum_count = len(re.findall(r'[a-zA-Z0-9]', txt))
             has_img = len(page.get_images()) > 0
-            is_scanned = (alnum_count < 25)
+            is_scanned = _is_page_scanned(page, txt)
             self.pages_data.append({
                 "page": idx + 1,
                 "text": txt,
@@ -1767,22 +1806,34 @@ class ContractGroundTruthVerifier:
 
     def _get_candidate_ocr_pages(self, field_type: str = "general") -> List[int]:
         """
-        Determines candidate pages for OCR verification when digital text fails.
-        - Page 1 is ALWAYS first (covers 99% of purchase contracts).
-        - For dates, if not found on Page 1, only then checks the last signature page.
+        Determines prioritized candidate pages for OCR verification when digital text fails.
+        Prioritizes front pages (covers counter offers, addenda, and main RPA summary/price/credits)
+        and trailing signature/addendum pages before scanning remaining scanned pages.
         """
-        cand = [1]
         total = len(self.pages_data)
-        if field_type == "date" and total > 1:
-            if total not in cand:
-                cand.append(total)
+        if total == 0:
+            return []
+
+        scanned_set = {p["page"] for p in self.pages_data if p["is_scanned"]}
+        front = list(range(1, min(6, total + 1)))
+        back = [p for p in (total, total - 1) if p >= 1]
+
+        if field_type in ("date", "parties"):
+            priority = [p for p in (1, 2, 3) if p <= total] + back + [p for p in (4, 5) if p <= total]
+        else:
+            priority = front + back
+
+        cand: List[int] = []
+        for pg in priority:
+            if pg not in cand and (pg == 1 or pg in scanned_set):
+                cand.append(pg)
 
         for p in self.pages_data:
             pg = p["page"]
-            if pg not in cand:
-                if p["is_scanned"]:
-                    cand.append(pg)
-        return cand[:2]
+            if pg not in cand and p["is_scanned"]:
+                cand.append(pg)
+
+        return cand[:7]
 
     def _ocr_page(self, page_num: int) -> str:
         idx = page_num - 1
@@ -1799,10 +1850,13 @@ class ContractGroundTruthVerifier:
 
         try:
             page = self.doc[idx]
-            # Use 100 DPI with RapidOCR primary / EasyOCR fallback for optimal speed and digit recognition
-            pix = page.get_pixmap(dpi=100)
-            enhanced_bytes = enhance_pixmap_for_ocr(pix)
-            ocr_txt = _fast_ocr_text(enhanced_bytes, ensure_easyocr_fn=self._ensure_reader, easyocr_reader=self.reader, batch_size=8)
+            # Use 96 DPI numpy array directly with RapidOCR first (avoids slow PNG/PIL re-encoding)
+            pix = page.get_pixmap(dpi=96, colorspace=fitz.csRGB)
+            arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+            ocr_txt = _fast_ocr_text(arr, ensure_easyocr_fn=self._ensure_reader, easyocr_reader=self.reader, batch_size=8)
+            if not ocr_txt.strip():
+                enhanced_bytes = enhance_pixmap_for_ocr(page.get_pixmap(dpi=100))
+                ocr_txt = _fast_ocr_text(enhanced_bytes, ensure_easyocr_fn=self._ensure_reader, easyocr_reader=self.reader, batch_size=8)
             _GLOBAL_OCR_CACHE[cache_key] = ocr_txt
             self.pages_data[idx]["ocr_text"] = ocr_txt
             return ocr_txt
@@ -1910,15 +1964,15 @@ class ContractGroundTruthVerifier:
                 first_w, last_w = toks[0], toks[-1]
                 last_stem = re.escape(last_w[:-1]) if len(last_w) > 4 else re.escape(last_w)
 
-                # 1. Regex forward: First [Middle] Last with variable whitespace
-                pat_fwd = r'\b' + re.escape(first_w) + r'\s+(?:[A-Za-z.\'\"]+\s+)?' + last_stem + r'[A-Za-z]?' + r'\b'
+                # 1. Regex forward: First [Middle] Last (including concatenated OCR like 'StephenAuciello')
+                pat_fwd = r'\b' + re.escape(first_w) + r'\s*(?:[A-Za-z.\'\"]+\s+)?' + last_stem + r'[A-Za-z]?' + r'\b'
                 m_fwd = re.search(pat_fwd, text, re.I)
                 if m_fwd:
                     start, end = m_fwd.start(), m_fwd.end()
                     return True, text[start:end].strip(), self._extract_snippet(text, start, end)
 
                 # 2. Regex reversed: Last, First with variable whitespace
-                pat_rev = r'\b' + last_stem + r'[A-Za-z]?,?\s+(?:[A-Za-z.\'\"]+\s+)?' + re.escape(first_w) + r'\b'
+                pat_rev = r'\b' + last_stem + r'[A-Za-z]?,?\s*(?:[A-Za-z.\'\"]+\s+)?' + re.escape(first_w) + r'\b'
                 m_rev = re.search(pat_rev, text, re.I)
                 if m_rev:
                     start, end = m_rev.start(), m_rev.end()
@@ -1943,8 +1997,8 @@ class ContractGroundTruthVerifier:
                             e_pos = max(f_idx + len(first_w), abs_w_end)
                             return True, text[s_pos:e_pos].strip(), self._extract_snippet(text, s_pos, e_pos)
 
-                # 4. Window search around occurrences of Last Stem
-                for m_last in re.finditer(r'\b' + last_stem + r'[A-Za-z]?\b', txt_upper):
+                # 4. Window search around occurrences of Last Stem (allows minor first-name spelling/OCR variance)
+                for m_last in re.finditer(last_stem + r'[A-Za-z]?\b', txt_upper):
                     l_idx = m_last.start()
                     w_start = max(0, l_idx - 65)
                     w_end = min(len(text), l_idx + 65)
@@ -1956,6 +2010,20 @@ class ContractGroundTruthVerifier:
                         s_pos = min(abs_f_start, l_idx)
                         e_pos = max(abs_f_end, l_idx + len(m_last.group(0)))
                         return True, text[s_pos:e_pos].strip(), self._extract_snippet(text, s_pos, e_pos)
+                    sub_before = txt_upper[w_start:l_idx]
+                    for w_match in re.finditer(r'[A-Za-z]{3,}', sub_before + " " + txt_upper[m_last.end():w_end]):
+                        cand_f = w_match.group(0)
+                        if cand_f == last_w:
+                            continue
+                        if (
+                            len(first_w) >= 3
+                            and cand_f[0] == first_w[0]
+                            and SequenceMatcher(None, cand_f, first_w).ratio() >= 0.80
+                        ):
+                            match_pos = txt_upper.find(cand_f, w_start, w_end)
+                            s_pos = min(match_pos if match_pos != -1 else l_idx, l_idx)
+                            e_pos = max((match_pos + len(cand_f)) if match_pos != -1 else m_last.end(), m_last.end())
+                            return True, text[s_pos:e_pos].strip(), self._extract_snippet(text, s_pos, e_pos)
 
         return False, None, None
 
@@ -2510,16 +2578,15 @@ class ContractGroundTruthVerifier:
                 break
 
         if c_conc is None and t_conc is not None and t_conc > 0:
-            for p in self.pages_data:
-                if p.get("is_scanned") and p.get("has_images"):
-                    ocr = self._ocr_page(p["page"])
-                    if ocr:
-                        val, s_idx, e_idx = extract_seller_concession_from_text(ocr)
-                        if val is not None:
-                            c_conc = val
-                            c_page = p["page"]
-                            c_snip = self._extract_snippet(ocr, s_idx, e_idx)
-                            break
+            for pg in self._get_candidate_ocr_pages(field_type="concessions"):
+                ocr = self._ocr_page(pg)
+                if ocr:
+                    val, s_idx, e_idx = extract_seller_concession_from_text(ocr)
+                    if val is not None:
+                        c_conc = val
+                        c_page = pg
+                        c_snip = self._extract_snippet(ocr, s_idx, e_idx)
+                        break
 
         if c_conc is None and t_conc is not None and t_conc > 0:
             fb = self._get_fallback_contract_data()

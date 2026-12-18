@@ -171,14 +171,12 @@ export const normalizeLenderName = (val) => {
 };
 
 const stripTrailingLegalSuffix = (s) => {
-    let cur = String(s || '').trim();
-    cur = cur.replace(/,?\s*(?:its\s+successors.*|isaoa.*|atima.*)$/i, '').trim();
-    let prev = '';
-    while (cur !== prev) {
-        prev = cur;
-        cur = cur.replace(/\b(llc|inc|corp|corporation|co|company|ltd|na|n a|fsb)\b$/i, '').trim();
-    }
-    return cur;
+    // Strip mortgagee-clause boilerplate (ISAOA/ATIMA/Its Successors) only;
+    // keep corporate entity suffixes (Inc, LLC, Corp, etc.) so missing entity suffixes are flagged.
+    return String(s || '')
+        .trim()
+        .replace(/,?\s*(?:its\s+successors.*|isaoa.*|atima.*)$/i, '')
+        .trim();
 };
 
 export const areLenderNamesMatching = (name1, name2) => {
@@ -305,6 +303,27 @@ export const checkSubjectLenderNameVsHtml = (field, text, allData) => {
     const matches = areLenderNamesMatching(htmlRaw, subjectRaw);
 
     if (!matches) {
+        const htmlTokens = normalizeBorrowerTokens(htmlRaw);
+        const subjectTokens = normalizeBorrowerTokens(subjectRaw);
+        const htmlSet = new Set(htmlTokens);
+        const subjectSet = new Set(subjectTokens);
+        const missingInHtml = subjectTokens.filter(t => BORROWER_ENTITY_SUFFIXES.has(t) && !htmlSet.has(t));
+        const missingInSubject = htmlTokens.filter(t => BORROWER_ENTITY_SUFFIXES.has(t) && !subjectSet.has(t));
+
+        if (missingInHtml.length > 0) {
+            const missingStr = Array.from(new Set(missingInHtml)).map(s => s.toUpperCase()).join(', ');
+            return {
+                isError: true,
+                message: `Lender/Client mismatch: '${missingStr}' missing in HTML. HTML: '${htmlRaw}', Subject Report: '${subjectRaw}'.`
+            };
+        }
+        if (missingInSubject.length > 0) {
+            const missingStr = Array.from(new Set(missingInSubject)).map(s => s.toUpperCase()).join(', ');
+            return {
+                isError: true,
+                message: `Lender/Client mismatch: '${missingStr}' missing in Subject Report. HTML: '${htmlRaw}', Subject Report: '${subjectRaw}'.`
+            };
+        }
         return {
             isError: true,
             message: `Lender/Client mismatch. HTML: '${htmlRaw}', Subject Report: '${subjectRaw}'.`

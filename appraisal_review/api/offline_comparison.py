@@ -214,6 +214,19 @@ def _addresses_match(addr1: Any, addr2: Any) -> bool:
     return False
 
 
+def _lender_names_match_strict(name1: Any, name2: Any) -> bool:
+    """Matches lender/client names while requiring corporate entity suffixes (Inc, LLC, Corp, etc.) to match."""
+    s1 = re.sub(r",?\s*(?:its\s+successors.*|isaoa.*|atima.*)$", "", str(name1 or ""), flags=re.I).strip()
+    s2 = re.sub(r",?\s*(?:its\s+successors.*|isaoa.*|atima.*)$", "", str(name2 or ""), flags=re.I).strip()
+    s1_noparen = re.sub(r"\([^)]*\)", " ", s1)
+    s2_noparen = re.sub(r"\([^)]*\)", " ", s2)
+    clean1 = re.sub(r"[^a-zA-Z0-9]", "", s1.replace("&", " and ")).lower()
+    clean2 = re.sub(r"[^a-zA-Z0-9]", "", s2.replace("&", " and ")).lower()
+    clean1_np = re.sub(r"[^a-zA-Z0-9]", "", s1_noparen.replace("&", " and ")).lower()
+    clean2_np = re.sub(r"[^a-zA-Z0-9]", "", s2_noparen.replace("&", " and ")).lower()
+    return bool(clean1 and clean2 and (clean1 == clean2 or (clean1_np and clean2_np and clean1_np == clean2_np)))
+
+
 def _names_match(name1: Any, name2: Any) -> bool:
     """Matches borrower, lender, or appraiser names, ignoring spaces, commas, and special characters."""
     clean1 = re.sub(r"[^a-zA-Z0-9]", "", str(name1 or "")).lower()
@@ -881,7 +894,9 @@ def compare_report_to_html_offline(
         elif html_val != "N/A" and rep_val != "N/A":
             if "address" in fn:
                 is_match = _addresses_match(html_val, rep_val)
-            elif "borrower" in fn or "vendor" in fn or "client" in fn or "lender" in fn:
+            elif "client" in fn or "lender" in fn:
+                is_match = _lender_names_match_strict(html_val, rep_val)
+            elif "borrower" in fn or "vendor" in fn:
                 is_match = _names_match(html_val, rep_val)
             elif "transaction" in fn or "assignment" in fn:
                 norm_h = re.sub(r"[^\w]", "", html_val.lower())
