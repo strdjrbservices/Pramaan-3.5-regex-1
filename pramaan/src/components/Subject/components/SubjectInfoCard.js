@@ -206,6 +206,7 @@ export const SubjectInfoCard = ({ id, title, fields, data, extractionAttempted, 
       : field;
 
     const isStateField = field === 'State';
+    const isOccupantField = ['occupant', 'occupancy'].includes(String(field || '').trim().toLowerCase());
     const stateCode = isStateField ? resolveStateCode(displayValue) : '';
     const rawYearBuilt = String(
       data?.['Year Built'] || data?.Improvements?.['Year Built'] || allData?.['Year Built'] || ''
@@ -255,6 +256,8 @@ export const SubjectInfoCard = ({ id, title, fields, data, extractionAttempted, 
           : { bg: '#fef3c7', color: '#92400e', border: '#fcd34d' })
       : { bg: '#fee2e2', color: '#991b1b', border: '#fca5a5' };
 
+    const hasLabelBadge = showSmokeCoIndicator || isOccupantField;
+
     return (
       <div 
         key={field} 
@@ -266,11 +269,11 @@ export const SubjectInfoCard = ({ id, title, fields, data, extractionAttempted, 
           gridColumn: isLongCommentField ? '1 / -1' : 'auto'
         }}
       >
-        <div style={showSmokeCoIndicator ? { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '0.25rem' } : undefined}>
+        <div style={hasLabelBadge ? { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '0.25rem' } : undefined}>
           <span 
             className="field-label" 
             onClick={() => isEditable !== false && setEditingField && setEditingField(fieldPath)}
-            style={{ cursor: isEditable !== false ? 'pointer' : 'default', userSelect: 'none', ...(showSmokeCoIndicator ? { marginBottom: 0 } : {}) }}
+            style={{ cursor: isEditable !== false ? 'pointer' : 'default', userSelect: 'none', ...(hasLabelBadge ? { marginBottom: 0 } : {}) }}
           >
             {displayLabel}
           </span>
@@ -302,6 +305,29 @@ export const SubjectInfoCard = ({ id, title, fields, data, extractionAttempted, 
                 <span>{smokeCoLabel}</span>
               </Box>
             </Tooltip>
+          )}
+          {isOccupantField && (
+            <Box
+              component="span"
+              sx={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                px: 0.9,
+                py: 0.25,
+                borderRadius: '999px',
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                lineHeight: 1.2,
+                bgcolor: '#fef3c7',
+                color: '#92400e',
+                border: '1px solid #fcd34d',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <PhotoCameraIcon sx={{ fontSize: 13 }} />
+              <span>plz check the photo's</span>
+            </Box>
           )}
         </div>
 
