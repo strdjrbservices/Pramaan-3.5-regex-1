@@ -183,18 +183,18 @@ export const SubjectInfoCard = ({ id, title, fields, data, extractionAttempted, 
     let fieldPath = (data && data.Subject && data.Subject[field] !== undefined)
       ? ['Subject', field]
       : (data && data.SUBJECT && data.SUBJECT[field] !== undefined)
-      ? ['SUBJECT', field]
-      : (data && data[field] !== undefined)
-      ? [field]
-      : (allData && allData.Subject && allData.Subject[field] !== undefined)
-      ? ['Subject', field]
-      : (allData && allData.SUBJECT && allData.SUBJECT[field] !== undefined)
-      ? ['SUBJECT', field]
-      : (allData && allData[field] !== undefined)
-      ? [field]
-      : (allData && allData.RECONCILIATION && allData.RECONCILIATION[field] !== undefined)
-      ? ['RECONCILIATION', field]
-      : [field];
+        ? ['SUBJECT', field]
+        : (data && data[field] !== undefined)
+          ? [field]
+          : (allData && allData.Subject && allData.Subject[field] !== undefined)
+            ? ['Subject', field]
+            : (allData && allData.SUBJECT && allData.SUBJECT[field] !== undefined)
+              ? ['SUBJECT', field]
+              : (allData && allData[field] !== undefined)
+                ? [field]
+                : (allData && allData.RECONCILIATION && allData.RECONCILIATION[field] !== undefined)
+                  ? ['RECONCILIATION', field]
+                  : [field];
 
     const comparisonStyle = getComparisonStyle ? getComparisonStyle(field, displayValue, comparisonData?.[field]) : {};
 
@@ -202,8 +202,8 @@ export const SubjectInfoCard = ({ id, title, fields, data, extractionAttempted, 
     const displayLabel = (field === 'HOA(per month)' || field === 'HOA (per month)')
       ? 'HOA (per month)'
       : (field === 'HOA(per year)' || field === 'HOA (per year)')
-      ? 'HOA (per year)'
-      : field;
+        ? 'HOA (per year)'
+        : field;
 
     const isStateField = field === 'State';
     const isOccupantField = ['occupant', 'occupancy'].includes(String(field || '').trim().toLowerCase());
@@ -218,22 +218,22 @@ export const SubjectInfoCard = ({ id, title, fields, data, extractionAttempted, 
 
     const smokeCoCommentText = showSmokeCoIndicator
       ? [
-          getFieldValue('Smoke detector comment'),
-          getFieldValue('CO detector comment'),
-          getFieldValue('CO detector(s) comment'),
-          data?.['Smoke detector comment'],
-          data?.['CO detector comment'],
-          allData?.['Smoke detector comment'],
-          allData?.['CO detector comment'],
-          allData?.Subject?.['Smoke detector comment'],
-          allData?.Subject?.['CO detector comment'],
-          allData?.Improvements?.['Additional features'],
-          allData?.IMPROVEMENTS?.['Additional features'],
-        ]
-          .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
-          .map((v) => (typeof v === 'object' && v.value !== undefined ? String(v.value) : String(v)))
-          .join(' ')
-          .toLowerCase()
+        getFieldValue('Smoke detector comment'),
+        getFieldValue('CO detector comment'),
+        getFieldValue('CO detector(s) comment'),
+        data?.['Smoke detector comment'],
+        data?.['CO detector comment'],
+        allData?.['Smoke detector comment'],
+        allData?.['CO detector comment'],
+        allData?.Subject?.['Smoke detector comment'],
+        allData?.Subject?.['CO detector comment'],
+        allData?.Improvements?.['Additional features'],
+        allData?.IMPROVEMENTS?.['Additional features'],
+      ]
+        .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
+        .map((v) => (typeof v === 'object' && v.value !== undefined ? String(v.value) : String(v)))
+        .join(' ')
+        .toLowerCase()
       : '';
     const hasSmokeCoComment =
       showSmokeCoIndicator &&
@@ -252,26 +252,26 @@ export const SubjectInfoCard = ({ id, title, fields, data, extractionAttempted, 
       : `No Smoke/CO detector photo found${hasSmokeCoComment ? ' (comment present)' : ' (comment & photo missing)'}`;
     const smokeCoBadgeColors = hasSmokeCoPhoto
       ? (hasSmokeCoComment
-          ? { bg: '#dcfce7', color: '#166534', border: '#86efac' }
-          : { bg: '#fef3c7', color: '#92400e', border: '#fcd34d' })
+        ? { bg: '#dcfce7', color: '#166534', border: '#86efac' }
+        : { bg: '#fef3c7', color: '#92400e', border: '#fcd34d' })
       : { bg: '#fee2e2', color: '#991b1b', border: '#fca5a5' };
 
     const hasLabelBadge = showSmokeCoIndicator || isOccupantField;
 
     return (
-      <div 
-        key={field} 
-        className={`subject-grid-item ${isHighlighted ? 'highlighted-field' : ''}`} 
-        style={{ 
-          ...itemStyle, 
-          ...comparisonStyle, 
+      <div
+        key={field}
+        className={`subject-grid-item ${isHighlighted ? 'highlighted-field' : ''}`}
+        style={{
+          ...itemStyle,
+          ...comparisonStyle,
           color: 'inherit',
           gridColumn: isLongCommentField ? '1 / -1' : 'auto'
         }}
       >
         <div style={hasLabelBadge ? { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '0.25rem' } : undefined}>
-          <span 
-            className="field-label" 
+          <span
+            className="field-label"
             onClick={() => isEditable !== false && setEditingField && setEditingField(fieldPath)}
             style={{ cursor: isEditable !== false ? 'pointer' : 'default', userSelect: 'none', ...(hasLabelBadge ? { marginBottom: 0 } : {}) }}
           >
@@ -326,7 +326,7 @@ export const SubjectInfoCard = ({ id, title, fields, data, extractionAttempted, 
               }}
             >
               <PhotoCameraIcon sx={{ fontSize: 13 }} />
-              <span>plz check the photo's</span>
+              <span>Please check the photo's</span>
             </Box>
           )}
         </div>
