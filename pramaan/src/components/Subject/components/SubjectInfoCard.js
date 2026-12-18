@@ -19,6 +19,29 @@ const STATE_NAME_TO_CODE = {
 
 const STATES_REQUIRING_SMOKE_CO = new Set(['CA', 'IL', 'VA', 'WI', 'TX']);
 const SMOKE_CO_PHOTO_RE = /\b(?:smoke|carbon\s*monoxide|co\s*(?:detector|alarm)s?|smoke\s*[/&]\s*co|co\s*[/&]\s*smoke|sm\s*[/&]\s*co)\b/i;
+const SUBJECT_INTERIOR_PHOTO_RE = /\b(?:interior|living(?:\s*room)?|kitchen(?:ette)?|bath(?:room)?|bedroom|bdrm|dining(?:\s*room)?|family\s*room|great\s*room|basement|den|office|study|breakfast(?:\s*(?:room|nook|area))?|laundry|foyer|hall(?:way)?|stair(?:way|s)?|fireplace|pantry|closet|utility|attic|rec(?:reation)?\s*room|mud\s*room|powder\s*room|sunroom|bonus\s*room|smoke\s*detector|co\s*detector)\b/i;
+const NON_INTERIOR_CAT_RE = /\b(?:comparable|rental|map|sketch|invoice|insurance|e&o)\b/i;
+
+const getPhotoPreviewSrc = (photo) => {
+  if (!photo) return '';
+  if (typeof photo === 'string') {
+    if (photo.startsWith('data:') || photo.startsWith('http://') || photo.startsWith('https://') || photo.startsWith('blob:')) return photo;
+    return photo.length > 50 ? `data:image/jpeg;base64,${photo}` : photo;
+  }
+  const raw =
+    photo.base64_preview ||
+    photo.image_preview ||
+    photo.base64_image ||
+    photo.image_base64 ||
+    photo.image_data ||
+    photo.data ||
+    photo.src ||
+    photo.url ||
+    '';
+  if (!raw) return '';
+  if (raw.startsWith('data:') || raw.startsWith('http://') || raw.startsWith('https://') || raw.startsWith('blob:')) return raw;
+  return `data:image/jpeg;base64,${raw}`;
+};
 
 const resolveStateCode = (raw) => {
   const clean = String(raw || '').trim().toUpperCase();
@@ -26,10 +49,10 @@ const resolveStateCode = (raw) => {
 };
 
 export const SubjectInfoCard = ({ id, title, fields, data, extractionAttempted, onDataChange, isEditable = true, editingField, setEditingField, highlightedFields, allData, comparisonData, getComparisonStyle, loading, loadingSection, contractExtracted, setContractExtracted, handleExtract, manualValidations, handleManualValidation, onRevisionButtonClick, revisionHandlers, hideEmptyFields = false }) => {
-  const [smokeCoDialogOpen, setSmokeCoDialogOpen] = useState(false);
+  const [photoDialogMode, setPhotoDialogMode] = useState(null);
 
-  const smokeCoPhotos = useMemo(() => {
-    const rawPhotos =
+  const rawPhotos = useMemo(() => {
+    const photos =
       allData?.extracted_photos ||
       allData?.EXTRACTED_PHOTOS ||
       data?.extracted_photos ||
@@ -37,15 +60,34 @@ export const SubjectInfoCard = ({ id, title, fields, data, extractionAttempted, 
       allData?.clean_data?.extracted_photos ||
       allData?.clean_data?.EXTRACTED_PHOTOS ||
       [];
-    if (!Array.isArray(rawPhotos)) return [];
+    return Array.isArray(photos)
+      ? photos.filter((p) => p && p.is_blank !== true && p.is_blank !== 'True')
+      : [];
+  }, [allData, data]);
+
+  const smokeCoPhotos = useMemo(() => {
     return rawPhotos.filter((p) => {
-      if (!p || p.is_blank === true || p.is_blank === 'True') return false;
       const text = [p.caption, p.title, p.normalized_label, p.original_label]
         .filter(Boolean)
         .join(' ');
       return SMOKE_CO_PHOTO_RE.test(text);
     });
-  }, [allData, data]);
+  }, [rawPhotos]);
+
+  const subjectInteriorPhotos = useMemo(() => {
+    return rawPhotos.filter((p) => {
+      const cat = String(p.category || '').trim();
+      if (NON_INTERIOR_CAT_RE.test(cat)) return false;
+      if (/interior/i.test(cat)) return true;
+      const text = [p.caption, p.title, p.normalized_label, p.original_label]
+        .filter(Boolean)
+        .join(' ');
+      if (/\b(?:comparable|comp\s*#?\d+|rental|rent\s*#?\d+|front\s+of\s+subject|rear\s+of\s+subject|street\s+scene|exterior)\b/i.test(text) && !/interior/i.test(text)) {
+        return false;
+      }
+      return SUBJECT_INTERIOR_PHOTO_RE.test(text);
+    });
+  }, [rawPhotos]);
 
   const getFieldValue = (field) => {
     const candidateKeys = [field];
@@ -282,7 +324,7 @@ export const SubjectInfoCard = ({ id, title, fields, data, extractionAttempted, 
               <Box
                 component={hasSmokeCoPhoto ? 'button' : 'span'}
                 type={hasSmokeCoPhoto ? 'button' : undefined}
-                onClick={hasSmokeCoPhoto ? (e) => { e.stopPropagation(); setSmokeCoDialogOpen(true); } : undefined}
+                onClick={hasSmokeCoPhoto ? (e) => { e.stopPropagation(); setPhotoDialogMode('smokeCo'); } : undefined}
                 sx={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -307,27 +349,42 @@ export const SubjectInfoCard = ({ id, title, fields, data, extractionAttempted, 
             </Tooltip>
           )}
           {isOccupantField && (
-            <Box
-              component="span"
-              sx={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                px: 0.9,
-                py: 0.25,
-                borderRadius: '999px',
-                fontSize: '0.72rem',
-                fontWeight: 700,
-                lineHeight: 1.2,
-                bgcolor: '#fef3c7',
-                color: '#92400e',
-                border: '1px solid #fcd34d',
-                whiteSpace: 'nowrap',
-              }}
+            <Tooltip
+              title={
+                subjectInteriorPhotos.length > 0
+                  ? `Click to view all Subject Interior photos (${subjectInteriorPhotos.length})`
+                  : 'Click to view Subject Interior photos (none extracted yet)'
+              }
             >
-              <PhotoCameraIcon sx={{ fontSize: 13 }} />
-              <span>Please check the photo's</span>
-            </Box>
+              <Box
+                component="button"
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPhotoDialogMode('interior');
+                }}
+                sx={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  px: 0.9,
+                  py: 0.25,
+                  borderRadius: '999px',
+                  fontSize: '0.72rem',
+                  fontWeight: 700,
+                  lineHeight: 1.2,
+                  bgcolor: '#fef3c7',
+                  color: '#92400e',
+                  border: '1px solid #fcd34d',
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  '&:hover': { filter: 'brightness(0.95)' },
+                }}
+              >
+                <PhotoCameraIcon sx={{ fontSize: 13 }} />
+                <span>Please check the photo's</span>
+              </Box>
+            </Tooltip>
           )}
         </div>
 
@@ -374,62 +431,80 @@ export const SubjectInfoCard = ({ id, title, fields, data, extractionAttempted, 
         }
       </Box>
 
-      <Dialog
-        open={smokeCoDialogOpen}
-        onClose={() => setSmokeCoDialogOpen(false)}
-        maxWidth="md"
-        fullWidth
-      >
-        <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', py: 1.5 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <PhotoCameraIcon fontSize="small" color="primary" />
-            <Typography variant="subtitle1" fontWeight={700}>
-              Smoke / CO Detector Photos ({smokeCoPhotos.length})
-            </Typography>
-          </Box>
-          <IconButton size="small" onClick={() => setSmokeCoDialogOpen(false)} aria-label="Close">
-            <CloseIcon fontSize="small" />
-          </IconButton>
-        </DialogTitle>
-        <DialogContent dividers>
-          <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 2 }}>
-            {smokeCoPhotos.map((photo, idx) => {
-              const src = photo.base64_preview || photo.image_data || photo.url || '';
-              const label = photo.caption || photo.title || photo.normalized_label || `Photo ${idx + 1}`;
-              return (
-                <Paper key={photo.id || idx} variant="outlined" sx={{ p: 1.25, borderRadius: 2 }}>
-                  {src ? (
-                    <Box
-                      component="img"
-                      src={src}
-                      alt={label}
-                      sx={{
-                        width: '100%',
-                        maxHeight: 280,
-                        objectFit: 'contain',
-                        borderRadius: 1,
-                        bgcolor: '#0f172a',
-                        display: 'block',
-                        mb: 1,
-                      }}
-                    />
-                  ) : (
-                    <Box sx={{ p: 3, textAlign: 'center', color: 'text.secondary', bgcolor: 'grey.100', borderRadius: 1, mb: 1 }}>
-                      Image preview unavailable
-                    </Box>
-                  )}
-                  <Typography variant="body2" fontWeight={600}>{label}</Typography>
-                  {photo.page && (
-                    <Typography variant="caption" color="text.secondary">
-                      Page {photo.page}
-                    </Typography>
-                  )}
-                </Paper>
-              );
-            })}
-          </Box>
-        </DialogContent>
-      </Dialog>
+      {(() => {
+        const activePhotos = photoDialogMode === 'interior' ? subjectInteriorPhotos : smokeCoPhotos;
+        const dialogHeading = photoDialogMode === 'interior'
+          ? `Subject Interior Photos (${activePhotos.length})`
+          : `Smoke / CO Detector Photos (${activePhotos.length})`;
+        return (
+          <Dialog
+            open={Boolean(photoDialogMode)}
+            onClose={() => setPhotoDialogMode(null)}
+            maxWidth="md"
+            fullWidth
+          >
+            <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', py: 1.5 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                <PhotoCameraIcon fontSize="small" color="primary" />
+                <Typography variant="subtitle1" fontWeight={700}>
+                  {dialogHeading}
+                </Typography>
+              </Box>
+              <IconButton size="small" onClick={() => setPhotoDialogMode(null)} aria-label="Close">
+                <CloseIcon fontSize="small" />
+              </IconButton>
+            </DialogTitle>
+            <DialogContent dividers>
+              {activePhotos.length === 0 ? (
+                <Box sx={{ py: 4, textAlign: 'center', color: 'text.secondary' }}>
+                  <Typography variant="body2">
+                    {photoDialogMode === 'interior'
+                      ? 'No Subject Interior photos were found in the extracted report photos.'
+                      : 'No Smoke / CO Detector photos were found.'}
+                  </Typography>
+                </Box>
+              ) : (
+                <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 2 }}>
+                  {activePhotos.map((photo, idx) => {
+                    const src = getPhotoPreviewSrc(photo);
+                    const label = photo.caption || photo.title || photo.normalized_label || photo.original_label || `Photo ${idx + 1}`;
+                    return (
+                      <Paper key={photo.id || idx} variant="outlined" sx={{ p: 1.25, borderRadius: 2 }}>
+                        {src ? (
+                          <Box
+                            component="img"
+                            src={src}
+                            alt={label}
+                            sx={{
+                              width: '100%',
+                              maxHeight: 280,
+                              objectFit: 'contain',
+                              borderRadius: 1,
+                              bgcolor: '#0f172a',
+                              display: 'block',
+                              mb: 1,
+                            }}
+                          />
+                        ) : (
+                          <Box sx={{ p: 3, textAlign: 'center', color: 'text.secondary', bgcolor: 'grey.100', borderRadius: 1, mb: 1 }}>
+                            Image preview unavailable
+                          </Box>
+                        )}
+                        <Typography variant="body2" fontWeight={600}>{label}</Typography>
+                        {photo.page && (
+                          <Typography variant="caption" color="text.secondary">
+                            Page {photo.page}
+                          </Typography>
+                        )}
+                      </Paper>
+                    );
+                  })}
+                </Box>
+              )}
+            </DialogContent>
+          </Dialog>
+        );
+      })()}
     </Paper>
   );
 };
