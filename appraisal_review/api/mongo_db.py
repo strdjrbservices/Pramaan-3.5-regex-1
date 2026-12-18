@@ -60,7 +60,7 @@ def get_report_files_collection():
     return get_mongo_db()["appraisal_report_files"]
 
 
-def mongo_save_report_file(report_id, file_kind, file_bytes, file_name=None, content_type=None):
+def mongo_save_report_file(report_id, file_kind, file_bytes, file_name=None, content_type=None, is_new=False):
     """
     Stores an uploaded XML or PDF file in MongoDB ('appraisal_report_files'),
     chunking into <= 8MB pieces so the 16MB BSON limit is never exceeded.
@@ -70,11 +70,13 @@ def mongo_save_report_file(report_id, file_kind, file_bytes, file_name=None, con
     rid = str(report_id)
     kind = str(file_kind).lower().strip()
     col = get_report_files_collection()
-    col.delete_many({"report_id": rid, "file_kind": kind})
+    if not is_new:
+        col.delete_many({"report_id": rid, "file_kind": kind})
 
     chunk_size = 8 * 1024 * 1024  # 8 MB per chunk
     total_size = len(file_bytes)
     num_chunks = max(1, (total_size + chunk_size - 1) // chunk_size)
+    now = datetime.now(timezone.utc)
     docs = []
     for idx in range(num_chunks):
         chunk = file_bytes[idx * chunk_size:(idx + 1) * chunk_size]
@@ -88,9 +90,9 @@ def mongo_save_report_file(report_id, file_kind, file_bytes, file_name=None, con
             "content_type": content_type,
             "size": total_size,
             "data": chunk,
-            "created_at": datetime.now(timezone.utc),
+            "created_at": now,
         })
-    col.insert_many(docs)
+    col.insert_many(docs, ordered=False)
     return True
 
 
@@ -145,6 +147,16 @@ def get_users_collection():
 # Appraisal Reports Operations
 # ---------------------------------------------------------
 
+def _estimate_blob_chars(val):
+    if isinstance(val, str):
+        return len(val)
+    if isinstance(val, list):
+        return sum(_estimate_blob_chars(x) for x in val)
+    if isinstance(val, dict):
+        return sum(_estimate_blob_chars(v) for v in val.values())
+    return 0
+
+
 def mongo_save_report(
     report_data,
     user_name=None,
@@ -166,14 +178,18 @@ def mongo_save_report(
     has_engagement_letter_file=False,
     html_file_name=None,
     engagement_letter_file_name=None,
+    is_new=False,
 ):
     """
     Saves an appraisal report document into MongoDB (including clean JSON, raw/OCR text,
-    validation logs, and extracted photos/exhibits). If the payload exceeds 12MB, heavy
-    photo/exhibit blobs are automatically offloaded to 'appraisal_photos' so MongoDB's
-    16MB BSON limit is never exceeded.
+    validation logs, and extracted photos/exhibits). Heavy photo/exhibit blobs are
+    offloaded to 'appraisal_photos' without full-payload JSON serialization or deepcopy.
     """
-    rid = str(report_id) if report_id else str(uuid.uuid4())
+    if not report_id:
+        rid = str(uuid.uuid4())
+        is_new = True
+    else:
+        rid = str(report_id)
     now = datetime.now(timezone.utc)
 
     # Build lightweight photos/OCR summary for fast querying
@@ -216,50 +232,61 @@ def mongo_save_report(
         "updated_at": now,
     }
 
-    # Check serialized size; offload heavy photo/map blobs if > 12MB
-    try:
-        est_size = len(json.dumps(doc, default=str).encode("utf-8"))
-    except Exception:
-        est_size = 0
-
     photos_col = get_report_photos_collection()
-    photos_col.delete_many({"report_id": rid})
+    if not is_new:
+        photos_col.delete_many({"report_id": rid})
 
-    if est_size > 12 * 1024 * 1024 and isinstance(report_data, dict):
-        import copy
-        slim_report = copy.deepcopy(report_data)
-        offloaded_items = []
+    # Fast size check on heavy photo/map fields only (avoids serializing 30MB+ via json.dumps)
+    offloaded_items = []
+    if isinstance(report_data, dict):
+        heavy_keys = ("EXTRACTED_PHOTOS", "extracted_photos", "MAP_EXHIBITS_ANALYSIS", "map_exhibits_analysis")
+        heavy_chars = sum(_estimate_blob_chars(report_data[k]) for k in heavy_keys if k in report_data)
+        if heavy_chars > 2 * 1024 * 1024:
+            slim_report = dict(report_data)
 
-        for p_key in ("EXTRACTED_PHOTOS", "extracted_photos"):
-            val = slim_report.pop(p_key, None)
-            if isinstance(val, list) and val:
-                for idx, item in enumerate(val):
+            for p_key in ("EXTRACTED_PHOTOS", "extracted_photos"):
+                val = slim_report.pop(p_key, None)
+                if isinstance(val, list) and val:
+                    for idx, item in enumerate(val):
+                        offloaded_items.append({
+                            "_id": f"{rid}:{p_key}:{idx}",
+                            "report_id": rid,
+                            "key": p_key,
+                            "idx": idx,
+                            "data": item,
+                        })
+
+            for m_key in ("MAP_EXHIBITS_ANALYSIS", "map_exhibits_analysis"):
+                val = slim_report.pop(m_key, None)
+                if val is not None:
                     offloaded_items.append({
-                        "_id": f"{rid}:{p_key}:{idx}",
+                        "_id": f"{rid}:{m_key}:0",
                         "report_id": rid,
-                        "key": p_key,
-                        "idx": idx,
-                        "data": item,
+                        "key": m_key,
+                        "idx": 0,
+                        "data": val,
                     })
 
-        for m_key in ("MAP_EXHIBITS_ANALYSIS", "map_exhibits_analysis"):
-            val = slim_report.pop(m_key, None)
-            if val is not None:
-                offloaded_items.append({
-                    "_id": f"{rid}:{m_key}:0",
-                    "report_id": rid,
-                    "key": m_key,
-                    "idx": 0,
-                    "data": val,
-                })
-
-        if offloaded_items:
-            photos_col.insert_many(offloaded_items)
-            doc["report_data"] = slim_report
-            doc["photos_offloaded"] = True
+            if offloaded_items:
+                doc["report_data"] = slim_report
+                doc["photos_offloaded"] = True
 
     col = get_reports_collection()
-    col.replace_one({"_id": rid}, doc, upsert=True)
+    if offloaded_items:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_photos = pool.submit(photos_col.insert_many, offloaded_items, ordered=False)
+            f_doc = pool.submit(
+                col.insert_one if is_new else (lambda d: col.replace_one({"_id": rid}, d, upsert=True)),
+                doc,
+            )
+            f_photos.result()
+            f_doc.result()
+    else:
+        if is_new:
+            col.insert_one(doc)
+        else:
+            col.replace_one({"_id": rid}, doc, upsert=True)
     return doc
 
 

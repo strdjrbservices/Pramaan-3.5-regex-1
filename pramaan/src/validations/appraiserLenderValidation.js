@@ -459,6 +459,8 @@ export const checkAppraiserInspection = (field, text, allData) => {
 };
 
 const ALLOWED_FASTAPP_LENDER_CLIENT_NAMES = new Set([
+    'fastapp',
+    'fastapp appraisal management',
     'fastapp appraisal management company',
     'fastapp appraisal',
     'fastapp company',
@@ -477,12 +479,13 @@ export const checkLenderClientFastappName = (field, text) => {
         .trim();
 
     if (!raw || !ALLOWED_FASTAPP_LENDER_CLIENT_NAMES.has(norm)) {
+        const allowedList = 'Fastapp, Fastapp Appraisal Management, Fastapp Appraisal Management Company, Fastapp Appraisal, Fastapp Company, Fastapp Management Company';
         return {
             isError: true,
             skipBlankFilter: true,
             message: raw
-                ? `Invalid LENDER/CLIENT Name ('${raw}'). Must be one of: Fastapp Appraisal Management Company, Fastapp Appraisal, Fastapp Company, Fastapp Management Company.`
-                : `LENDER/CLIENT Name is not present. Must be one of: Fastapp Appraisal Management Company, Fastapp Appraisal, Fastapp Company, Fastapp Management Company.`
+                ? `Invalid LENDER/CLIENT Name ('${raw}'). Must be one of: ${allowedList}.`
+                : `LENDER/CLIENT Name is not present. Must be one of: ${allowedList}.`
         };
     }
 

@@ -452,7 +452,9 @@ export const getCleanDisplayJson = (data) => {
   ]);
 
   const ignoredInternalKeys = new Set([
-    'clean_data', 'raw', 'raw_data', 'extracted_photos', 'map_images', 'sketch_images',
+    'clean_data', 'raw', 'raw_data', 'extracted_photos', 'EXTRACTED_PHOTOS',
+    'MAP_EXHIBITS_ANALYSIS', 'map_exhibits_analysis', 'PAGES_TEXT', 'pages_text',
+    'map_images', 'sketch_images',
     'sales_grid_custom_rows', 'has_1004mc', 'has_uspap_identification', 'has_invoice',
     'has_uad_pages', 'uad_pages', 'uad_details', 'limiting_conditions_pages',
     'limiting_conditions_presence', 'certification_pages', 'certification_presence',

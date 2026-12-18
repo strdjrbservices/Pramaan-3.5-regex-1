@@ -559,82 +559,90 @@ class SaveReportView(APIView):
                 if engagement_letter_data and 'engagement_letter_data' not in report_data:
                     report_data['engagement_letter_data'] = engagement_letter_data
 
-            # 1. Primary Save to MongoDB
-            saved_id = None
+            # 1. Primary Save to MongoDB (run report doc & file uploads concurrently)
+            import uuid as _uuid
+            from concurrent.futures import ThreadPoolExecutor
+            saved_id = str(_uuid.uuid4())
+            saved_doc = None
+
+            file_tasks = []
+            for upload_obj, f_kind, default_name, default_ct in (
+                (xml_upload, 'xml', 'report.xml', 'application/xml'),
+                (pdf_upload, 'pdf', 'report.pdf', 'application/pdf'),
+                (html_upload, 'html', 'order.html', 'text/html'),
+                (engagement_upload, 'engagement_letter', 'engagement_letter.pdf', 'application/pdf'),
+            ):
+                if upload_obj:
+                    upload_obj.seek(0)
+                    raw_bytes = upload_obj.read()
+                    if raw_bytes:
+                        file_tasks.append((
+                            f_kind,
+                            raw_bytes,
+                            getattr(upload_obj, 'name', default_name),
+                            getattr(upload_obj, 'content_type', default_ct) or default_ct,
+                        ))
+
             try:
                 from .mongo_db import mongo_save_report, mongo_save_report_file
-                saved_doc = mongo_save_report(
-                    report_data=report_data,
-                    user_name=user_name,
-                    file_name=file_name,
-                    validation_log=validation_log,
-                    status=status_val,
-                    clean_json=clean_json,
-                    raw_text=raw_text,
-                    extraction_source=extraction_source,
-                    form_type=form_type,
-                    has_xml_file=bool(xml_upload),
-                    has_pdf_file=bool(pdf_upload),
-                    xml_file_name=getattr(xml_upload, 'name', None) if xml_upload else None,
-                    pdf_file_name=getattr(pdf_upload, 'name', None) if pdf_upload else None,
-                    html_data=html_data,
-                    engagement_letter_data=engagement_letter_data,
-                    has_html_file=bool(html_upload),
-                    has_engagement_letter_file=bool(engagement_upload),
-                    html_file_name=getattr(html_upload, 'name', None) if html_upload else None,
-                    engagement_letter_file_name=getattr(engagement_upload, 'name', None) if engagement_upload else None,
-                )
-                saved_id = saved_doc.get("id")
-                if saved_id and xml_upload:
-                    xml_upload.seek(0)
-                    mongo_save_report_file(
-                        saved_id,
-                        'xml',
-                        xml_upload.read(),
-                        file_name=getattr(xml_upload, 'name', 'report.xml'),
-                        content_type=getattr(xml_upload, 'content_type', 'application/xml') or 'application/xml',
+                with ThreadPoolExecutor(max_workers=1 + len(file_tasks)) as pool:
+                    fut_report = pool.submit(
+                        mongo_save_report,
+                        report_data=report_data,
+                        user_name=user_name,
+                        file_name=file_name,
+                        validation_log=validation_log,
+                        status=status_val,
+                        report_id=saved_id,
+                        clean_json=clean_json,
+                        raw_text=raw_text,
+                        extraction_source=extraction_source,
+                        form_type=form_type,
+                        has_xml_file=bool(xml_upload),
+                        has_pdf_file=bool(pdf_upload),
+                        xml_file_name=getattr(xml_upload, 'name', None) if xml_upload else None,
+                        pdf_file_name=getattr(pdf_upload, 'name', None) if pdf_upload else None,
+                        html_data=html_data,
+                        engagement_letter_data=engagement_letter_data,
+                        has_html_file=bool(html_upload),
+                        has_engagement_letter_file=bool(engagement_upload),
+                        html_file_name=getattr(html_upload, 'name', None) if html_upload else None,
+                        engagement_letter_file_name=getattr(engagement_upload, 'name', None) if engagement_upload else None,
+                        is_new=True,
                     )
-                if saved_id and pdf_upload:
-                    pdf_upload.seek(0)
-                    mongo_save_report_file(
-                        saved_id,
-                        'pdf',
-                        pdf_upload.read(),
-                        file_name=getattr(pdf_upload, 'name', 'report.pdf'),
-                        content_type=getattr(pdf_upload, 'content_type', 'application/pdf') or 'application/pdf',
-                    )
-                if saved_id and html_upload:
-                    html_upload.seek(0)
-                    mongo_save_report_file(
-                        saved_id,
-                        'html',
-                        html_upload.read(),
-                        file_name=getattr(html_upload, 'name', 'order.html'),
-                        content_type=getattr(html_upload, 'content_type', 'text/html') or 'text/html',
-                    )
-                if saved_id and engagement_upload:
-                    engagement_upload.seek(0)
-                    mongo_save_report_file(
-                        saved_id,
-                        'engagement_letter',
-                        engagement_upload.read(),
-                        file_name=getattr(engagement_upload, 'name', 'engagement_letter.pdf'),
-                        content_type=getattr(engagement_upload, 'content_type', 'application/pdf') or 'application/pdf',
-                    )
+                    fut_files = [
+                        pool.submit(
+                            mongo_save_report_file,
+                            saved_id,
+                            f_kind,
+                            raw_bytes,
+                            file_name=f_name,
+                            content_type=f_ct,
+                            is_new=True,
+                        )
+                        for f_kind, raw_bytes, f_name, f_ct in file_tasks
+                    ]
+                    saved_doc = fut_report.result()
+                    for ff in fut_files:
+                        ff.result()
             except Exception as m_err:
                 logger.error(f"MongoDB save_report note: {m_err}")
 
-            # 2. Dual-write to local SQLite if available (best-effort)
+            # 2. Dual-write slimmed report to local SQLite cache (avoid writing 20-40MB photo blobs to SQLite)
             try:
+                sqlite_report_data = (
+                    saved_doc.get("report_data")
+                    if isinstance(saved_doc, dict) and isinstance(saved_doc.get("report_data"), dict)
+                    else report_data
+                )
                 kwargs_create = {
-                    "report_data": report_data,
+                    "id": saved_id,
+                    "report_data": sqlite_report_data,
                     "user_name": user_name,
                     "file_name": file_name,
                     "validation_log": validation_log,
                     "status": status_val,
                 }
-                if saved_id:
-                    kwargs_create["id"] = saved_id
                 AppraisalReport.objects.create(**kwargs_create)
             except Exception as sq_err:
                 logger.debug(f"Local SQLite save note: {sq_err}")

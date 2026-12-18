@@ -6787,7 +6787,15 @@ function Subject({ defaultFormType }) {
     try {
       const totalTime = formatTimeHHMMSS(fileUploadTimer);
 
-      const cleanedData = JSON.parse(JSON.stringify(data));
+      const cleanedData = { ...data };
+      if (cleanedData.clean_data && typeof cleanedData.clean_data === 'object') {
+        const slimCleanData = { ...cleanedData.clean_data };
+        delete slimCleanData.EXTRACTED_PHOTOS;
+        delete slimCleanData.extracted_photos;
+        delete slimCleanData.MAP_EXHIBITS_ANALYSIS;
+        delete slimCleanData.map_exhibits_analysis;
+        cleanedData.clean_data = slimCleanData;
+      }
 
 
       const sectionOrder = [
