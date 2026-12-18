@@ -126,7 +126,6 @@ else:
 
 AUTHENTICATION_BACKENDS = [
     'api.mongo_db.MongoAuthBackend',
-    'django.contrib.auth.backends.ModelBackend',
 ]
 
 AUTH_PASSWORD_VALIDATORS = [

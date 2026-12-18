@@ -2,6 +2,7 @@ import os
 import json
 import uuid
 import logging
+import threading
 from datetime import datetime, timezone
 from urllib.parse import quote_plus
 import pymongo
@@ -262,7 +263,7 @@ def mongo_save_report(
     return doc
 
 
-def mongo_get_reports(limit=100):
+def mongo_get_reports(limit=100, raise_on_error=False):
     """
     Retrieves summary report list for the history / reports table.
     Matches AppraisalReportListSerializer fields:
@@ -313,6 +314,8 @@ def mongo_get_reports(limit=100):
         return results
     except Exception as e:
         logger.error(f"Error fetching reports from MongoDB: {e}")
+        if raise_on_error:
+            raise
         return []
 
 
@@ -473,77 +476,110 @@ def mongo_get_all_users():
     return list(col.find({}))
 
 
+def mongo_delete_user(username):
+    """
+    Deletes a user document by username from MongoDB.
+    """
+    col = get_users_collection()
+    res = col.delete_one({"username": username})
+    return res.deleted_count > 0
+
+
 _LAST_USERS_SYNC = 0.0
+_SYNC_USERS_LOCK = threading.Lock()
 
 
 def sync_users_from_mongo_to_django(min_interval_sec=0.0):
     """
-    Restores / synchronizes all users from MongoDB into local Django SQLite user table.
+    Restores / synchronizes all users from MongoDB into local Django SQLite user table,
+    and removes stale SQLite-only users that do not exist in MongoDB.
     Ensures default admin user 'strdjrbservices' exists.
     """
     global _LAST_USERS_SYNC
     import time
-    now_ts = time.time()
-    if min_interval_sec > 0 and (now_ts - _LAST_USERS_SYNC) < min_interval_sec:
-        return 0
-    _LAST_USERS_SYNC = now_ts
+    with _SYNC_USERS_LOCK:
+        now_ts = time.time()
+        if min_interval_sec > 0 and (now_ts - _LAST_USERS_SYNC) < min_interval_sec:
+            return 0
+        _LAST_USERS_SYNC = now_ts
 
-    try:
-        from django.contrib.auth import get_user_model
-        from django.contrib.auth.hashers import make_password
-        User = get_user_model()
-        
-        # 1. Ensure default admin user is seeded into Mongo if not present
-        default_admin_name = os.environ.get("ADMIN_USERNAME", "strdjrbservices")
-        default_admin_pass = os.environ.get("ADMIN_PASSWORD", "Admin")
-        default_admin_email = os.environ.get("ADMIN_EMAIL", "strdjrbservices@gmail.com")
+        try:
+            from django.contrib.auth import get_user_model
+            from django.contrib.auth.hashers import make_password
+            User = get_user_model()
+            
+            # 1. Ensure default admin user is seeded into Mongo if not present
+            default_admin_name = os.environ.get("ADMIN_USERNAME", "strdjrbservices")
+            default_admin_pass = os.environ.get("ADMIN_PASSWORD", "Admin")
+            default_admin_email = os.environ.get("ADMIN_EMAIL", "strdjrbservices@gmail.com")
 
-        existing_admin = mongo_get_user(default_admin_name)
-        if not existing_admin:
-            logger.info(f"Seeding default admin '{default_admin_name}' into MongoDB...")
-            mongo_save_user(
-                username=default_admin_name,
-                password_hash=make_password(default_admin_pass),
-                email=default_admin_email,
-                is_active=True,
-                is_staff=True,
-                is_superuser=True
-            )
+            existing_admin = mongo_get_user(default_admin_name)
+            if not existing_admin:
+                logger.info(f"Seeding default admin '{default_admin_name}' into MongoDB...")
+                mongo_save_user(
+                    username=default_admin_name,
+                    password_hash=make_password(default_admin_pass),
+                    email=default_admin_email,
+                    is_active=True,
+                    is_staff=True,
+                    is_superuser=True
+                )
 
-        # 2. Sync all Mongo users into local Django SQLite
-        mongo_users = mongo_get_all_users()
-        logger.info(f"Found {len(mongo_users)} user(s) in MongoDB to sync.")
-        
-        for m_user in mongo_users:
-            try:
-                uname = m_user.get("username")
-                if not uname:
-                    continue
-                
-                pwd_hash = m_user.get("password") or ""
-                email = m_user.get("email") or ""
-                is_active = bool(m_user.get("is_active", True))
-                is_staff = bool(m_user.get("is_staff", False))
-                is_superuser = bool(m_user.get("is_superuser", False))
+            # 2. Sync all Mongo users into local Django SQLite
+            mongo_users = mongo_get_all_users()
+            logger.info(f"Found {len(mongo_users)} user(s) in MongoDB to sync.")
+            mongo_usernames = set()
 
-                u, created = User.objects.get_or_create(username=uname)
-                u.email = email
-                if pwd_hash:
-                    if not pwd_hash.startswith("pbkdf2_") and not pwd_hash.startswith("argon2"):
-                        pwd_hash = make_password(pwd_hash)
-                    u.password = pwd_hash
-                elif created or not u.password:
-                    u.set_unusable_password()
-                u.is_active = is_active
-                u.is_staff = is_staff
-                u.is_superuser = is_superuser
-                u.save()
-                logger.info(f"Synchronized user '{uname}' (active={is_active}, created={created})")
-            except Exception as u_err:
-                logger.warning(f"Skipping user sync error for {m_user.get('username')}: {u_err}")
+            for m_user in mongo_users:
+                try:
+                    uname = m_user.get("username")
+                    if not uname:
+                        continue
+                    mongo_usernames.add(uname)
 
-    except Exception as e:
-        logger.error(f"Error during sync_users_from_mongo_to_django: {e}")
+                    pwd_hash = m_user.get("password") or ""
+                    email = m_user.get("email") or ""
+                    is_active = bool(m_user.get("is_active", True))
+                    is_staff = bool(m_user.get("is_staff", False))
+                    is_superuser = bool(m_user.get("is_superuser", False))
+
+                    u, created = User.objects.get_or_create(username=uname)
+                    u._skip_mongo_sync = True
+                    u.email = email
+                    if pwd_hash:
+                        if not pwd_hash.startswith("pbkdf2_") and not pwd_hash.startswith("argon2"):
+                            pwd_hash = make_password(pwd_hash)
+                        u.password = pwd_hash
+                    elif created or not u.password:
+                        u.set_unusable_password()
+                    u.is_active = is_active
+                    u.is_staff = is_staff
+                    u.is_superuser = is_superuser
+                    u.save()
+                    logger.info(f"Synchronized user '{uname}' (active={is_active}, created={created})")
+                except Exception as u_err:
+                    logger.warning(f"Skipping user sync error for {m_user.get('username')}: {u_err}")
+
+            # 3. Prune stale local SQLite users that do not exist in MongoDB
+            if mongo_usernames:
+                stale_qs = User.objects.exclude(username__in=mongo_usernames)
+                stale_count = stale_qs.count()
+                if stale_count:
+                    stale_names = list(stale_qs.values_list("username", flat=True))
+                    stale_qs.delete()
+                    logger.info(f"Pruned {stale_count} stale local user(s) not in MongoDB: {stale_names}")
+
+        except Exception as e:
+            logger.error(f"Error during sync_users_from_mongo_to_django: {e}")
+
+
+def sync_all_from_mongo_to_django(min_interval_sec=10.0):
+    """
+    Synchronizes users, appraisal reports, and contact messages from MongoDB into local SQLite.
+    """
+    sync_users_from_mongo_to_django(min_interval_sec=min_interval_sec)
+    sync_reports_from_mongo_to_django(min_interval_sec=min_interval_sec)
+    sync_messages_from_mongo_to_django(min_interval_sec=min_interval_sec)
 
 
 # ---------------------------------------------------------
@@ -555,9 +591,9 @@ from django.contrib.auth.hashers import check_password, make_password
 
 class MongoAuthBackend(ModelBackend):
     """
-    Custom Django Authentication Backend that checks Django SQLite first,
-    and falls back to MongoDB Atlas 'users' collection.
-    If authenticated via MongoDB, automatically restores user into local SQLite.
+    Custom Django Authentication Backend that treats MongoDB Atlas 'users'
+    as the single source of truth, syncing authenticated users into local SQLite,
+    with fallback to local SQLite only if MongoDB is unreachable.
     """
     def authenticate(self, request, username=None, password=None, **kwargs):
         if not username or not password:
@@ -566,24 +602,7 @@ class MongoAuthBackend(ModelBackend):
         from django.contrib.auth import get_user_model
         User = get_user_model()
 
-        # 1. Attempt standard local Django authentication
-        user = super().authenticate(request, username=username, password=password, **kwargs)
-        if user is not None:
-            # Sync user to MongoDB to keep Mongo up to date
-            try:
-                mongo_save_user(
-                    username=user.username,
-                    password_hash=user.password,
-                    email=user.email,
-                    is_active=user.is_active,
-                    is_staff=user.is_staff,
-                    is_superuser=user.is_superuser
-                )
-            except Exception:
-                pass
-            return user
-
-        # 2. Check MongoDB directly
+        # 1. Primary: Check MongoDB Atlas directly
         try:
             m_user = mongo_get_user(username)
             if not m_user:
@@ -610,8 +629,9 @@ class MongoAuthBackend(ModelBackend):
                 )
 
             if is_valid:
-                # Sync into local SQLite
+                # Sync into local SQLite cache
                 u, _ = User.objects.get_or_create(username=username)
+                u._skip_mongo_sync = True
                 u.email = m_user.get("email", "")
                 u.password = stored_pwd
                 u.is_active = m_user.get("is_active", True)
@@ -621,13 +641,14 @@ class MongoAuthBackend(ModelBackend):
 
                 if u.is_active:
                     return u
-                else:
-                    logger.warning(f"User '{username}' found in MongoDB but is marked inactive.")
-                    return None
+                logger.warning(f"User '{username}' found in MongoDB but is marked inactive.")
+                return None
+            return None
         except Exception as e:
-            logger.error(f"MongoAuthBackend authentication error: {e}")
+            logger.error(f"MongoAuthBackend authentication error (falling back to SQLite): {e}")
 
-        return None
+        # 2. Offline fallback: local Django SQLite authentication
+        return super().authenticate(request, username=username, password=password, **kwargs)
 
 
 # ---------------------------------------------------------

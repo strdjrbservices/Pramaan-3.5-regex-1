@@ -80,6 +80,8 @@ def sync_user_to_mongo_on_save(sender, instance, **kwargs):
     """
     Ensures any user created or updated (e.g., approved in Django Admin) is synced to MongoDB.
     """
+    if getattr(instance, "_skip_mongo_sync", False):
+        return
     try:
         from .mongo_db import mongo_save_user
         mongo_save_user(

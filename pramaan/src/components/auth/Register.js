@@ -44,13 +44,46 @@ const Register = () => {
 
   const navigate = useNavigate();
 
+  const formatRegisterError = (errorData, fallbackText) => {
+    if (!errorData || typeof errorData !== 'object') {
+      return fallbackText || 'Registration failed';
+    }
+    if (typeof errorData.detail === 'string' && errorData.detail) {
+      return errorData.detail;
+    }
+    if (typeof errorData.message === 'string' && errorData.message) {
+      return errorData.message;
+    }
+    const fieldMessages = Object.entries(errorData)
+      .flatMap(([field, msgs]) => {
+        const list = Array.isArray(msgs) ? msgs : [msgs];
+        return list
+          .filter(Boolean)
+          .map((msg) => (field === 'non_field_errors' ? String(msg) : `${field}: ${msg}`));
+      });
+    return fieldMessages.length > 0 ? fieldMessages.join(' ') : (fallbackText || 'Registration failed');
+  };
+
   const handleRegister = async (e) => {
     e.preventDefault();
     setError('');
     setSuccess(false);
 
+    const trimmedUsername = username.trim();
+    const trimmedEmail = email.trim();
+
     if (!agreeTerms) {
       setError("You must agree to the terms and conditions");
+      return;
+    }
+
+    if (!trimmedUsername) {
+      setError("Username is required");
+      return;
+    }
+
+    if (/\s/.test(trimmedUsername)) {
+      setError("Username cannot contain spaces (use letters, numbers, or @/./+/-/_)");
       return;
     }
 
@@ -67,7 +100,11 @@ const Register = () => {
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username, email, password }),
+          body: JSON.stringify({
+            username: trimmedUsername,
+            email: trimmedEmail,
+            password,
+          }),
         }
       );
 
@@ -77,8 +114,14 @@ const Register = () => {
           navigate('/login');
         }, 2000);
       } else {
-        const errorData = await response.json();
-        setError(errorData.detail || errorData.message || 'Registration failed');
+        const rawText = await response.text();
+        let errorData = null;
+        try {
+          errorData = rawText ? JSON.parse(rawText) : null;
+        } catch {
+          errorData = null;
+        }
+        setError(formatRegisterError(errorData, rawText && rawText.length < 200 ? rawText : 'Registration failed'));
       }
     } catch (err) {
       setError('Registration failed. Please check your connection.');

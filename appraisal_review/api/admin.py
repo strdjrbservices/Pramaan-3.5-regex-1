@@ -15,7 +15,8 @@ except admin.sites.NotRegistered:
 @admin.register(User)
 class MongoSyncedUserAdmin(BaseUserAdmin):
     """
-    User admin that auto-syncs all users from MongoDB Atlas on changelist/query.
+    User admin that auto-syncs all users from MongoDB Atlas on changelist/query
+    and mirrors deletions back to MongoDB.
     """
     def get_queryset(self, request):
         try:
@@ -24,6 +25,25 @@ class MongoSyncedUserAdmin(BaseUserAdmin):
         except Exception:
             pass
         return super().get_queryset(request)
+
+    def delete_model(self, request, obj):
+        username = obj.username
+        super().delete_model(request, obj)
+        try:
+            from .mongo_db import mongo_delete_user
+            mongo_delete_user(username)
+        except Exception:
+            pass
+
+    def delete_queryset(self, request, queryset):
+        usernames = [obj.username for obj in queryset]
+        super().delete_queryset(request, queryset)
+        try:
+            from .mongo_db import mongo_delete_user
+            for uname in usernames:
+                mongo_delete_user(uname)
+        except Exception:
+            pass
 
 @admin.register(UploadedFile)
 class UploadedFileAdmin(admin.ModelAdmin):

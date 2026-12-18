@@ -671,9 +671,8 @@ class GetReportsView(APIView):
             # 1. Primary: Retrieve from MongoDB Atlas
             try:
                 from .mongo_db import mongo_get_reports
-                reports = mongo_get_reports(limit=100)
-                if reports and len(reports) > 0:
-                    return Response(reports, status=status.HTTP_200_OK)
+                reports = mongo_get_reports(limit=100, raise_on_error=True)
+                return Response(reports, status=status.HTTP_200_OK)
             except Exception as m_err:
                 logger.error(f"MongoDB get_reports note: {m_err}")
 
