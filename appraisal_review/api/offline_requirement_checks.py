@@ -333,8 +333,27 @@ def evaluate_state_requirements(pdf_path: str, extracted_data: Optional[Dict[str
         or data.get("Appraiser Fee")
         or data.get("Appraisal Fee")
     )
-    if appraiser_fee_val and (str(appraiser_fee_val).strip() in ["", "0", "0.00"] or "simple" in str(appraiser_fee_val).lower()):
-        appraiser_fee_val = None
+    def _parse_valid_fee(val: Any) -> Optional[str]:
+        if not val:
+            return None
+        s = str(val).strip()
+        low = s.lower()
+        if not s or low in {"none", "n/a", "na", "0", "0.00", "-", "—"}:
+            return None
+        if any(tok in low for tok in ["simple", "sf", "sq ft", "square"]):
+            return None
+        m_num = re.search(r"(\d[\d,]*(?:\.\d{1,2})?)", s)
+        if not m_num:
+            return None
+        try:
+            num_f = float(m_num.group(1).replace(",", ""))
+        except ValueError:
+            return None
+        if num_f <= 0.0:
+            return None
+        return f"${num_f:.2f}"
+
+    appraiser_fee_val = _parse_valid_fee(appraiser_fee_val)
 
     from .pdf_extractor_offline import APPRAISER_FEE_PATTERNS, extract_amc_license_from_text
     fee_page, fee_snippet = _find_keyword_in_pages(
@@ -342,26 +361,11 @@ def evaluate_state_requirements(pdf_path: str, extracted_data: Optional[Dict[str
         [p.pattern for p in APPRAISER_FEE_PATTERNS]
     )
 
-    if fee_snippet and any(tok in str(fee_snippet).lower() for tok in ["simple", "sf", "sq ft", "square"]):
-        fee_page = None
-        fee_snippet = None
+    valid_snippet_fee = _parse_valid_fee(fee_snippet)
+    chosen_fee = valid_snippet_fee or appraiser_fee_val
 
-    chosen_fee = fee_snippet or appraiser_fee_val
-
-    if chosen_fee or fee_page:
-        val_clean = str(chosen_fee or "").strip()
-        m_num = re.search(r"([0-9,]+(?:\.\d{2})?)", val_clean)
-        if m_num:
-            try:
-                num_f = float(m_num.group(1).replace(",", ""))
-                if 50.0 <= num_f <= 25000.0:
-                    val_clean = f"${num_f:.2f}"
-            except ValueError:
-                pass
-        if val_clean and val_clean.lower() not in ["none", "n/a", "na", "0", "0.00"]:
-            disp_fee = f"Appraiser fee = {val_clean}."
-        else:
-            disp_fee = "Appraiser fee disclosed."
+    if chosen_fee:
+        disp_fee = f"Appraiser fee = {chosen_fee}."
         details.append({
             "requirement": "Appraiser Fee Disclosed in Report Body",
             "status": "Fulfilled",
