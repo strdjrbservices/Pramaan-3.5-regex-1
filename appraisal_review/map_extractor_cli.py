@@ -2314,23 +2314,18 @@ class MapExtractor:
         # 9. White / Light Gray Cards (Subject & White/Gray Card Pins)
         white_mask = cv2.inRange(hsv, np.array([0, 0, 185]), np.array([180, 42, 255]))
 
-        is_aerial = bool(re.search(r'aerial|satellite', map_type, re.IGNORECASE))
-        if is_aerial:
-            color_configs = [
-                ("red", red_mask, (0, 0, 255))
-            ]
-        else:
-            color_configs = [
-                ("red", red_mask, (0, 0, 255)),
-                ("blue", blue_mask, (255, 0, 0)),
-                ("green", green_mask, (0, 180, 0)),
-                ("orange", orange_mask, (0, 140, 255)),
-                ("teal", teal_mask, (200, 200, 0)),
-                ("yellow", yellow_mask, (0, 215, 255)),
-                ("purple", purple_mask, (200, 50, 180)),
-                ("green", pastel_green_mask, (0, 200, 100)),
-                ("white", white_mask, (200, 200, 200)),
-            ]
+        # Scan all pin color masks on every map type (including Aerial/Satellite maps, which may also plot comparables)
+        color_configs = [
+            ("red", red_mask, (0, 0, 255)),
+            ("blue", blue_mask, (255, 0, 0)),
+            ("green", green_mask, (0, 180, 0)),
+            ("orange", orange_mask, (0, 140, 255)),
+            ("teal", teal_mask, (200, 200, 0)),
+            ("yellow", yellow_mask, (0, 215, 255)),
+            ("purple", purple_mask, (200, 50, 180)),
+            ("green", pastel_green_mask, (0, 200, 100)),
+            ("white", white_mask, (200, 200, 200)),
+        ]
 
         pin_counter = 0
         base_name = os.path.splitext(os.path.basename(source_filename))[0]
@@ -2339,10 +2334,10 @@ class MapExtractor:
         seen_global_boxes = []
         morph_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
 
-        # Fast Primary Pass (for Location / Rental Maps): Full-page OCR box clustering
+        # Fast Primary Pass (for Location / Rental / Aerial Maps): Full-page OCR box clustering
         # Captures every callout card (Subject, Comps, Rentals, Listings) regardless of pointer tails or borders.
         full_page_pins_found = 0
-        if not is_aerial:
+        if True:
             try:
                 ih, iw = img.shape[:2]
                 # Crop white page margins so embedded landscape maps inside portrait pages get full OCR resolution
@@ -4371,6 +4366,28 @@ class MapExtractor:
                     else:
                         sub["address"] = ref_sub.get("address") or sub.get("street") or ""
             comps = [p for p in pins if p.get("item_type") in ("Comparable", "Rental", "Listing")]
+            if sub:
+                _sub_st_norm = re.sub(r'[^a-z0-9]+', ' ', (sub.get("street") or sub.get("address") or "").lower()).strip()
+                _sub_hn_m = re.match(r'^(\d+)\b', _sub_st_norm)
+                _sub_hn = _sub_hn_m.group(1) if _sub_hn_m else ""
+                _sub_words = [w for w in _sub_st_norm.split() if len(w) >= 3 and not w.isdigit()]
+                if _sub_hn and _sub_words:
+                    _filtered_comps = []
+                    for _c in comps:
+                        _c_lbl = _c.get("label") or ""
+                        _c_st_norm = re.sub(r'[^a-z0-9]+', ' ', (_c.get("street") or _c.get("address") or "").lower()).strip()
+                        _c_hn_m = re.match(r'^(\d+)\b', _c_st_norm)
+                        _c_hn = _c_hn_m.group(1) if _c_hn_m else ""
+                        if (
+                            _c.get("item_type") == "Comparable"
+                            and not re.search(r'\d+', _c_lbl)
+                            and _c_hn == _sub_hn
+                            and any(w in _c_st_norm for w in _sub_words)
+                        ):
+                            continue
+                        _filtered_comps.append(_c)
+                    comps = _filtered_comps
+                    pins = [p for p in pins if p.get("item_type") == "Subject" or p in comps]
 
             _GRID_STOP = {
                 "n", "s", "e", "w", "ne", "nw", "se", "sw", "north", "south", "east", "west",
@@ -4548,10 +4565,12 @@ class MapExtractor:
                     c["label"] = f"Rental #{c_num}" if c_num else "Rental"
 
             # Second-pass map extraction: scan PDF vector text & full-page OCR for any grid/rental
-            # comparables that actually appear on this map page but were missed by HSV contours.
-            if (is_loc or is_rent) and (refs.get("sales_comps") or refs.get("rental_comps")):
+            # comparables that actually appear on this map page (including Aerial/Satellite maps)
+            # but were missed by HSV contours.
+            is_aer = bool(re.search(r'aerial|satellite', m_type, re.IGNORECASE))
+            if (is_loc or is_rent or is_aer) and (refs.get("sales_comps") or refs.get("rental_comps")):
                 target_refs = []
-                if is_loc:
+                if is_loc or is_aer:
                     for gc in refs.get("sales_comps", []):
                         target_refs.append((gc, False))
                     for rc in refs.get("rental_comps", []):

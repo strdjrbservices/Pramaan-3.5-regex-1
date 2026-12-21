@@ -1833,7 +1833,65 @@ class ContractGroundTruthVerifier:
             if pg not in cand and p["is_scanned"]:
                 cand.append(pg)
 
-        return cand[:7]
+        return cand[:6] if field_type == "price" else cand[:7]
+
+    def _ocr_pages_parallel(self, page_nums: List[int]) -> None:
+        """
+        Renders pixmaps for uncached pages on the main thread (PyMuPDF safety)
+        and runs RapidOCR concurrently across worker threads.
+        """
+        from concurrent.futures import ThreadPoolExecutor
+
+        work: List[Tuple[int, int, str, np.ndarray]] = []
+        seen = set()
+        for page_num in page_nums:
+            if page_num in seen:
+                continue
+            seen.add(page_num)
+            idx = page_num - 1
+            if idx < 0 or idx >= len(self.pages_data):
+                continue
+            if self.pages_data[idx]["ocr_text"] is not None:
+                continue
+            cache_key = f"{self._file_hash}:{page_num}"
+            if cache_key in _GLOBAL_OCR_CACHE:
+                self.pages_data[idx]["ocr_text"] = _GLOBAL_OCR_CACHE[cache_key]
+                continue
+            try:
+                page = self.doc[idx]
+                pix = page.get_pixmap(dpi=96, colorspace=fitz.csRGB)
+                arr = np.frombuffer(pix.samples, dtype=np.uint8).copy().reshape(pix.height, pix.width, pix.n)
+                work.append((page_num, idx, cache_key, arr))
+            except Exception:
+                pass
+
+        if not work:
+            return
+
+        if len(work) == 1:
+            self._ocr_page(work[0][0])
+            return
+
+        # Ensure RapidOCR singleton is initialized once before spawning threads
+        try:
+            from .eo_extractor import get_rapidocr_reader
+        except ImportError:
+            from eo_extractor import get_rapidocr_reader  # type: ignore
+        get_rapidocr_reader()
+
+        def _run_one(item):
+            page_num, idx, cache_key, arr = item
+            txt = _fast_ocr_text(arr, ensure_easyocr_fn=self._ensure_reader, easyocr_reader=self.reader, batch_size=8)
+            return page_num, idx, cache_key, txt
+
+        max_workers = min(3, len(work), max(1, (os.cpu_count() or 2)))
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            for page_num, idx, cache_key, ocr_txt in pool.map(_run_one, work):
+                if not (ocr_txt or "").strip():
+                    ocr_txt = self._ocr_page(page_num)
+                else:
+                    _GLOBAL_OCR_CACHE[cache_key] = ocr_txt
+                    self.pages_data[idx]["ocr_text"] = ocr_txt
 
     def _ocr_page(self, page_num: int) -> str:
         idx = page_num - 1
@@ -2613,6 +2671,13 @@ class ContractGroundTruthVerifier:
         return None
 
     def verify_all(self) -> List[Dict[str, Any]]:
+        if any(p.get("is_scanned") for p in self.pages_data):
+            total = len(self.pages_data)
+            core_pages = [pg for pg in range(1, min(6, total + 1)) if pg == 1 or self.pages_data[pg - 1]["is_scanned"]]
+            if total > 5 and self.pages_data[total - 1]["is_scanned"]:
+                core_pages.append(total)
+            self._ocr_pages_parallel(core_pages)
+
         results = [
             self.verify_price(),
             self.verify_date()

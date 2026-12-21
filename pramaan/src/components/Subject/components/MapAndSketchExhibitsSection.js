@@ -3251,9 +3251,22 @@ export const MapAndSketchExhibitsSection = ({
     }
   }, [effectiveFile, effectiveFilePath, scanResult, loading, handleScanExhibits, data, allData]);
 
-  // Extracted Location / Comp Maps (maps that show location / comps)
+  // Extracted Location / Comp Maps (maps that show location / comps; falls back to Aerial Map if Location Map has no comps)
   const locationMaps = useMemo(() => {
     if (!scanResult?.maps) return [];
+    const countRealSalesComps = (m) => {
+      const subSt = String(m?.subject?.street || m?.subject?.address || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      const subHn = (subSt.match(/^(\d+)\b/) || [])[1] || '';
+      return (m?.comparables_only || m?.comparables || []).filter(c => {
+        if (!c || c.item_type === 'Subject' || c.item_type === 'Rental' || c.is_synthesized || c.isSynthesized) return false;
+        const cLbl = String(c.label || '');
+        const cSt = String(c.street || c.address || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        const cHn = (cSt.match(/^(\d+)\b/) || [])[1] || '';
+        if (!/\d+/.test(cLbl) && subHn && cHn === subHn && subSt && cSt.includes(subSt.split(' ').slice(0, 2).join(' '))) return false;
+        return true;
+      }).length;
+    };
+
     const directLocs = scanResult.maps.filter(m => {
       const mt = (m.map_type || '').toLowerCase();
       const isAer = /aerial|satellite/.test(mt);
@@ -3264,7 +3277,17 @@ export const MapAndSketchExhibitsSection = ({
       return isExplicitLoc || hasComps;
     });
 
-    if (directLocs.length > 0) return directLocs;
+    const locRealCount = directLocs.reduce((acc, m) => acc + countRealSalesComps(m), 0);
+    const aerWithComps = scanResult.maps.filter(m => /aerial|satellite/i.test(m.map_type || '') && countRealSalesComps(m) > 0);
+
+    if (directLocs.length > 0) {
+      if (locRealCount === 0 && aerWithComps.length > 0) {
+        return [...aerWithComps, ...directLocs];
+      }
+      return directLocs;
+    }
+
+    if (aerWithComps.length > 0) return aerWithComps;
 
     // Fallback: if no direct match, take any map that isn't aerial, rental, plat, flood
     const fallbackLocs = scanResult.maps.filter(m => {
@@ -4678,6 +4701,88 @@ export const MapAndSketchExhibitsSection = ({
                               </Typography>
                             </Box>
                           )}
+                        </Box>
+                      );
+                    })()}
+
+                    {(() => {
+                      const subGrid = getSubjectGridData(data, allData);
+                      const rawAerComps = (mapItem.comparables_only && mapItem.comparables_only.length > 0)
+                        ? mapItem.comparables_only
+                        : (mapItem.comparables || []);
+                      const aerialComps = rawAerComps.filter(
+                        c => c && c.item_type !== 'Subject' && !c.is_synthesized && !c.isSynthesized
+                      );
+                      if (aerialComps.length === 0) return null;
+
+                      const sGrid = data?.SALES_GRID || allData?.SALES_GRID || data?.['Sales Grid'] || allData?.['Sales Grid'] || data?.clean_data?.['Sales Grid'] || allData?.clean_data?.['Sales Grid'] || {};
+                      return (
+                        <Box sx={{ mt: 1.5 }}>
+                          <Typography variant="caption" sx={{ color: '#0369a1', fontWeight: 700, textTransform: 'uppercase', display: 'block', mb: 1 }}>
+                            Aerial Map Comparables ({aerialComps.length})
+                          </Typography>
+                          <Stack spacing={1}>
+                            {aerialComps.map((comp, cIdx) => {
+                              const cleaned = cleanPinAddress(comp, subGrid, cIdx);
+                              const compAddr = cleaned.fullAddress || comp.address || comp.street || '—';
+                              const gridAddr = comp.grid_data?.address || comp.grid_data?.['Property Address'] || (() => {
+                                const mNum = String(cleaned.label || comp.label || '').match(/(\d+)/);
+                                if (!mNum) return '';
+                                const gKey = Object.keys(sGrid).find(k => new RegExp(`(?:comp|comparable)\\s*#?\\s*${mNum[1]}\\b`, 'i').test(k));
+                                return gKey ? cleanAddressArtifacts(sGrid[gKey]?.['Property Address'] || sGrid[gKey]?.['Address'] || '') : '';
+                              })();
+                              const cMatch = gridAddr ? compareAddresses(compAddr, gridAddr) : null;
+                              return (
+                                <Box key={cIdx} sx={{ p: 1.5, borderRadius: 1.5, bgcolor: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                                  <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ mb: 0.5 }}>
+                                    <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                                      <Chip
+                                        label={cleaned.label || comp.label || `Comparable #${cIdx + 1}`}
+                                        size="small"
+                                        sx={{ bgcolor: '#e0f2fe', color: '#0369a1', fontWeight: 700, fontSize: '0.72rem' }}
+                                      />
+                                      {cleaned.proximity && (
+                                        <Chip
+                                          label={cleaned.proximity}
+                                          size="small"
+                                          variant="outlined"
+                                          sx={{ fontSize: '0.7rem', color: '#475569' }}
+                                        />
+                                      )}
+                                      {comp.price && (
+                                        <Chip
+                                          label={comp.price}
+                                          size="small"
+                                          variant="outlined"
+                                          sx={{ fontSize: '0.7rem', color: '#0f766e', borderColor: '#99f6e4' }}
+                                        />
+                                      )}
+                                    </Stack>
+                                    {cMatch && (
+                                      <Chip
+                                        label={cMatch.status === 'match' ? 'Matches Sales Grid' : cMatch.label}
+                                        size="small"
+                                        sx={{
+                                          bgcolor: cMatch.status === 'match' ? '#dcfce7' : '#fef9c3',
+                                          color: cMatch.status === 'match' ? '#15803d' : '#a16207',
+                                          fontWeight: 700,
+                                          fontSize: '0.7rem'
+                                        }}
+                                      />
+                                    )}
+                                  </Stack>
+                                  <Typography variant="body2" sx={{ fontWeight: 600, color: '#0f172a' }}>
+                                    {compAddr}
+                                  </Typography>
+                                  {gridAddr && cMatch && cMatch.status !== 'match' && (
+                                    <Typography variant="caption" sx={{ color: '#64748b', display: 'block', mt: 0.25 }}>
+                                      Sales Grid: {gridAddr}
+                                    </Typography>
+                                  )}
+                                </Box>
+                              );
+                            })}
+                          </Stack>
                         </Box>
                       );
                     })()}

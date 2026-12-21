@@ -1,36 +1,37 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, Suspense, lazy } from 'react';
 import { Routes, Route, useLocation, useNavigate } from 'react-router-dom';
 import 'bootstrap/dist/css/bootstrap.min.css';
 import { ThemeContextProvider } from './context/ThemeContext';
-import { IconButton } from '@mui/material';
+import { IconButton, Box, CircularProgress } from '@mui/material';
 import MenuIcon from '@mui/icons-material/Menu';
 import DescriptionIcon from '@mui/icons-material/Description';
 import CompareArrowsIcon from '@mui/icons-material/CompareArrows';
 import SearchIcon from '@mui/icons-material/Search';
 import AssignmentTurnedInIcon from '@mui/icons-material/AssignmentTurnedIn';
 import HistoryIcon from '@mui/icons-material/History';
+import AutoModeIcon from '@mui/icons-material/AutoMode';
 // import AssignmentIcon from '@mui/icons-material/Assignment';
 
 import Login from './components/auth/Login';
 import Register from './components/auth/Register';
 import ProtectedRoute from './components/ProtectedRoute';
 import FloatingMenu from './components/Subject/layout/FloatingMenu';
-import DJRBLogo from './components/auth/logo';
 import ErrorBoundary from './components/ErrorBoundary';
 import NotFound from './components/NotFound';
-import HomePage from './components/Subject/layout/HomePage';
-import Subject from './components/Subject/subject';
-import CustomQuery from './components/tools/CustomQuery';
-import Compare from './components/tools/Compare';
-import HtmlExtractor from './components/tools/HtmlExtractor';
-import Form1004D from './components/Subject/2.6/1004D';
-import History from './components/tools/History';
-import Guide from './components/pages/Guide';
-import ContactUs from './components/pages/ContactUs';
-import TermsOfService from './components/pages/TermsOfService';
-import PrivacyPolicy from './components/pages/PrivacyPolicy';
 
-import AutoModeIcon from '@mui/icons-material/AutoMode';
+const DJRBLogo = lazy(() => import('./components/auth/logo'));
+const HomePage = lazy(() => import('./components/Subject/layout/HomePage'));
+const Subject = lazy(() => import('./components/Subject/subject'));
+const CustomQuery = lazy(() => import('./components/tools/CustomQuery'));
+const Compare = lazy(() => import('./components/tools/Compare'));
+const HtmlExtractor = lazy(() => import('./components/tools/HtmlExtractor'));
+const Form1004D = lazy(() => import('./components/Subject/2.6/1004D'));
+const History = lazy(() => import('./components/tools/History'));
+const Guide = lazy(() => import('./components/pages/Guide'));
+const ContactUs = lazy(() => import('./components/pages/ContactUs'));
+const TermsOfService = lazy(() => import('./components/pages/TermsOfService'));
+const PrivacyPolicy = lazy(() => import('./components/pages/PrivacyPolicy'));
+
 function App() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -115,7 +116,14 @@ function App() {
       )}
 
       <ThemeContextProvider>
-        <Routes>
+        <Suspense
+          fallback={
+            <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '60vh' }}>
+              <CircularProgress />
+            </Box>
+          }
+        >
+          <Routes>
 
           <Route path="/register" element={<Register />} />
           <Route path="/login" element={<Login onLogin={() => setIsAuthenticated(true)} />} />
@@ -141,6 +149,7 @@ function App() {
           </Route>
           <Route path="*" element={<NotFound />} />
         </Routes>
+        </Suspense>
       </ThemeContextProvider>
     </ErrorBoundary>
   );
