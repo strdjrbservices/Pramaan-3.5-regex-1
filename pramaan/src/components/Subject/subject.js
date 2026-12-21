@@ -2605,6 +2605,8 @@ function Subject({ defaultFormType }) {
   };
 
   const fileUploadTimerRef = useRef(null);
+  const autoSavedRef = useRef(false);
+  const autoSaveInProgressRef = useRef(false);
 
   const handlePreviewPdf = (file) => {
     if (file) {
@@ -3529,6 +3531,8 @@ function Subject({ defaultFormType }) {
 
     setFileUploadTimer(0);
     setIsTimerRunning(true);
+    autoSavedRef.current = false;
+    autoSaveInProgressRef.current = false;
 
     saveFileHistoryEntry(newName, 0, 'Reviewing');
   }, [selectedFile, xmlFile, saveFileHistoryEntry]);
@@ -6776,13 +6780,22 @@ function Subject({ defaultFormType }) {
     }, 100);
   };
 
-  const handleSaveToDB = async () => {
+  const handleSaveToDB = async (isAutoSave = false) => {
+    const isAuto = isAutoSave === true;
     if (Object.keys(data).length === 0) {
-      setNotification({ open: true, message: 'No data to save.', severity: 'warning' });
+      if (!isAuto) {
+        setNotification({ open: true, message: 'No data to save.', severity: 'warning' });
+      }
       return;
     }
-    setLoading(true);
-    setNotification({ open: true, message: 'Saving data to database...', severity: 'info' });
+    if (isAuto) {
+      if (autoSaveInProgressRef.current || autoSavedRef.current) return;
+      autoSaveInProgressRef.current = true;
+      setNotification({ open: true, message: 'All checks complete — auto-saving report to database...', severity: 'info' });
+    } else {
+      setLoading(true);
+      setNotification({ open: true, message: 'Saving data to database...', severity: 'info' });
+    }
 
     try {
       const totalTime = formatTimeHHMMSS(fileUploadTimer);
@@ -6921,13 +6934,71 @@ function Subject({ defaultFormType }) {
       }
 
       const result = await response.json();
-      setNotification({ open: true, message: result.message || 'Data saved successfully!', severity: 'success' });
+      autoSavedRef.current = true;
+      setNotification({
+        open: true,
+        message: isAuto ? 'Report auto-saved to database!' : (result.message || 'Data saved successfully!'),
+        severity: 'success'
+      });
     } catch (error) {
       setNotification({ open: true, message: error.message, severity: 'error' });
     } finally {
-      setLoading(false);
+      if (isAuto) {
+        autoSaveInProgressRef.current = false;
+      } else {
+        setLoading(false);
+      }
     }
   };
+
+  // Auto-save to DB once ~3+ minutes have elapsed AND all extraction/verification processes are complete
+  useEffect(() => {
+    if (!isTimerRunning || Object.keys(data).length === 0) return;
+    if (autoSavedRef.current || autoSaveInProgressRef.current) return;
+    if (fileUploadTimer < 180) return;
+
+    const anyProcessRunning = Boolean(
+      loading ||
+      pdfXmlDiffLoading ||
+      promptAnalysisLoading ||
+      stateReqLoading ||
+      unpaidOkLoading ||
+      clientReqLoading ||
+      fhaLoading ||
+      ADULoading ||
+      escalationLoading ||
+      subjectToAsIsLoading ||
+      form1025CheckLoading ||
+      contractCompareLoading ||
+      engagementLetterCompareLoading ||
+      isHtmlReviewLoading
+    );
+    if (anyProcessRunning) return;
+
+    const timer = setTimeout(() => {
+      handleSaveToDB(true);
+    }, 2000);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    isTimerRunning,
+    fileUploadTimer,
+    data,
+    loading,
+    pdfXmlDiffLoading,
+    promptAnalysisLoading,
+    stateReqLoading,
+    unpaidOkLoading,
+    clientReqLoading,
+    fhaLoading,
+    ADULoading,
+    escalationLoading,
+    subjectToAsIsLoading,
+    form1025CheckLoading,
+    contractCompareLoading,
+    engagementLetterCompareLoading,
+    isHtmlReviewLoading,
+  ]);
 
   const visibleSectionsList = useMemo(() => {
     const baseSections = sections.map(s => s.id);
