@@ -9,7 +9,14 @@ from typing import List, Union, Optional, Any
 import playwright.async_api as pw  # type: ignore
 from playwright.sync_api import sync_playwright  # type: ignore
 
-IS_PRODUCTION = os.environ.get('PYTHONANYWHERE_DOMAIN') is not None
+IS_PRODUCTION = bool(
+    os.environ.get('PYTHONANYWHERE_DOMAIN')
+    or os.environ.get('SPACE_ID')
+    or os.environ.get('DOCKER_CONTAINER', '').lower() == 'true'
+    or os.environ.get('ENVIRONMENT', '').lower() == 'production'
+    or os.environ.get('HEADLESS', '').lower() == 'true'
+    or (os.name != 'nt' and not os.environ.get('DISPLAY'))
+)
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 def get_browser_config():

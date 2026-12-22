@@ -536,17 +536,17 @@ def run_revised_automation(new_pdf_path, old_pdf_path=None, html_path=None, user
                 browser = await p.chromium.launch(**launch_config)
             except Exception as launch_err:
                 logger.warning(f"Initial browser launch failed ({launch_err}). Attempting fallback launch...")
-                if "channel" in launch_config:
-                    fallback_config = {k: v for k, v in launch_config.items() if k != "channel"}
+                fallback_config = {k: v for k, v in launch_config.items() if k != "channel"}
+                try:
+                    browser = await p.chromium.launch(
+                        headless=True,
+                        args=fallback_config.get("args", ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"]),
+                    )
+                except Exception:
                     try:
-                        browser = await p.chromium.launch(**fallback_config)
+                        browser = await p.chromium.launch(channel="chrome", **fallback_config)
                     except Exception:
                         browser = await p.chromium.launch(channel="msedge", **fallback_config)
-                else:
-                    try:
-                        browser = await p.chromium.launch(channel="chrome", **launch_config)
-                    except Exception:
-                        browser = await p.chromium.launch(channel="msedge", **launch_config)
 
             try:
                 result = await process_revised_file_review(browser, new_pdf_path, old_pdf_path, html_path, is_first_run=True, username=username, password=password)

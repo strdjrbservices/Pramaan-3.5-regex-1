@@ -231,17 +231,17 @@ def run_automation(pdf_path="1423 Country Club Cir.pdf", username=None, password
             browser = p.chromium.launch(**launch_config)
         except Exception as launch_err:
             logger.warning(f"Initial browser launch failed ({launch_err}). Attempting fallback launch...")
-            if "channel" in launch_config:
-                fallback_config = {k: v for k, v in launch_config.items() if k != "channel"}
+            fallback_config = {k: v for k, v in launch_config.items() if k != "channel"}
+            try:
+                browser = p.chromium.launch(
+                    headless=True,
+                    args=fallback_config.get("args", ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"]),
+                )
+            except Exception:
                 try:
-                    browser = p.chromium.launch(**fallback_config)
+                    browser = p.chromium.launch(channel="chrome", **fallback_config)
                 except Exception:
                     browser = p.chromium.launch(channel="msedge", **fallback_config)
-            else:
-                try:
-                    browser = p.chromium.launch(channel="chrome", **launch_config)
-                except Exception:
-                    browser = p.chromium.launch(channel="msedge", **launch_config)
         context = browser.new_context()
         page = context.new_page()
 
