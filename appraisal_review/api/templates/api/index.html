@@ -14,28 +14,28 @@
         rel="stylesheet">
     <style>
         :root {
-            --primary: #6366f1;
-            --primary-glow: rgba(99, 102, 241, 0.4);
-            --secondary: #8763f1;
+            --primary: #38bdf8;
+            --primary-glow: rgba(56, 189, 248, 0.35);
+            --secondary: #818cf8;
             --accent-success: #10b981;
             --accent-warning: #f59e0b;
             --accent-error: #ef4444;
-            --accent-kill: #71717a;
-            --gradient-header: linear-gradient(135deg, #8763f1 0%, #6366f1 100%);
-            --glass-blur: blur(12px);
+            --accent-kill: #64748b;
+            --gradient-header: linear-gradient(135deg, #38bdf8 0%, #818cf8 55%, #c084fc 100%);
+            --glass-blur: blur(14px);
 
-            --bg-dark: #0a0a0f;
-            --card-bg: rgba(25, 25, 35, 0.8);
-            --text-main: #f8fafc;
+            --bg-dark: #0b1120;
+            --card-bg: rgba(15, 23, 42, 0.78);
+            --text-main: #f1f5f9;
             --text-dim: #94a3b8;
-            --glass-border: #ffffff;
-            --input-bg: rgba(0, 0, 0, 0.4);
-            --item-bg: rgba(15, 23, 42, 0.5);
-            --item-hover: rgba(15, 23, 42, 0.7);
-            --shadow-main: 0 15px 30px rgba(0, 0, 0, 0.4), 0 5px 15px rgba(0, 0, 0, 0.2);
-            --terminal-bg: #020617;
-            --title-color: #ffffff;
-            --log-border: #ffffff;
+            --glass-border: rgba(148, 163, 184, 0.2);
+            --input-bg: rgba(2, 6, 23, 0.55);
+            --item-bg: rgba(30, 41, 59, 0.48);
+            --item-hover: rgba(30, 41, 59, 0.8);
+            --shadow-main: 0 18px 38px rgba(2, 6, 23, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+            --terminal-bg: #060b16;
+            --title-color: #f8fafc;
+            --log-border: rgba(56, 189, 248, 0.25);
         }
 
         body.light-mode {
@@ -57,8 +57,9 @@
             font-family: 'Public Sans', sans-serif;
             background-color: var(--bg-dark);
             background-image:
-                radial-gradient(at 0% 0%, rgba(135, 99, 241, 0.12) 0px, transparent 40%),
-                radial-gradient(at 100% 0%, rgba(99, 102, 241, 0.08) 0px, transparent 40%);
+                radial-gradient(at 15% 0%, rgba(56, 189, 248, 0.14) 0px, transparent 45%),
+                radial-gradient(at 85% 10%, rgba(129, 140, 248, 0.14) 0px, transparent 45%),
+                radial-gradient(at 50% 100%, rgba(16, 185, 129, 0.06) 0px, transparent 45%);
             color: var(--text-main);
             margin: 0;
             overflow-x: hidden;
@@ -81,8 +82,11 @@
         }
 
         .dashboard-header {
-            background: var(--card-bg);
-            padding: 3rem 1rem;
+            background: rgba(15, 23, 42, 0.65);
+            backdrop-filter: var(--glass-blur);
+            -webkit-backdrop-filter: var(--glass-blur);
+            border-bottom: 1px solid var(--glass-border);
+            padding: 2rem 1rem;
             text-align: center;
             margin-bottom: 2rem;
             position: relative;
@@ -134,26 +138,34 @@
 
         .main-container {
             max-width: 1500px;
+            width: 100%;
             margin: 0 auto;
             padding: 0 2rem 4rem 2rem;
         }
 
         .dashboard-grid {
             display: grid;
-            grid-template-columns: 420px 1fr;
-            gap: 2rem;
+            grid-template-columns: 400px minmax(0, 1fr);
+            gap: 1.5rem;
+            align-items: stretch;
+        }
+
+        @media (max-width: 992px) {
+            .dashboard-grid {
+                grid-template-columns: 1fr;
+            }
         }
 
         .glass-card {
             background: var(--card-bg);
             backdrop-filter: var(--glass-blur);
             -webkit-backdrop-filter: var(--glass-blur);
-            border: 1px solid #ffffff;
-            border-radius: 20px;
+            border: 1px solid var(--glass-border);
+            border-radius: 18px;
             padding: 1.75rem;
             height: auto;
             box-shadow: var(--shadow-main);
-            transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+            transition: all 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
             animation: cardEntrance 0.6s ease-out backwards;
             color: var(--text-main);
         }
@@ -342,15 +354,17 @@
             transform: translateX(5px);
         }
 
+        .controls-section {
+            margin-top: 2.5rem;
+        }
+
         .controls-grid {
             display: grid;
-            grid-template-columns: repeat(4, 1fr);
+            grid-template-columns: repeat(3, minmax(0, 1fr));
             gap: 1.5rem;
             margin-top: 1.5rem;
-            width: 1600px;
-            display: flex;
-            justify-content: center;
-            align-items: center;
+            width: 100%;
+            align-items: stretch;
         }
 
         @media (max-width: 1200px) {
@@ -458,13 +472,13 @@
 
         .automation-log-container {
             background: var(--terminal-bg);
-            max-width: 1400px;
-            width: 1400px;
-            border: 1px solid #ffffff;
-            border-radius: 16px;
+            max-width: 1500px;
+            width: 100%;
+            border: 1px solid var(--log-border);
+            border-radius: 18px;
             margin-left: auto;
             margin-right: auto;
-            margin-top: 2rem;
+            margin-top: 1.5rem;
             display: flex;
             flex-direction: column;
             overflow: hidden;
@@ -1283,8 +1297,7 @@
                         </div>
                     </div>
                 </div>
-    </div>
-    </section>
+            </section>
 
     <section class="controls-section">
         <h3 class="section-title">Automation Controls & Configuration</h3>
