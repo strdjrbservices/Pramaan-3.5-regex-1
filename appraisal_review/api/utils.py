@@ -544,10 +544,13 @@ async def send_email(
             def _get_socket(self, host, port, timeout):
                 return _ipv4_connect(port, timeout)
 
+        is_hf_container = bool(os.environ.get("SPACE_ID") or os.environ.get("DOCKER_CONTAINER", "").lower() == "true")
+        smtp_timeout = 8 if is_hf_container else 60
+
         # 1. Try SSL on port 465 (IPv4)
         try:
             ctx = ssl.create_default_context()
-            with _IPv4SMTP_SSL(smtp_host, 465, timeout=60, context=ctx) as server:
+            with _IPv4SMTP_SSL(smtp_host, 465, timeout=smtp_timeout, context=ctx) as server:
                 server.login(email_user, clean_email_pass)
                 server.send_message(msg)
                 return
@@ -556,7 +559,7 @@ async def send_email(
 
         # 2. Fallback to STARTTLS on port 587 (IPv4)
         try:
-            with _IPv4SMTP(smtp_host, 587, timeout=60) as server:
+            with _IPv4SMTP(smtp_host, 587, timeout=smtp_timeout) as server:
                 server.ehlo()
                 server.starttls(context=ssl.create_default_context())
                 server.ehlo()
