@@ -52,7 +52,8 @@ const History = () => {
   });
 
   useEffect(() => {
-    setIsAdmin(localStorage.getItem('username') === 'Abhi');
+    const currentUsername = (localStorage.getItem('username') || '').trim().toLowerCase();
+    setIsAdmin(['abhi', 'kedar'].includes(currentUsername));
     fetchReports();
   }, []);
 

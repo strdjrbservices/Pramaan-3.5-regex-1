@@ -896,7 +896,7 @@ export const checkComparableAddressDuplicates = (field, arg2, arg3, arg4, arg5) 
     }
 
     const normField = String(field || '').trim().toLowerCase();
-    if (normField !== 'address' && normField !== 'property address') {
+    if (normField !== 'address' && normField !== 'property address' && normField !== 'comparable property address') {
         return null;
     }
 

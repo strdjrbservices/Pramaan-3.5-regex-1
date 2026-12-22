@@ -2379,6 +2379,190 @@ const Version1 = ({
         </Box>
       </Paper>
 
+      {(() => {
+        const subjRent = data?.SUBJECT_RENT_SCHEDULE || data?.['Subject Rent Schedule'] || data?.['Single Family Rent Schedule'] || {};
+        const compRentGrid = data?.COMPARABLE_RENT_SCHEDULE || data?.RENT_SCHEDULE_GRID || data?.['Comparable Rental Data'] || data?.['Rental Grid'] || {};
+        const seenCompNums = new Set();
+        const compRentKeys = Object.keys(compRentGrid)
+          .filter(k => /comparable|rental/i.test(k) && typeof compRentGrid[k] === 'object' && compRentGrid[k] !== null)
+          .sort((a, b) => {
+            const na = parseInt((a.match(/(\d+)/) || [])[1] || '99', 10);
+            const nb = parseInt((b.match(/(\d+)/) || [])[1] || '99', 10);
+            if (na !== nb) return na - nb;
+            const aPref = /^comparable\s*no\.?\s*\d+$/i.test(a) ? 0 : 1;
+            const bPref = /^comparable\s*no\.?\s*\d+$/i.test(b) ? 0 : 1;
+            return aPref - bPref;
+          })
+          .filter(k => {
+            const num = (k.match(/(\d+)/) || [])[1] || k;
+            if (seenCompNums.has(num)) return false;
+            seenCompNums.add(num);
+            return true;
+          });
+        const hasRentalData = Object.keys(subjRent).length > 0 || compRentKeys.length > 0;
+        if (!hasRentalData) return null;
+
+        const subjSummaryFields = [
+          { label: 'Property Address', keys: ['Address', 'Full Address', 'Property Address'] },
+          { label: 'Monthly Rent (Actual)', keys: ['Monthly Rent', 'Monthly Rental', 'Actual Rent'] },
+          { label: 'Opinion of Market Rent', keys: ['Indicated Monthly Market Rent', 'Adjusted Monthly Rent'] },
+          { label: 'Rent Per Sq. Ft.', keys: ['Rent per Sq. Ft.'] },
+          { label: 'Gross Living Area', keys: ['Gross Living Area', 'GLA'] },
+          { label: 'Bedrooms', keys: ['Bedrooms', 'Total Bedrooms'] },
+          { label: 'Bathrooms (Full)', keys: ['Bathrooms - Full', 'Total Bathrooms - Full'] },
+          { label: 'Bathrooms (Half)', keys: ['Bathrooms - Half', 'Total Bathrooms - Half'] },
+          { label: 'Condition', keys: ['Condition', 'Overall Condition'] },
+          { label: 'Location / View', keys: ['Location/View'] },
+          { label: 'Design / Style', keys: ['Design and Appeal'] },
+          { label: 'Year Built', keys: ['Year Built'] }
+        ];
+
+        const normalizeRentalAddr = (a) => String(a || '').toLowerCase().replace(/[^a-z0-9]/g, '').trim();
+
+        const validateRentalAddress = (_field, val, _all, fPath) => {
+          const curKey = Array.isArray(fPath) && fPath.length >= 2 ? fPath[1] : null;
+          const normCur = normalizeRentalAddr(val);
+          if (!normCur) {
+            return { isError: true, message: 'Rental comparable Address should not be blank.' };
+          }
+          const normSubj = normalizeRentalAddr(pickVal(subjRent, ['Address', 'Full Address', 'Property Address']));
+          if (normSubj && normCur === normSubj) {
+            return { isError: true, message: 'Rental comparable address must differ from Subject property address.' };
+          }
+          for (const otherCk of compRentKeys) {
+            if (otherCk === curKey) continue;
+            const normOther = normalizeRentalAddr(pickVal(compRentGrid[otherCk], ['Address', 'Full Address', 'Property Address']));
+            if (normOther && normCur === normOther) {
+              return { isError: true, message: `Rental comparable address must differ from Comparable #${(otherCk.match(/(\d+)/) || [])[1] || otherCk}.` };
+            }
+          }
+          return { isMatch: true, message: 'Rental comparable address is unique.' };
+        };
+
+        const validateLeaseStartDate = (_field, val) => {
+          const s = String(val || '').trim();
+          if (!s || s === '—' || s.toLowerCase() === 'n/a' || s.toLowerCase() === 'unknown') {
+            return { isError: true, message: 'Lease Start Date should not be blank.' };
+          }
+          return { isMatch: true, message: 'Lease Start Date is provided.' };
+        };
+
+        const compRows = [
+          { label: 'Address', keys: ['Address', 'Full Address', 'Property Address'], disableValidation: true, customValidation: validateRentalAddress },
+          { label: 'Data Source', keys: ['Data Source'] },
+          { label: 'Lease Start Date', keys: ['Lease Start Date', 'Date Lease Begins', 'Lease Date'], disableValidation: true, customValidation: validateLeaseStartDate },
+          { label: 'Proximity to Subject', keys: ['Proximity to Subject', 'Proximity'] },
+          { label: 'Location / View', keys: ['Location/View', 'View'], disableValidation: true },
+          { label: 'Amenities', keys: ['Amenities'] },
+          { label: 'Bedrooms', keys: ['Bedrooms', 'Total Bedrooms', 'Room Count Bdrms'] },
+          { label: 'Bathrooms (Full)', keys: ['Bathrooms - Full', 'Total Bathrooms - Full'] },
+          { label: 'Bathrooms (Half)', keys: ['Bathrooms - Half', 'Total Bathrooms - Half'] },
+          { label: 'Finished Area (GLA)', keys: ['Gross Living Area', 'GLA', 'GLA / GBA'], disableValidation: true },
+          { label: 'Vehicle Storage', keys: ['Vehicle Storage', 'Car Storage'] },
+          { label: 'Rent Per Sq. Ft.', keys: ['Rent per Sq. Ft.'] },
+          { label: 'Actual Rent', keys: ['Actual Rent', 'Monthly Rent', 'Monthly Rental'] },
+          { label: 'Adjusted Rent', keys: ['Adjusted Rent', 'Adjusted Monthly Rent'] },
+          { label: 'Opinion of Market Rent', keys: ['Indicated Monthly Market Rent'] },
+          { label: 'Condition', keys: ['Condition', 'Overall Condition'] },
+          { label: 'Comparable Weight', keys: ['Comparable Weight'] }
+        ];
+
+        const pickVal = (obj, keys) => {
+          if (!obj) return '';
+          for (const k of keys) {
+            if (obj[k] !== undefined && obj[k] !== null && String(obj[k]).trim() !== '') return obj[k];
+          }
+          return '';
+        };
+
+        return (
+          <Paper id="rental-information" elevation={3} sx={{ p: 3, mb: 4, borderRadius: 2 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2, pb: 1, borderBottom: '2px solid #1976d2' }}>
+              <Typography variant="h6" fontWeight="bold" color="primary.main">
+                Rental Information &amp; Comparable Rental Analysis
+              </Typography>
+            </Box>
+
+            <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 1, color: 'text.secondary' }}>
+              Subject Property Rental Information
+            </Typography>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 24px', marginBottom: '24px' }}>
+              {subjSummaryFields.map(f => {
+                const fieldKey = f.keys.find(k => subjRent[k] !== undefined) || f.keys[0];
+                return (
+                  <div key={f.label} style={{ display: 'flex', alignItems: 'center', gap: '12px', borderBottom: '1px solid #e0e0e0', paddingBottom: '4px' }}>
+                    <span style={{ fontSize: '0.8rem', fontWeight: 'bold', color: '#333', minWidth: '170px' }}>{f.label}</span>
+                    <Box sx={{ flexGrow: 1 }}>
+                      <EditableField
+                        fieldPath={['SUBJECT_RENT_SCHEDULE', fieldKey]}
+                        value={pickVal(subjRent, f.keys)}
+                        onDataChange={handleDataChange}
+                        editingField={editingField}
+                        setEditingField={setEditingField}
+                        isEditable={true}
+                        allData={allData}
+                      />
+                    </Box>
+                  </div>
+                );
+              })}
+            </div>
+
+            {compRentKeys.length > 0 && (
+              <>
+                <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 1, color: 'text.secondary' }}>
+                  Comparable Rental Properties ({compRentKeys.length})
+                </Typography>
+                <TableContainer component={Paper} variant="outlined" sx={{ mb: 1 }}>
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow sx={{ bgcolor: '#f5f7fa' }}>
+                        <TableCell sx={{ fontWeight: 'bold', fontSize: '0.8rem', minWidth: 160 }}>Feature</TableCell>
+                        <TableCell sx={{ fontWeight: 'bold', fontSize: '0.8rem', minWidth: 160 }}>Subject</TableCell>
+                        {compRentKeys.map((ck, idx) => (
+                          <TableCell key={ck} sx={{ fontWeight: 'bold', fontSize: '0.8rem', minWidth: 180 }}>
+                            Comparable #{(ck.match(/(\d+)/) || [])[1] || idx + 1}
+                          </TableCell>
+                        ))}
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {compRows.map(row => (
+                        <TableRow key={row.label} hover>
+                          <TableCell sx={{ fontWeight: 'bold', fontSize: '0.78rem', color: '#334155' }}>{row.label}</TableCell>
+                          <TableCell sx={{ fontSize: '0.78rem', py: 0.5 }}>
+                            {pickVal(subjRent, row.keys) || '—'}
+                          </TableCell>
+                          {compRentKeys.map(ck => {
+                            const cObj = compRentGrid[ck] || {};
+                            const fieldKey = row.keys.find(k => cObj[k] !== undefined) || row.keys[0];
+                            return (
+                              <TableCell key={`${ck}-${row.label}`} sx={{ fontSize: '0.78rem', py: 0.5 }}>
+                                <EditableField
+                                  fieldPath={['COMPARABLE_RENT_SCHEDULE', ck, fieldKey]}
+                                  value={pickVal(cObj, row.keys)}
+                                  onDataChange={handleDataChange}
+                                  editingField={editingField}
+                                  setEditingField={setEditingField}
+                                  isEditable={true}
+                                  allData={allData}
+                                  disableValidation={Boolean(row.disableValidation)}
+                                  customValidation={row.customValidation}
+                                />
+                              </TableCell>
+                            );
+                          })}
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </>
+            )}
+          </Paper>
+        );
+      })()}
+
       <GridInfoCard
         id="certifications"
         title="Certifications"

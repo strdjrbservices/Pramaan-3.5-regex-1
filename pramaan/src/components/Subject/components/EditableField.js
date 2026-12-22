@@ -75,7 +75,7 @@ export const HighlightKeywords = ({ text, keywords }) => {
   );
 };
 
-export const EditableField = ({ fieldPath, value, onDataChange, editingField, setEditingField, usePre, isMissing, inputClassName, inputStyle, valueStyle, isEditable = true, isAdjustment, allData, saleName, manualValidations, handleManualValidation, revisionHandlers = {}, customValidation, showBlankValidation = false, prefix, suffix }) => {
+export const EditableField = ({ fieldPath, value, onDataChange, editingField, setEditingField, usePre, isMissing, inputClassName, inputStyle, valueStyle, isEditable = true, isAdjustment, allData, saleName, manualValidations, handleManualValidation, revisionHandlers = {}, customValidation, showBlankValidation = false, disableValidation = false, prefix, suffix }) => {
   isMissing = false;
   const [internalEditing, setInternalEditing] = React.useState(false);
   const isFieldEditable = isEditable !== false;
@@ -462,6 +462,7 @@ export const EditableField = ({ fieldPath, value, onDataChange, editingField, se
 
     // Sales Comparison Validations
     'Address': [checkSubjectAddressInconsistency, checkComparableAddressDuplicates, checkMinimumRentalComparables, checkRentalComparableAddressDuplicates],
+    'Comparable Property Address': [checkComparableAddressDuplicates],
     'Condition': [checkRentSubjectConditionConsistency, checkRentConditionAdjustment, checkConditionAdjustment], 'Condition Adjustment': [checkRentConditionAdjustment, checkConditionAdjustment],
     'Age': [checkRentSubjectAgeConsistency, checkRentAgeAdjustment, checkActualAgeAdjustment, checkSubjectAgeConsistency], 'Age Adjustment': [checkRentAgeAdjustment, checkActualAgeAdjustment],
     'Bedrooms': [checkBedroomsAdjustment], 'Bedrooms Adjustment': [checkBedroomsAdjustment],
@@ -1284,7 +1285,7 @@ export const EditableField = ({ fieldPath, value, onDataChange, editingField, se
     const isSupervisory = String(lookupField || '').toLowerCase().includes('supervisory') ||
       (Array.isArray(fieldPath) && fieldPath.some(p => String(p).toLowerCase().includes('supervisory')));
 
-    if (!validationResult) {
+    if (!disableValidation && !validationResult) {
       let checksToRun = [...(validationRegistry[lookupField] || [])];
       if (checksToRun.length === 0 && typeof lookupField === 'string') {
         const matchingKey = Object.keys(validationRegistry).find(

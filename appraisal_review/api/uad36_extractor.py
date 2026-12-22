@@ -3641,7 +3641,7 @@ def build_map_exhibits_analysis_from_uad36(
                         "source_file": file_name,
                         "grid_data": rc["grid_data"],
                         "photo_data": matched_rp,
-                        "status": "Verified from Rental Schedule"
+                        "status": "Verified on Rental Comparable Map"
                     })
 
             om_sub_pin = {**sub_pin, "map_type": om_lbl, "page_number": om_page}

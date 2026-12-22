@@ -83,6 +83,7 @@ export const checkLenderAddressHtmlConsistency = (field, text, allData) => {
         fieldLower === 'address (lender/client)' ||
         fieldLower === 'address(lender/client)' ||
         fieldLower === 'lender/client company address' ||
+        fieldLower === 'client/lender company address' ||
         fieldLower === 'lender/client address'
     );
 
@@ -125,6 +126,9 @@ export const checkLenderAddressHtmlConsistency = (field, text, allData) => {
             allData?.CERTIFICATION?.['Lender/Client Company Address'] ||
             allData?.['Lender/Client Company Address'] ||
             allData?.clean_data?.CERTIFICATION?.['Lender/Client Company Address'] ||
+            allData?.['Contact Information']?.['Client/Lender Company Address'] ||
+            allData?.['Client/Lender Company Address'] ||
+            allData?.Summary?.['Client/Lender Company Address'] ||
             ''
         ).trim();
     };
@@ -284,6 +288,9 @@ export const checkSubjectLenderNameVsHtml = (field, text, allData) => {
             allData?.CERTIFICATION?.['Lender/Client Company Name'] ||
             allData?.['Lender/Client Company Name'] ||
             allData?.clean_data?.CERTIFICATION?.['Lender/Client Company Name'] ||
+            allData?.['Contact Information']?.['Client/Lender Company Name'] ||
+            allData?.['Client/Lender Company Name'] ||
+            allData?.Summary?.['Client/Lender Company Name'] ||
             ''
         ).trim();
     };
@@ -360,13 +367,22 @@ const normalizeBorrowerTokens = (name) =>
         .filter(Boolean);
 
 export const checkBorrowerNameVsHtml = (field, text, allData) => {
-    const isHtmlSide = field === 'Borrower (and Co-Borrower)';
+    const fieldLower = String(field || '').trim().toLowerCase();
+    const isHtmlSide = fieldLower === 'borrower (and co-borrower)';
     const htmlBorrower = String(
-        isHtmlSide ? text : (allData?.comparisonData?.['Borrower (and Co-Borrower)'] || '')
+        isHtmlSide ? text : (allData?.comparisonData?.['Borrower (and Co-Borrower)'] || allData?.comparisonData?.['BORROWER (AND CO-BORROWER)'] || '')
     ).trim();
     const reportBorrower = String(
         isHtmlSide
-            ? (allData?.Subject?.['Borrower'] || allData?.SUBJECT?.['Borrower'] || allData?.['Borrower'] || '')
+            ? (
+                allData?.Subject?.['Borrower'] ||
+                allData?.SUBJECT?.['Borrower'] ||
+                allData?.['Borrower'] ||
+                allData?.Summary?.['Borrower Name'] ||
+                allData?.['Assignment Information']?.['Borrower Name'] ||
+                allData?.['Borrower Name'] ||
+                ''
+            )
             : text
     ).trim();
 
@@ -431,7 +447,7 @@ export const normalizeTransactionType = (val) => {
 
 export const checkTransactionTypeHtmlConsistency = (field, text, allData) => {
     const fieldLower = String(field || '').trim().toLowerCase();
-    const isSubjectAssignmentType = fieldLower === 'assignment type' || fieldLower === 'assignment_type';
+    const isSubjectAssignmentType = fieldLower === 'assignment type' || fieldLower === 'assignment_type' || fieldLower === 'assignment reason';
     const isHtmlTransactionType = fieldLower === 'transaction type' || fieldLower === 'transaction_type';
 
     if (!isSubjectAssignmentType && !isHtmlTransactionType) {
@@ -462,6 +478,9 @@ export const checkTransactionTypeHtmlConsistency = (field, text, allData) => {
             allData?.CONTRACT?.['Assignment Type'] ||
             allData?.clean_data?.CONTRACT?.['Assignment Type'] ||
             allData?.data?.['Assignment Type'] ||
+            allData?.Summary?.['Assignment Reason'] ||
+            allData?.['Assignment Information']?.['Assignment Reason'] ||
+            allData?.['Assignment Reason'] ||
             ''
         ).trim();
 
@@ -522,7 +541,7 @@ export const parseAppraisalType = (str) => {
         primary = '2095';
     } else if (/\b203K\b/i.test(upper)) {
         primary = '203k-FHA';
-    } else if (/\b(?:VERSION\s*#?1|APPRAISAL\s*VERSION\s*#?1)\b/i.test(upper)) {
+    } else if (/\b(?:VERSION\s*#?1|APPRAISAL\s*VERSION\s*#?1|UAD\s*3\.?6)\b/i.test(upper)) {
         primary = 'Appraisal Version #1';
     } else if (/\b(?:ERC|ECR)\b/i.test(upper)) {
         primary = 'ERC';
@@ -568,7 +587,7 @@ export const areAppraisalTypesMatching = (type1, type2) => {
 
     if (parsed1.primary && parsed2.primary) {
         if (parsed1.primary.toUpperCase() === parsed2.primary.toUpperCase()) {
-            if (parsed1.primary === '1007') return true;
+            if (parsed1.primary === '1007' || parsed1.primary === 'Appraisal Version #1') return true;
             return parsed1.has1007 === parsed2.has1007;
         }
     }

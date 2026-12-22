@@ -533,7 +533,7 @@ function Subject({ defaultFormType }) {
       ],
       'Client Address': [htmlDataValidation.checkLenderAddressInconsistency, appraiserLenderValidation.checkClientAddressHtmlConsistency],
       'CLIENT ADDRESS': [htmlDataValidation.checkLenderAddressInconsistency, appraiserLenderValidation.checkClientAddressHtmlConsistency],
-      'Borrower (and Co-Borrower)': [appraiserLenderValidation.checkBorrowerHtmlConsistency],
+      'Borrower (and Co-Borrower)': [appraiserLenderValidation.checkBorrowerHtmlConsistency, htmlDataValidation.checkBorrowerNameVsHtml],
 
       // Site Validations
       'Zoning Compliance': [siteValidation.checkZoning],
@@ -659,12 +659,16 @@ function Subject({ defaultFormType }) {
       'Offered for Sale in Last 12 Months': [subjectValidation.checkOfferedForSale],
       'ANSI': [subjectValidation.checkAnsi],
       'Property Address': [htmlDataValidation.checkPropertyAddressHtmlConsistency, subjectValidation.checkSubjectFieldsNotBlank, salesComparisonValidation.checkSubjectAddressInconsistency, salesComparisonValidation.checkComparableAddressDuplicates, rentScheduleValidation.checkRentalComparableAddressDuplicates],
+      'Comparable Property Address': [salesComparisonValidation.checkComparableAddressDuplicates],
       'PROPERTY ADDRESS': [htmlDataValidation.checkPropertyAddressHtmlConsistency, subjectValidation.checkSubjectFieldsNotBlank, salesComparisonValidation.checkSubjectAddressInconsistency, salesComparisonValidation.checkComparableAddressDuplicates, rentScheduleValidation.checkRentalComparableAddressDuplicates],
       'County': [htmlDataValidation.checkCountyHtmlConsistency, subjectValidation.checkSubjectFieldsNotBlank],
       'COUNTY': [htmlDataValidation.checkCountyHtmlConsistency, subjectValidation.checkSubjectFieldsNotBlank],
       'Property County': [htmlDataValidation.checkCountyHtmlConsistency],
       'PROPERTY COUNTY': [htmlDataValidation.checkCountyHtmlConsistency],
       'Borrower': [subjectValidation.checkSubjectFieldsNotBlank, htmlDataValidation.checkBorrowerNameVsHtml],
+      'Borrower Name': [subjectValidation.checkSubjectFieldsNotBlank, htmlDataValidation.checkBorrowerNameVsHtml],
+      'BORROWER NAME': [subjectValidation.checkSubjectFieldsNotBlank, htmlDataValidation.checkBorrowerNameVsHtml],
+      'BORROWER (AND CO-BORROWER)': [htmlDataValidation.checkBorrowerNameVsHtml],
       'Owner of Public Record': [subjectValidation.checkSubjectFieldsNotBlank],
       'Legal Description': [subjectValidation.checkSubjectFieldsNotBlank],
       "Assessor's Parcel #": [subjectValidation.checkSubjectFieldsNotBlank],
@@ -680,10 +684,16 @@ function Subject({ defaultFormType }) {
       'LENDER/CLIENT': [subjectValidation.checkSubjectFieldsNotBlank, appraiserLenderValidation.checkLenderNameInconsistency, htmlDataValidation.checkSubjectLenderNameVsHtml],
       'Client/Lender on Report': [htmlDataValidation.checkSubjectLenderNameVsHtml],
       'CLIENT/LENDER ON REPORT': [htmlDataValidation.checkSubjectLenderNameVsHtml],
+      'Client/Lender Company Name': [htmlDataValidation.checkSubjectLenderNameVsHtml],
+      'CLIENT/LENDER COMPANY NAME': [htmlDataValidation.checkSubjectLenderNameVsHtml],
       'Address (Lender/Client)': [subjectValidation.checkSubjectFieldsNotBlank, htmlDataValidation.checkLenderAddressInconsistency, appraiserLenderValidation.checkLenderAddressInconsistency],
       'ADDRESS (LENDER/CLIENT)': [subjectValidation.checkSubjectFieldsNotBlank, htmlDataValidation.checkLenderAddressInconsistency, appraiserLenderValidation.checkLenderAddressInconsistency],
+      'Client/Lender Company Address': [htmlDataValidation.checkLenderAddressInconsistency],
+      'CLIENT/LENDER COMPANY ADDRESS': [htmlDataValidation.checkLenderAddressInconsistency],
       'Lender Address': [htmlDataValidation.checkLenderAddressInconsistency],
       'LENDER ADDRESS': [htmlDataValidation.checkLenderAddressInconsistency],
+      'Assignment Reason': [htmlDataValidation.checkTransactionTypeHtmlConsistency],
+      'ASSIGNMENT REASON': [htmlDataValidation.checkTransactionTypeHtmlConsistency],
       'Report data source(s) used, offering price(s), and date(s)': [
         subjectValidation.checkReportDataSourceOfferingPriceDate,
         subjectValidation.checkSubjectFieldsNotBlank
@@ -1856,13 +1866,20 @@ function Subject({ defaultFormType }) {
         return;
       }
 
-      if (!isFieldValBlank(value)) {
+      const PRESENCE_STATUS_FIELDS = new Set([
+        'uad pages', 'uad definitions addendum', 'uad dataset pages', 'uad details',
+        'uad pages present in the report', 'limiting conditions', "appraiser's certification",
+        'ansi', 'ansi standards', 'ansi comment', 'uad_presence', 'details_summary'
+      ]);
+
+      if (!isFieldValBlank(value) && !PRESENCE_STATUS_FIELDS.has(String(lookupField || '').trim().toLowerCase())) {
         const disallowedRes = generalValidation.checkDisallowedPhrases(lookupField, rawValue);
         if (disallowedRes && disallowedRes.isError) {
           const properSection = disallowedRes.section || getProperSectionName(path, sectionName);
           const actualFieldName = disallowedRes.field || fieldName;
           const formattedFieldName = `${actualFieldName}${saleName && saleName !== 'Subject' ? ` (${saleName})` : ''}`;
-          const errKey = `${properSection.toLowerCase()}|${actualFieldName.toLowerCase()}|${disallowedRes.message.toLowerCase()}`;
+          const normMsg = disallowedRes.message.toLowerCase().replace(/comparable\s*(?:sale\s*|no\.?\s*)?#?\s*(\d+)|comp\s*#?\s*(\d+)/gi, 'comp#$1$2');
+          const errKey = `${properSection.toLowerCase()}|${actualFieldName.toLowerCase()}|${normMsg}`;
           if (!seenErrorKeys.has(errKey)) {
             seenErrorKeys.add(errKey);
             errors.push([properSection, formattedFieldName, disallowedRes.message, path]);
@@ -1918,7 +1935,18 @@ function Subject({ defaultFormType }) {
             const properSection = result.section || getProperSectionName(path, sectionName);
             const actualFieldName = result.field || fieldName;
             const formattedFieldName = `${actualFieldName}${saleName && saleName !== 'Subject' ? ` (${saleName})` : ''}`;
-            const errKey = `${properSection.toLowerCase()}|${actualFieldName.toLowerCase()}|${result.message.toLowerCase()}`;
+            const normField = String(actualFieldName || '')
+              .toLowerCase()
+              .replace(/\s*\/\s*other\s*adjustment|\s*adjustment\s*\/\s*other/gi, '')
+              .replace(/\s+adjustment$/i, '')
+              .trim();
+            const normMsg = String(result.message || '')
+              .toLowerCase()
+              .replace(/comparable\s*(?:sale\s*|no\.?\s*)?#?\s*(\d+)|comp\s*#?\s*(\d+)/gi, 'comp#$1$2');
+            const normSale = String(saleName || '')
+              .toLowerCase()
+              .replace(/comparable\s*(?:sale\s*|no\.?\s*)?#?\s*(\d+)|comp\s*#?\s*(\d+)/gi, 'comp#$1$2');
+            const errKey = `${properSection.toLowerCase()}|${normSale}|${normField}|${normMsg}`;
             if (!seenErrorKeys.has(errKey)) {
               seenErrorKeys.add(errKey);
               errors.push([properSection, formattedFieldName, result.message, path]);
@@ -1931,7 +1959,27 @@ function Subject({ defaultFormType }) {
       }
     };
 
+    const SKIP_GENERIC_SECTION_KEYS = new Set([
+      'MAP_EXHIBITS_ANALYSIS', 'map_exhibits_analysis',
+      'EXTRACTED_PHOTOS', 'extracted_photos',
+      'uad_details', 'clean_data', 'fields', 'comparisonData',
+      'raw_text', 'formType', 'selectedFormType',
+      'has_uad_pages', 'has_uspap_identification',
+      'pdf_info', 'html_data', 'engagement_letter_data', 'contract_data',
+      'SALES_GRID', 'Sales Grid', 'RENT_SCHEDULE_GRID', 'COMPARABLE_RENTAL_DATA'
+    ]);
+    const compAliasRegex = /^(?:comp(?:arable)?(?:\s+sale|\s+no\.?)?\s*#?\s*\d+|comp\s*\d+)$/i;
+
     Object.keys(allData).forEach(sectionKey => {
+      if (
+        SKIP_GENERIC_SECTION_KEYS.has(sectionKey) ||
+        comparableSales.includes(sectionKey) ||
+        comparableRents.includes(sectionKey) ||
+        ComparableRentAdjustments.includes(sectionKey) ||
+        compAliasRegex.test(sectionKey.trim())
+      ) {
+        return;
+      }
       const sectionData = allData[sectionKey];
       if (typeof sectionData === 'object' && sectionData !== null) {
         Object.keys(sectionData).forEach(fieldKey => {
@@ -2605,7 +2653,9 @@ function Subject({ defaultFormType }) {
   };
 
   const fileUploadTimerRef = useRef(null);
-  const autoSavedRef = useRef(false);
+  const savedReportIdRef = useRef(null);
+  const autoSaveCountRef = useRef(0);
+  const uiEditedAfterFirstSaveRef = useRef(false);
   const autoSaveInProgressRef = useRef(false);
 
   const handlePreviewPdf = (file) => {
@@ -2617,6 +2667,9 @@ function Subject({ defaultFormType }) {
   };
 
   const handleDataChange = (path, value) => {
+    if (autoSaveCountRef.current === 1) {
+      uiEditedAfterFirstSaveRef.current = true;
+    }
     setData(prevData => {
       const flatPath = (Array.isArray(path) ? path.flat(Infinity) : [path]).filter(Boolean);
       if (!flatPath.length) return prevData;
@@ -3389,6 +3442,9 @@ function Subject({ defaultFormType }) {
   };
 
   const handleManualValidation = (fieldPath) => {
+    if (autoSaveCountRef.current === 1) {
+      uiEditedAfterFirstSaveRef.current = true;
+    }
     setManualValidations(prev => {
       const pathKey = JSON.stringify(fieldPath);
       const newValidations = { ...prev };
@@ -3531,7 +3587,9 @@ function Subject({ defaultFormType }) {
 
     setFileUploadTimer(0);
     setIsTimerRunning(true);
-    autoSavedRef.current = false;
+    savedReportIdRef.current = null;
+    autoSaveCountRef.current = 0;
+    uiEditedAfterFirstSaveRef.current = false;
     autoSaveInProgressRef.current = false;
 
     saveFileHistoryEntry(newName, 0, 'Reviewing');
@@ -6789,9 +6847,15 @@ function Subject({ defaultFormType }) {
       return;
     }
     if (isAuto) {
-      if (autoSaveInProgressRef.current || autoSavedRef.current) return;
+      if (autoSaveInProgressRef.current || autoSaveCountRef.current >= 2) return;
       autoSaveInProgressRef.current = true;
-      setNotification({ open: true, message: 'All checks complete — auto-saving report to database...', severity: 'info' });
+      setNotification({
+        open: true,
+        message: savedReportIdRef.current
+          ? 'UI changes detected — updating saved report in database...'
+          : 'Extraction complete — auto-saving report to database...',
+        severity: 'info'
+      });
     } else {
       setLoading(true);
       setNotification({ open: true, message: 'Saving data to database...', severity: 'info' });
@@ -6923,21 +6987,56 @@ function Subject({ defaultFormType }) {
         formData.append('engagement_letter_data', JSON.stringify(engagementPayload));
       }
 
-      const response = await fetch(`${API_BASE_URL}/api/save-report/`, {
-        method: 'POST',
-        body: formData,
-      });
+      let result = null;
+      let usedUpdate = false;
 
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({ detail: 'An unknown error occurred while saving.' }));
-        throw new Error(errorData.detail || 'Failed to save data.');
+      if (savedReportIdRef.current) {
+        const updateRes = await fetch(`${API_BASE_URL}/api/update-report/${savedReportIdRef.current}/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            report_data: orderedReportData,
+            validation_log: validationLog,
+          }),
+        });
+        if (updateRes.ok) {
+          result = await updateRes.json();
+          usedUpdate = true;
+        } else if (updateRes.status !== 404) {
+          const errorData = await updateRes.json().catch(() => ({ detail: 'An unknown error occurred while updating.' }));
+          throw new Error(errorData.detail || 'Failed to update data.');
+        }
       }
 
-      const result = await response.json();
-      autoSavedRef.current = true;
+      if (!usedUpdate) {
+        const response = await fetch(`${API_BASE_URL}/api/save-report/`, {
+          method: 'POST',
+          body: formData,
+        });
+
+        if (!response.ok) {
+          const errorData = await response.json().catch(() => ({ detail: 'An unknown error occurred while saving.' }));
+          throw new Error(errorData.detail || 'Failed to save data.');
+        }
+
+        result = await response.json();
+        if (result?.id) {
+          savedReportIdRef.current = result.id;
+        }
+      }
+
+      if (isAuto) {
+        autoSaveCountRef.current = Math.min(2, autoSaveCountRef.current + 1);
+      } else {
+        autoSaveCountRef.current = Math.max(autoSaveCountRef.current, 1);
+      }
+      uiEditedAfterFirstSaveRef.current = false;
+
       setNotification({
         open: true,
-        message: isAuto ? 'Report auto-saved to database!' : (result.message || 'Data saved successfully!'),
+        message: isAuto
+          ? (usedUpdate ? 'Saved report updated in database!' : 'Report auto-saved to database!')
+          : (result?.message || 'Data saved successfully!'),
         severity: 'success'
       });
     } catch (error) {
@@ -6951,11 +7050,13 @@ function Subject({ defaultFormType }) {
     }
   };
 
-  // Auto-save to DB once ~3+ minutes have elapsed AND all extraction/verification processes are complete
+  // Auto-save to DB at most 2 times per file:
+  // 1st: once all extraction & check processes complete
+  // 2nd: if any UI data is changed after the 1st save (updates the 1st saved record in place)
   useEffect(() => {
     if (!isTimerRunning || Object.keys(data).length === 0) return;
-    if (autoSavedRef.current || autoSaveInProgressRef.current) return;
-    if (fileUploadTimer < 180) return;
+    if (autoSaveInProgressRef.current || autoSaveCountRef.current >= 2) return;
+    if (autoSaveCountRef.current === 1 && !uiEditedAfterFirstSaveRef.current) return;
 
     const anyProcessRunning = Boolean(
       loading ||
@@ -6975,15 +7076,16 @@ function Subject({ defaultFormType }) {
     );
     if (anyProcessRunning) return;
 
+    const delayMs = autoSaveCountRef.current === 0 ? 3000 : 5000;
     const timer = setTimeout(() => {
       handleSaveToDB(true);
-    }, 2000);
+    }, delayMs);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     isTimerRunning,
-    fileUploadTimer,
     data,
+    manualValidations,
     loading,
     pdfXmlDiffLoading,
     promptAnalysisLoading,
@@ -7043,6 +7145,7 @@ function Subject({ defaultFormType }) {
           { id: 'sales-comparison-approach', title: 'Sales Comparison Approach', category: ['INFO_OF_SALES', 'SALES_GRID'], icon: <MonetizationOnIcon /> },
           { id: 'cost-approach', title: 'Cost Approach', category: 'COST_APPROACH', icon: <CalculateIcon /> },
           { id: 'reconciliation', title: 'Reconciliation', category: 'RECONCILIATION', icon: <BalanceIcon /> },
+          { id: 'rental-information', title: 'Rental Information', category: 'RENTAL_INFORMATION', icon: <HomeIcon /> },
           { id: 'certifications', title: 'Certifications', category: 'CERTIFICATION', icon: <VerifiedUserIcon /> },
           { id: 'map-sketch-exhibits-section', title: 'Map & Sketch Analysis', category: 'MAP_SKETCH_ANALYSIS', icon: <MapIcon /> },
           { id: 'photos-exhibits-section', title: 'Photos & Exhibits', category: 'EXTRACTED_PHOTOS', icon: <PhotoLibraryIcon /> }

@@ -4381,7 +4381,7 @@ export const MapAndSketchExhibitsSection = ({
                                         </Typography>
                                         {safeGridComp.gridCompLabel !== '—' && (
                                           <Typography variant="caption" sx={{ color: '#047857', fontWeight: 600 }}>
-                                            Rental Grid {safeGridComp.gridCompLabel} {safeGridComp.sale_price && safeGridComp.sale_price !== '—' ? `• $${safeGridComp.sale_price}` : ''}
+                                            Rental Grid {safeGridComp.gridCompLabel} {safeGridComp.sale_price && safeGridComp.sale_price !== '—' ? `• ${String(safeGridComp.sale_price).trim().startsWith('$') ? safeGridComp.sale_price : `$${safeGridComp.sale_price}`}` : ''}
                                           </Typography>
                                         )}
                                       </TableCell>
@@ -6369,7 +6369,7 @@ export const MapAndSketchExhibitsSection = ({
                                       </Typography>
                                       {safeGridComp.gridCompLabel !== '—' && (
                                         <Typography variant="caption" sx={{ color: '#047857', fontWeight: 600 }}>
-                                          Rental Grid {safeGridComp.gridCompLabel} {safeGridComp.sale_price && safeGridComp.sale_price !== '—' ? `• $${safeGridComp.sale_price}` : ''}
+                                          Rental Grid {safeGridComp.gridCompLabel} {safeGridComp.sale_price && safeGridComp.sale_price !== '—' ? `• ${String(safeGridComp.sale_price).trim().startsWith('$') ? safeGridComp.sale_price : `$${safeGridComp.sale_price}`}` : ''}
                                         </Typography>
                                       )}
                                     </TableCell>
