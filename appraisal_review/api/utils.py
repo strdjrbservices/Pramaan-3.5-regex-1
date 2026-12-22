@@ -25,7 +25,7 @@ def get_browser_config():
         "headless": bool(IS_PRODUCTION)
     }
     if IS_PRODUCTION:
-        config["args"] = ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"]
+        config["args"] = ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage", "--disable-gpu"]
     else:
         # Check if local Google Chrome or Edge is installed on the host machine
         chrome_paths = [

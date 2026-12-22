@@ -361,6 +361,10 @@ def run_automation(pdf_path="1423 Country Club Cir.pdf", username=None, password
                     logger.error(f"Failed to upload XML file for '{resolved_xml}'")
 
                 wait_for_spinner("XML Upload / Extraction")
+                try:
+                    page.wait_for_load_state("networkidle", timeout=60000)
+                except Exception:
+                    pass
                 page.wait_for_timeout(3000)
             elif resolved_pdf and os.path.exists(resolved_pdf):
                 logger.info(f"No XML found. Uploading PDF appraisal report '{resolved_pdf}'...")
@@ -495,8 +499,11 @@ def run_automation(pdf_path="1423 Country Club Cir.pdf", username=None, password
                 try:
                     locator.click(force=True, timeout=25000)
                 except Exception as force_err:
-                    logger.warning(f"Force click failed for '{label}' ({force_err}); triggering DOM click()...")
-                    locator.evaluate("el => el.click()")
+                    logger.warning(f"Force click failed for '{label}' ({force_err}); dispatching DOM click event...")
+                    try:
+                        locator.dispatch_event("click", timeout=15000)
+                    except Exception:
+                        locator.evaluate("el => el.click()")
 
         # Analysis Pipeline (as it is)
         def step_check_state():
