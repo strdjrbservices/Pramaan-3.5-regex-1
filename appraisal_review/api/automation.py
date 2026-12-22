@@ -492,7 +492,11 @@ def run_automation(pdf_path="1423 Country Club Cir.pdf", username=None, password
                 locator.click(timeout=15000)
             except Exception as click_err:
                 logger.warning(f"Standard click failed for '{label}' ({click_err}); retrying with force=True...")
-                locator.click(force=True, timeout=15000)
+                try:
+                    locator.click(force=True, timeout=25000)
+                except Exception as force_err:
+                    logger.warning(f"Force click failed for '{label}' ({force_err}); triggering DOM click()...")
+                    locator.evaluate("el => el.click()")
 
         # Analysis Pipeline (as it is)
         def step_check_state():
