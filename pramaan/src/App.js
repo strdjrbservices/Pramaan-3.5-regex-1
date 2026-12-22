@@ -69,7 +69,7 @@ function App() {
     { label: 'Full Review', path: '/extractor', icon: <DescriptionIcon /> },
     { label: 'ECR Review', path: '/ecr', icon: <CompareArrowsIcon /> },
     { label: 'Revised Review', path: '/compare', icon: <CompareArrowsIcon /> },
-    { label: 'automation ', path: '/api/automation/', icon: <AutoModeIcon /> },
+    { label: 'Automation', path: 'https://strdjrb-pramaan-appraisal.hf.space/api/automation/', icon: <AutoModeIcon /> },
     { label: 'Custom Query', path: '/query', icon: <SearchIcon /> },
     { label: '1004D', path: '/1004D', icon: <AssignmentTurnedInIcon /> },
     // { label: 'Scenario', path: '/scenario2', icon: <AssignmentIcon /> },
@@ -125,30 +125,30 @@ function App() {
         >
           <Routes>
 
-          <Route path="/register" element={<Register />} />
-          <Route path="/login" element={<Login onLogin={() => setIsAuthenticated(true)} />} />
-          <Route path="/contact" element={<ContactUs />} />
+            <Route path="/register" element={<Register />} />
+            <Route path="/login" element={<Login onLogin={() => setIsAuthenticated(true)} />} />
+            <Route path="/contact" element={<ContactUs />} />
 
-          <Route element={<ProtectedRoute isAuthenticated={isAuthenticated} />}>
-            <Route path='/logo' element={<DJRBLogo />} />
-            <Route path="/" element={<HomePage />} />
-            <Route path="/extractor" element={<Subject />} />
-            <Route path="/erc" element={<Subject defaultFormType="ERC" />} />
-            <Route path="/ecr" element={<Subject defaultFormType="ERC" />} />
-            <Route path="/query" element={<CustomQuery />} />
-            <Route path="/compare" element={<Compare />} />
-            <Route path="/html-extractor" element={<HtmlExtractor />} />
-            <Route path="/1004D" element={<Form1004D />} />
+            <Route element={<ProtectedRoute isAuthenticated={isAuthenticated} />}>
+              <Route path='/logo' element={<DJRBLogo />} />
+              <Route path="/" element={<HomePage />} />
+              <Route path="/extractor" element={<Subject />} />
+              <Route path="/erc" element={<Subject defaultFormType="ERC" />} />
+              <Route path="/ecr" element={<Subject defaultFormType="ERC" />} />
+              <Route path="/query" element={<CustomQuery />} />
+              <Route path="/compare" element={<Compare />} />
+              <Route path="/html-extractor" element={<HtmlExtractor />} />
+              <Route path="/1004D" element={<Form1004D />} />
 
 
 
-            <Route path="/history" element={<History />} />
-            <Route path="/guide" element={<Guide />} />
-            <Route path="/terms" element={<TermsOfService />} />
-            <Route path="/privacy" element={<PrivacyPolicy />} />
-          </Route>
-          <Route path="*" element={<NotFound />} />
-        </Routes>
+              <Route path="/history" element={<History />} />
+              <Route path="/guide" element={<Guide />} />
+              <Route path="/terms" element={<TermsOfService />} />
+              <Route path="/privacy" element={<PrivacyPolicy />} />
+            </Route>
+            <Route path="*" element={<NotFound />} />
+          </Routes>
         </Suspense>
       </ThemeContextProvider>
     </ErrorBoundary>
