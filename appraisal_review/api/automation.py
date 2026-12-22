@@ -482,25 +482,37 @@ def run_automation(pdf_path="1423 Country Club Cir.pdf", username=None, password
                 logger.info("No corresponding Engagement Letter file found. Skipping Engagement Letter upload.")
         steps.append(("Upload Engagement Letter", step_upload_engagement_letter))
 
+        def _safe_click(locator, label):
+            locator.wait_for(state="attached", timeout=15000)
+            try:
+                locator.scroll_into_view_if_needed(timeout=10000)
+            except Exception:
+                pass
+            try:
+                locator.click(timeout=15000)
+            except Exception as click_err:
+                logger.warning(f"Standard click failed for '{label}' ({click_err}); retrying with force=True...")
+                locator.click(force=True, timeout=15000)
+
         # Analysis Pipeline (as it is)
         def step_check_state():
             logger.info("Clicking Check State Requirements...")
             btn = page.locator("button:has-text('CHECK STATE REQUIREMENTS'), button:has-text('Check State Requirements')").first
-            btn.click()
+            _safe_click(btn, "Check State Requirements")
             wait_for_spinner("Check State Requirements")
         steps.append(("Check State Requirements", step_check_state))
 
         def step_check_client():
             logger.info("Clicking Check Client Requirements...")
             btn = page.locator("button:has-text('CHECK CLIENT REQUIREMENTS'), button:has-text('Check Client Requirements')").first
-            btn.click()
+            _safe_click(btn, "Check Client Requirements")
             wait_for_spinner("Check Client Requirements")
         steps.append(("Check Client Requirements", step_check_client))
 
         def step_run_escalation():
             logger.info("Clicking Run Escalation Check...")
             btn = page.locator("button:has-text('RUN ESCALATION CHECK'), button:has-text('Run Escalation Check')").first
-            btn.click()
+            _safe_click(btn, "Run Escalation Check")
             wait_for_spinner("Run Escalation Check")
         steps.append(("Run Escalation Check", step_run_escalation))
 
@@ -508,7 +520,7 @@ def run_automation(pdf_path="1423 Country Club Cir.pdf", username=None, password
         def step_save():
             logger.info("Clicking Save...")
             save_btn = page.locator("button:has-text('Save'), button:has-text('SAVE')").first
-            save_btn.click()
+            _safe_click(save_btn, "Save")
             page.wait_for_timeout(1000)
         steps.append(("Save", step_save))
 
@@ -517,7 +529,7 @@ def run_automation(pdf_path="1423 Country Club Cir.pdf", username=None, password
             logger.info("Clicking Log and waiting for download...")
             with page.expect_download() as download_info:
                 log_btn = page.locator("button:has-text('Log'), button:has-text('LOG')").first
-                log_btn.click()
+                _safe_click(log_btn, "Log")
             download = download_info.value
             save_path = os.path.join(str(FULL_FILE_LOGS_PATH), download.suggested_filename)
             download.save_as(save_path)
