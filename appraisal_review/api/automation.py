@@ -149,6 +149,8 @@ def run_automation(pdf_path="1423 Country Club Cir.pdf", username=None, password
     # Look for matching Engagement Letter if present
     # Primary Source: Dedicated Downloads/Letters/ folder (Pramaan-3.5-regex-1\appraisal_review\Downloads\Letters)
     resolved_engagement_letter = str(engagement_letter_path) if engagement_letter_path and os.path.exists(engagement_letter_path) else None
+    if resolved_engagement_letter and resolved_pdf and os.path.abspath(resolved_engagement_letter) == os.path.abspath(resolved_pdf):
+        resolved_engagement_letter = None
     if not resolved_engagement_letter and target_base:
         base_path = Path(target_base)
         base_stem = base_path.stem

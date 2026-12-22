@@ -307,7 +307,15 @@ def execute_automation_batch(filenames, username, password, mode='revised'):
                     # Check Downloads/Letters/ first (Pramaan-3.5-regex-1\appraisal_review\Downloads\Letters)
                     el_path = next((os.path.join(str(LETTERS_PATH), c) for c in el_candidates if os.path.exists(os.path.join(str(LETTERS_PATH), c))), None)
                     if not el_path:
-                        el_path = next((os.path.join(search_path, c) for c in el_candidates if os.path.exists(os.path.join(search_path, c))), None)
+                        el_path = next(
+                            (
+                                os.path.join(search_path, c)
+                                for c in el_candidates[1:]
+                                if os.path.exists(os.path.join(search_path, c))
+                                and os.path.abspath(os.path.join(search_path, c)) != os.path.abspath(source_path)
+                            ),
+                            None,
+                        )
                     if not el_path and os.path.exists(LETTERS_PATH):
                         for f in os.listdir(LETTERS_PATH):
                             if base_name.lower() in f.lower():
