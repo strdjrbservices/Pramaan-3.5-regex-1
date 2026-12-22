@@ -510,9 +510,61 @@ async def send_email(
     clean_email_pass = email_pass.replace(" ", "").strip()
 
     def _send_sync():
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=180) as server:
-            server.login(email_user, clean_email_pass)
-            server.send_message(msg)
+        import socket
+        import ssl
+        smtp_host = "smtp.gmail.com"
+        last_err = None
+
+        def _ipv4_connect(port: int, timeout: int):
+            infos = socket.getaddrinfo(smtp_host, port, socket.AF_INET, socket.SOCK_STREAM)
+            if not infos:
+                return socket.create_connection((smtp_host, port), timeout)
+            last_sock_err = None
+            for family, socktype, proto, _, sockaddr in infos:
+                s = None
+                try:
+                    s = socket.socket(family, socktype, proto)
+                    s.settimeout(timeout)
+                    s.connect(sockaddr)
+                    return s
+                except OSError as se:
+                    last_sock_err = se
+                    if s is not None:
+                        s.close()
+            if last_sock_err is not None:
+                raise last_sock_err
+            return socket.create_connection((smtp_host, port), timeout)
+
+        class _IPv4SMTP_SSL(smtplib.SMTP_SSL):
+            def _get_socket(self, host, port, timeout):
+                new_sock = _ipv4_connect(port, timeout)
+                return self.context.wrap_socket(new_sock, server_hostname=self._host)
+
+        class _IPv4SMTP(smtplib.SMTP):
+            def _get_socket(self, host, port, timeout):
+                return _ipv4_connect(port, timeout)
+
+        # 1. Try SSL on port 465 (IPv4)
+        try:
+            ctx = ssl.create_default_context()
+            with _IPv4SMTP_SSL(smtp_host, 465, timeout=60, context=ctx) as server:
+                server.login(email_user, clean_email_pass)
+                server.send_message(msg)
+                return
+        except Exception as e465:
+            last_err = e465
+
+        # 2. Fallback to STARTTLS on port 587 (IPv4)
+        try:
+            with _IPv4SMTP(smtp_host, 587, timeout=60) as server:
+                server.ehlo()
+                server.starttls(context=ssl.create_default_context())
+                server.ehlo()
+                server.login(email_user, clean_email_pass)
+                server.send_message(msg)
+                return
+        except Exception as e587:
+            raise e587 from last_err
 
     try:
         try:
@@ -528,7 +580,14 @@ async def send_email(
         return True
     except Exception as e:
         err_msg = str(e)
-        logger.error(f'Failed to send email: {err_msg}')
+        if getattr(e, 'errno', None) == 101 or 'Network is unreachable' in err_msg:
+            logger.error(
+                f'Failed to send email: {err_msg} '
+                '(Outbound SMTP ports 465/587 are blocked by the container/cloud firewall; '
+                'use an HTTPS email API on Hugging Face Spaces or run locally for SMTP.)'
+            )
+        else:
+            logger.error(f'Failed to send email: {err_msg}')
         return False
 
 async def click_and_wait_for_extraction(

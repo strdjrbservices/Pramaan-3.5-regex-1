@@ -32,9 +32,10 @@ def get_mongo_client():
         try:
             _mongo_client = pymongo.MongoClient(
                 MONGO_URI,
-                serverSelectionTimeoutMS=10000,
-                connectTimeoutMS=10000,
-                socketTimeoutMS=30000,
+                serverSelectionTimeoutMS=20000,
+                connectTimeoutMS=20000,
+                socketTimeoutMS=120000,
+                retryWrites=True,
                 connect=False,
                 maxPoolSize=20,
             )
