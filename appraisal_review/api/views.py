@@ -1,6 +1,7 @@
 import os
 import sys
 import re
+import base64
 import tempfile
 import traceback
 import textwrap
@@ -2221,7 +2222,10 @@ def extract_photos_view(request):
                     blank_pages = []
             elif tmp_path.lower().endswith(".xml"):
                 try:
-                    import pymupdf as fitz
+                    try:
+                        import pymupdf as fitz
+                    except ImportError:
+                        import fitz
                     from .pdf_extractor_offline import detect_blank_pages
                     with open(tmp_path, "rb") as _xf:
                         _x_bytes = _xf.read()
@@ -2233,7 +2237,8 @@ def extract_photos_view(request):
                             blank_pages = detect_blank_pages(_emb_doc)
                         finally:
                             _emb_doc.close()
-                except Exception:
+                except Exception as _bp_err:
+                    logger.warning(f"Blank page detection on embedded XML PDF failed: {_bp_err}")
                     blank_pages = []
         cats = sorted(list(set(p.get("category", "General") for p in photos)))
         resp_payload = {
