@@ -716,7 +716,9 @@ export const getImprovementsComments = (allData) => {
         'Comments on Improvements',
         'General Description',
         'Condition of the Property',
-        'Overall Condition'
+        'Overall Condition',
+        'Predominant Price Commentary',
+        'Neighborhood Conformance Comment'
     ];
 
     const comments = [];
@@ -756,7 +758,10 @@ export const getImprovementsComments = (allData) => {
         'Supplemental Addendum',
         'Neighborhood Description',
         'Market Conditions:',
-        'Market Conditions'
+        'Market Conditions',
+        'Predominant Price Commentary',
+        'Neighborhood Conformance Comment',
+        'Additional Comments'
     ];
 
     for (const container of addendumContainers) {
@@ -766,6 +771,16 @@ export const getImprovementsComments = (allData) => {
             if (val !== undefined && val !== null) {
                 const s = String(typeof val === 'object' ? (val.value || val.text || val.comment || '') : val).trim();
                 if (s && !seen.has(s) && s.length > 2) {
+                    seen.add(s);
+                    comments.push({ section: 'Addendum/Neighborhood', field: k, text: s });
+                }
+            }
+        }
+        // Also scan any other string fields inside addendum/neighborhood containers
+        for (const [k, val] of Object.entries(container)) {
+            if (typeof val === 'string') {
+                const s = val.trim();
+                if (s && !seen.has(s) && s.length > 10) {
                     seen.add(s);
                     comments.push({ section: 'Addendum/Neighborhood', field: k, text: s });
                 }
@@ -946,16 +961,16 @@ export const checkPredominantPriceVsIndicatedValue = (field, text, allData, fiel
 
     // Case 2: Greater than +10%
     if (diffPct > 10) {
-        const higherRegex = /\b(?:higher|over[\s-]?improvement|over[\s-]?improved|exceeds?\s+(?:the\s+)?predominant|above\s+(?:the\s+)?predominant)\b/i;
+        const higherRegex = /\b(?:higher|over[\s-]?improvement|over[\s-]?improved|over[\s-]?built|exceeds?\s+(?:the\s+)?predominant|above\s+(?:the\s+)?predominant|predominan(?:t|ce|tly)|predominate)\b/i;
         const matchingComment = comments.find(c => higherRegex.test(c.text));
 
         if (matchingComment) {
             const snippet = extractMatchingSnippet(matchingComment.text, higherRegex, 100);
             return {
-                isMatch: true,
+                isError: true,
                 section: isPriceField ? 'Neighborhood' : 'Sales Comparison',
                 field: field,
-                message: `Valid: Indicated Value ($${indVal.toLocaleString()}) is +${diffPct.toFixed(1)}% above Predominant Price ($${predVal.toLocaleString()}). Comment found in ${matchingComment.section}: "${snippet}"`
+                message: `Indicated Value ($${indVal.toLocaleString()}) is +${diffPct.toFixed(1)}% above Predominant Price ($${predVal.toLocaleString()}). Comment found in ${matchingComment.section}: "${snippet}"`
             };
         }
 
@@ -969,16 +984,16 @@ export const checkPredominantPriceVsIndicatedValue = (field, text, allData, fiel
 
     // Case 3: Less than -10%
     if (diffPct < -10) {
-        const lowerRegex = /\b(?:lower|under[\s-]?improvement|under[\s-]?improved|below\s+(?:the\s+)?predominant)\b/i;
+        const lowerRegex = /\b(?:lower|under[\s-]?improvement|under[\s-]?improved|under[\s-]?built|below\s+(?:the\s+)?predominant|predominan(?:t|ce|tly)|predominate)\b/i;
         const matchingComment = comments.find(c => lowerRegex.test(c.text));
 
         if (matchingComment) {
             const snippet = extractMatchingSnippet(matchingComment.text, lowerRegex, 100);
             return {
-                isMatch: true,
+                isError: true,
                 section: isPriceField ? 'Neighborhood' : 'Sales Comparison',
                 field: field,
-                message: `Valid: Indicated Value ($${indVal.toLocaleString()}) is ${diffPct.toFixed(1)}% below Predominant Price ($${predVal.toLocaleString()}). Comment found in ${matchingComment.section}: "${snippet}"`
+                message: `Indicated Value ($${indVal.toLocaleString()}) is ${diffPct.toFixed(1)}% below Predominant Price ($${predVal.toLocaleString()}). Comment found in ${matchingComment.section}: "${snippet}"`
             };
         }
 

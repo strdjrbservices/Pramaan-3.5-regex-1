@@ -507,7 +507,8 @@ def _extract_over_under_improvement_comment(
         candidates.append(("FullNarrative", full_narrative))
 
     kw_pattern = re.compile(
-        r'\b(?:over-?improvements?|over-?improved?|under-?improvements?|under-?improved?|predominan\w*|predominat\w*)\b',
+        r'\b(?:over-?improvements?|over-?improved?|under-?improvements?|under-?improved?|under-?built|over-?built|predominan\w*|predominat\w*)\b'
+        r'|(?:subject\s+(?:property\s+)?value|indicated\s+value|appraised\s+value|value)\s+(?:is|was|are|appears?)?\s*(?:lower|higher|below|above)\s+(?:than\s+)?(?:the\s+)?(?:average|predominant|neighborhood|area)\b',
         re.IGNORECASE
     )
 
@@ -527,15 +528,17 @@ def _extract_over_under_improvement_comment(
                 score = 0
                 s_lower = s_norm.lower()
 
-                if "over-improvement" in s_lower or "over improvement" in s_lower or "over-improved" in s_lower:
+                if "over-improvement" in s_lower or "over improvement" in s_lower or "over-improved" in s_lower or "overbuilt" in s_lower or "over-built" in s_lower:
                     score += 50
-                if "under-improvement" in s_lower or "under improvement" in s_lower or "under-improved" in s_lower:
+                if "under-improvement" in s_lower or "under improvement" in s_lower or "under-improved" in s_lower or "underbuilt" in s_lower or "under-built" in s_lower:
                     score += 50
                 if "higher" in s_lower or "above" in s_lower or "exceed" in s_lower:
                     score += 25
                 if "lower" in s_lower or "below" in s_lower:
                     score += 25
                 if "predominant" in s_lower or "predominate" in s_lower:
+                    score += 20
+                if "subject value" in s_lower or "average for the area" in s_lower or "marketability" in s_lower:
                     score += 20
                 if "not considered" in s_lower or "not an" in s_lower or "no impact" in s_lower:
                     score += 15
@@ -784,22 +787,22 @@ _CONTRACT_PRICE_BOILERPLATE_RE = re.compile(
 )
 
 _CONTRACT_PRICE_TERM_RE = re.compile(
-    r'\b(?:contract(?:ed)?\s+(?:price|amount|value)|purchase\s+price|sales?\s+price\s+of\s+the\s+subject|subject(?:\'s)?\s+contract(?:\s+price)?)\b',
+    r'\b(?:contract(?:ed)?\s+(?:price|amount|value)|purchase\s+price|offer\s+price|agreed\s+price|sales?\s+price(?:\s+of\s+the\s+subject)?|subject(?:\'s)?\s+contract(?:\s+price)?|contract\s+amount)\b',
     re.IGNORECASE,
 )
 
 _CONTRACT_VALUE_CMP_RE = re.compile(
     r'(?:'
-    r'\b(?:exceed(?:s|ed|ing)?|higher\s+than|greater\s+than|more\s+than|above|over|lower\s+than|less\s+than|below|under|differs?\s+from|discrepancy|shortfall|gap|variance|not\s+fully\s+bracketed|unbracketed)\b'
+    r'\b(?:exceed(?:s|ed|ing)?|higher\s+than|greater\s+than|more\s+than|above|over|lower\s+than|less\s+than|below|under|differs?\s+from|difference|discrepancy|shortfall|gap|variance|not\s+fully\s+bracketed|unbracketed)\b'
     r'|\b(?:below\s+market|above\s+market|package\s+deal|bulk\s+sale|off[-\s]*market|not\s+exposed\s+to\s+the\s+open\s+market|lesser\s+price\s+than\s+the\s+subject)\b'
     r')',
     re.IGNORECASE,
 )
 
 _OPINION_EXCEEDS_CONTRACT_RE = re.compile(
-    r'\b(?:opinion\s+of\s+(?:market\s+)?value|final\s+(?:opinion\s+of\s+)?value|appraised\s+value|market\s+value)\b'
-    r'[^.?!;]{0,80}\b(?:exceed(?:s|ed|ing)?|higher\s+than|greater\s+than|more\s+than|above|lower\s+than|less\s+than|below|differs?\s+from)\b'
-    r'[^.?!;]{0,60}\b(?:contract|purchase)\s+price\b',
+    r'\b(?:opinion\s+of\s+(?:market\s+)?value|final\s+(?:opinion\s+of\s+)?value|appraised\s+value|market\s+value|indicated\s+value|reconciled\s+value)\b'
+    r'[^.?!;]{0,100}\b(?:exceed(?:s|ed|ing)?|higher\s+than|greater\s+than|more\s+than|above|lower\s+than|less\s+than|below|differs?\s+from)\b'
+    r'[^.?!;]{0,80}\b(?:contract|purchase|offer|sale)\s*(?:price|amount)?\b',
     re.IGNORECASE,
 )
 
@@ -858,6 +861,12 @@ def extract_contract_price_value_comment(
                     score = 12
                 elif _CONTRACT_PRICE_TERM_RE.search(sent) and _CONTRACT_VALUE_CMP_RE.search(sent):
                     score = 10
+                elif (
+                    re.search(r'\b(?:contract|purchase|offer|sale)\s*(?:price|amount)?\b', sent, re.I)
+                    and re.search(r'\b(?:appraised\s+value|market\s+value|opinion\s+of\s+value|indicated\s+value|reconciled\s+value)\b', sent, re.I)
+                    and re.search(r'\b(?:higher|lower|above|below|exceed|differs?|difference|discrepancy|variance|less|greater|more|because|due\s+to|reason|explain)\b', sent, re.I)
+                ):
+                    score = 9
                 elif re.search(r'\b(?:contract\s+price|purchase\s+price)\b', sent, re.I) and re.search(
                     r'\b(?:package\s+deal|bulk\s+sale|off[-\s]*market|not\s+(?:been\s+)?exposed|distressed|estate\s+sale|short\s+sale|discount(?:ed)?|non[-\s]*arm\'?s\s+length|family|related\s+party|renegotiat)\b',
                     sent,

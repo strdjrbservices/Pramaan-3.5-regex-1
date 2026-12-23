@@ -1325,10 +1325,14 @@ const getPhotoRoomCounts = (data, allData, scanResult = null) => {
     const isFullBathLabel = (t) => /\b(?:full\s*bath|full\s*ba|master\s*bath|primary\s*bath|guest\s*bath|hall\s*bath|bath\s*#?\s*\d|bathroom|bath\b|bth\b|ba\b|ba\s*#?\s*\d+|3\/4\s*(?:bath|ba))\b/i.test(t);
     const isLivingLabel = (t) => /\b(?:living|lr\b|lr\s*#?\s*\d+|liv(?:\s*rm)?|fam(?:\s*rm)?|family\s*room|fr\b|great\s*room|gr\b|sitting\s*room)\b/i.test(t);
     const isKitchenLabel = (t) => /\b(?:kitchen|kitchenette|kitch|kit\b|kit\s*#?\s*\d+|kt\b)\b/i.test(t);
-    const isDiningLabel = (t) => (
-      /\b(?:dining|dinette|breakfast(?:\s*(?:room|rm|nook|area))?|brkfst|brkfast|din\b)\b/i.test(t) ||
-      (!/^\s*\d{1,6}\s+/.test(t) && /\bdr(?:\s*#?\s*\d+)?\b/i.test(t))
-    );
+    const isExteriorSubjectPhoto = (t) => /\b(?:front\s+view|rear\s+view|side\s+view|street\s+scene|street\s+view|subject\s+front|subject\s+rear|subject\s+side|exterior\s+view)\b/i.test(t);
+    const isDiningLabel = (t) => {
+      if (isExteriorSubjectPhoto(t)) return false;
+      return (
+        /\b(?:dining|dinette|breakfast(?:\s*(?:room|rm|nook|area))?|brkfst|brkfast|din\b)\b/i.test(t) ||
+        (!/\d{1,6}\s+.*\bdr\b/i.test(t) && /\bdr(?:\s*#?\s*\d+)?\b/i.test(t))
+      );
+    };
 
     // Collect ALL matching photos in original addendum order for the gallery modal
     classifiedPhotos.forEach(({ p, norm }) => {

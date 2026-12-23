@@ -13,6 +13,7 @@ import {
 import { EditableField } from './EditableField';
 import { isPriorSaleIncreaseOver15, extractIncreaseComment } from '../../../validations/priorSaleHistoryValidation';
 import { shouldShowContractPriceValueComment } from '../../../validations/contractValidation';
+import { checkPredominantPriceVsIndicatedValue } from '../../../validations/neighborhoodValidation';
 import { InteractiveZoomImageViewer, DraggableDialogPaper } from './InteractiveZoomImageViewer.js';
 
 
@@ -3030,6 +3031,35 @@ export const GridInfoCard = ({ id, title, fields, data, cardClass = 'bg-secondar
                       />
                     </div>
                   </div>
+                  {(() => {
+                    const predFieldName = isCondo ? 'condominium housing price(high,low,pred)' : 'one unit housing price(high,low,pred)';
+                    const predRes = checkPredominantPriceVsIndicatedValue(predFieldName, rawPrice, allData);
+                    const xmlPredComment = String(
+                      nbData['Predominant Price Commentary'] ||
+                      allData?.NEIGHBORHOOD?.['Predominant Price Commentary'] ||
+                      allData?.IMPROVEMENTS?.['Predominant Price Commentary'] ||
+                      allData?.['Predominant Price Commentary'] ||
+                      ''
+                    ).trim();
+                    if ((!predRes || !predRes.message) && !xmlPredComment) return null;
+                    const isErr = Boolean(predRes?.isError);
+                    const hasFoundComment = Boolean(predRes?.message && predRes.message.includes('Comment found in'));
+                    const displayMsg = (predRes?.message || '') + (isErr && !hasFoundComment && xmlPredComment ? ` (XML Commentary: "${xmlPredComment}")` : (!predRes?.message && xmlPredComment ? xmlPredComment : ''));
+                    return (
+                      <div style={{
+                        padding: '6px 8px',
+                        borderTop: `1px solid ${isErr ? '#fca5a5' : '#86efac'}`,
+                        backgroundColor: isErr ? '#fef2f2' : '#f0fdf4',
+                        color: isErr ? '#991b1b' : '#166534',
+                        fontSize: '0.72rem',
+                        lineHeight: 1.35,
+                        fontWeight: 500
+                      }}>
+                        <strong style={{ fontWeight: 700 }}>{hasFoundComment ? 'Pred. Comment: ' : (isErr ? 'Pred. Comment Missing: ' : 'Pred. Comment: ')}</strong>
+                        {displayMsg}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* COLUMN 4: Present Land Use % */}
@@ -8110,10 +8140,24 @@ const isNoneChecked = (
 
             if (!hasEo) return null;
 
+            const eoExpRaw = getEoVal('Policy Period To', 'Expiration Date', 'Policy To', 'Expires');
+            const eoExpStatus = (() => {
+              const s = String(eoExpRaw || '').trim();
+              if (!s || s === '—') return { state: 'missing', label: 'Missing Date' };
+              const parsed = new Date(s);
+              if (isNaN(parsed.getTime())) return { state: 'invalid', label: 'Invalid Date' };
+              parsed.setHours(0, 0, 0, 0);
+              const today = new Date();
+              today.setHours(0, 0, 0, 0);
+              return parsed >= today
+                ? { state: 'active', label: 'Active' }
+                : { state: 'expired', label: 'Expired' };
+            })();
+
             return (
               <div style={{
                 marginTop: '20px',
-                border: '1.5px solid #059669',
+                border: `1.5px solid ${eoExpStatus.state === 'expired' ? '#dc2626' : '#059669'}`,
                 borderRadius: '8px',
                 backgroundColor: '#f8fafc',
                 overflow: 'hidden'
@@ -8124,8 +8168,8 @@ const isNoneChecked = (
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   padding: '10px 16px',
-                  backgroundColor: '#ecfdf5',
-                  borderBottom: '1px solid #a7f3d0'
+                  backgroundColor: eoExpStatus.state === 'expired' ? '#fef2f2' : '#ecfdf5',
+                  borderBottom: `1px solid ${eoExpStatus.state === 'expired' ? '#fecaca' : '#a7f3d0'}`
                 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <VerifiedUserIcon sx={{ color: '#047857', fontSize: '1.25rem' }} />
@@ -8143,14 +8187,14 @@ const isNoneChecked = (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <Chip
                       size="small"
-                      label="E&O: Present"
+                      label={eoExpStatus.state === 'expired' ? 'E&O: Expired' : (eoExpStatus.state === 'active' ? 'E&O: Active' : 'E&O: Present')}
                       sx={{
                         height: '22px',
                         fontSize: '0.75rem',
                         fontWeight: 700,
-                        backgroundColor: '#dcfce7',
-                        color: '#15803d',
-                        border: '1px solid #86efac'
+                        backgroundColor: eoExpStatus.state === 'expired' ? '#fee2e2' : '#dcfce7',
+                        color: eoExpStatus.state === 'expired' ? '#b91c1c' : '#15803d',
+                        border: `1px solid ${eoExpStatus.state === 'expired' ? '#fca5a5' : '#86efac'}`
                       }}
                     />
                     {eoImgSrc && (
@@ -8201,11 +8245,34 @@ const isNoneChecked = (
                       </div>
                     </div>
                     {/* Expiration Date */}
-                    <div style={{ backgroundColor: '#fff', padding: '8px 10px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
-                      <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Policy Period To</div>
-                      <div style={{ fontSize: '0.88rem', fontWeight: 600, color: '#0f172a' }}>
-                        {getEoVal('Policy Period To', 'Expiration Date', 'Policy To', 'Expires') || '—'}
+                    <div style={{
+                      backgroundColor: eoExpStatus.state === 'active' ? '#f0fdf4' : (eoExpStatus.state === 'expired' || eoExpStatus.state === 'invalid' || eoExpStatus.state === 'missing' ? '#fef2f2' : '#fff'),
+                      padding: '8px 10px',
+                      borderRadius: '6px',
+                      border: `1px solid ${eoExpStatus.state === 'active' ? '#86efac' : (eoExpStatus.state === 'expired' || eoExpStatus.state === 'invalid' || eoExpStatus.state === 'missing' ? '#fca5a5' : '#e2e8f0')}`,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px'
+                    }}>
+                      <div>
+                        <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Policy Period To</div>
+                        <div style={{ fontSize: '0.88rem', fontWeight: 700, color: eoExpStatus.state === 'active' ? '#15803d' : (eoExpStatus.state === 'expired' || eoExpStatus.state === 'invalid' ? '#b91c1c' : '#0f172a') }}>
+                          {eoExpRaw || '—'}
+                        </div>
                       </div>
+                      <Chip
+                        size="small"
+                        label={eoExpStatus.label}
+                        sx={{
+                          height: '22px',
+                          fontSize: '0.72rem',
+                          fontWeight: 700,
+                          backgroundColor: eoExpStatus.state === 'active' ? '#dcfce7' : '#fee2e2',
+                          color: eoExpStatus.state === 'active' ? '#15803d' : '#b91c1c',
+                          border: `1px solid ${eoExpStatus.state === 'active' ? '#86efac' : '#fca5a5'}`
+                        }}
+                      />
                     </div>
                     {/* Limits of Liability */}
                     <div style={{ backgroundColor: '#fff', padding: '8px 10px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>

@@ -473,11 +473,11 @@ export const evaluateProximityGuideline = ({
         ''
     ).toLowerCase().trim();
 
-    let threshold = 3.0;
+    let threshold = 1.0;
     let displayLocation = 'Suburban';
 
     if (rawLocation.includes('suburban')) {
-        threshold = 3.0;
+        threshold = 1.0;
         displayLocation = 'Suburban';
     } else if (rawLocation.includes('urban')) {
         threshold = 1.0;
