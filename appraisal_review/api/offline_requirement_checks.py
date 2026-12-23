@@ -2410,23 +2410,38 @@ def evaluate_client_requirements(pdf_path: str, extracted_data: Optional[Dict[st
             r"\bas\s+is\b"
         ])
         subj_to_page, subj_to_snip = _find_keyword_in_pages(pages_text, [
-            r"This appraisal is made [\"']subject to",
-            r"\[X\]\s*subject to",
-            r"\[x\]\s*subject to",
-            r"\bsubject to completion per plans",
-            r"\bsubject to the following repairs",
-            r"\bsubject to a required inspection"
+            r"\[[Xx✓✔]\]\s*subject\s+to",
+            r"☑\s*subject\s+to",
         ])
         recon_cond = str(
+            _get_field_val(data, "Reconciliation", "Reconciliation Status") or
+            _get_field_val(data, "RECONCILIATION", "Reconciliation Status") or
             _get_field_val(data, "Reconciliation", "Appraisal Made") or
             _get_field_val(data, "Reconciliation", "Appraisal Condition") or
             _get_field_val(data, "Reconciliation", "Reconciliation Condition") or
             ""
         ).lower()
-        is_subject_to = bool(subj_to_page) or ("subject to" in recon_cond)
-        is_as_is = bool(as_is_page) or ("as is" in recon_cond)
+        if "as is" in recon_cond and "subject to" not in recon_cond:
+            is_as_is = True
+            is_subject_to = False
+        else:
+            is_subject_to = bool(subj_to_page) or ("subject to" in recon_cond)
+            is_as_is = bool(as_is_page) or ("as is" in recon_cond)
 
-        is_two_value = any(term in full_text.lower() for term in ["as-repaired", "as repaired", "arv", "two-value", "two value", "2-value", "2 value"])
+        _has_two_value_sections = bool(
+            (isinstance(data.get("ARV_AS_IS"), dict) and len(data["ARV_AS_IS"]) > 0)
+            or (isinstance(data.get("AS_IS_SALES_GRID"), dict) and len(data["AS_IS_SALES_GRID"]) > 0)
+        )
+        _two_value_re = re.compile(
+            r"\b(?:"
+            r"as[-\s]+repaired(?:\s+value)?"
+            r"|after[-\s]+repaired(?:\s+value)?"
+            r"|(?:two|2)[-\s]+value\s+(?:assignment|appraisal|report|order)"
+            r")\b",
+            re.IGNORECASE,
+        )
+        _arv_token_re = re.compile(r"\bARV\b")
+        is_two_value = _has_two_value_sections or bool(_two_value_re.search(full_text)) or bool(_arv_token_re.search(full_text))
         is_1004d = ("1004D" in full_text) or ("1004d" in str(_get_field_val(data, "Subject", "Form Type") or "").lower())
         is_1007 = ("1007" in str(_get_field_val(data, "Subject", "Form Type") or "")) or ("Rent Schedule" in full_text and "Single Family Comparable Rent Schedule" in full_text)
         is_1025 = ("1025" in str(_get_field_val(data, "Subject", "Form Type") or "")) or ("Small Residential Income" in full_text)
@@ -2881,51 +2896,6 @@ def evaluate_client_requirements(pdf_path: str, extracted_data: Optional[Dict[st
                 "requirement": "13. Photo Addendum – Maximum Photos",
                 "status": "Fulfilled",
                 "value_or_comment": "Maximum 6 subject photos per photo addendum page verified."
-            })
-
-        # 14. Two-Value Assignments
-        if is_two_value:
-            comps_1_3 = set()
-            comps_4_6 = set()
-            for k, v in sales_grid.items():
-                if not isinstance(v, dict) or "subject" in k.lower():
-                    continue
-                m_c = re.search(r"#\s*(\d+)", k)
-                if not m_c:
-                    continue
-                c_no = int(m_c.group(1))
-                addr = str(v.get("Address") or "").strip().lower()
-                if not addr:
-                    continue
-                if 1 <= c_no <= 3:
-                    comps_1_3.add(addr)
-                elif 4 <= c_no <= 6:
-                    comps_4_6.add(addr)
-            shared_comps = comps_1_3.intersection(comps_4_6)
-
-            if not is_subject_to:
-                details.append({
-                    "requirement": "14. Two-Value Assignments",
-                    "status": "Not Fulfilled",
-                    "value_or_comment": "The client requires the report to be completed for the ARV. Please update the report to Subject To, with the ARV comps gridded as Comps 1–3 and the As-Is comps gridded as Comps 4–6."
-                })
-            elif shared_comps:
-                details.append({
-                    "requirement": "14. Two-Value Assignments",
-                    "status": "Needs Review",
-                    "value_or_comment": "As per the engagement letter, the same comps cannot be used for the As-Is and As-Repaired values. Please revise accordingly."
-                })
-            else:
-                details.append({
-                    "requirement": "14. Two-Value Assignments",
-                    "status": "Fulfilled",
-                    "value_or_comment": "Two-Value assignment verified: Completed Subject To for ARV with ARV comps gridded as Comps 1–3 and As-Is comps as Comps 4–6 without duplicated comparables."
-                })
-        else:
-            details.append({
-                "requirement": "14. Two-Value Assignments",
-                "status": "Fulfilled",
-                "value_or_comment": "Single-value report; two-value ARV/As-Is grid rule not applicable."
             })
 
         # 15. Heating System – BPL
