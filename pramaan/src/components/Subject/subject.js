@@ -1962,6 +1962,7 @@ function Subject({ defaultFormType }) {
     const SKIP_GENERIC_SECTION_KEYS = new Set([
       'MAP_EXHIBITS_ANALYSIS', 'map_exhibits_analysis',
       'EXTRACTED_PHOTOS', 'extracted_photos',
+      'BLANK_PAGES', 'blank_pages', 'blank_page_count',
       'uad_details', 'clean_data', 'fields', 'comparisonData',
       'raw_text', 'formType', 'selectedFormType',
       'has_uad_pages', 'has_uspap_identification',
@@ -2263,6 +2264,19 @@ function Subject({ defaultFormType }) {
             errors.push([properSection, actualFieldName, fhaHtmlRes.message, fhaPath]);
           }
         }
+      }
+    } catch (e) { }
+
+    try {
+      const bpList = Array.isArray(allData?.BLANK_PAGES) ? allData.BLANK_PAGES : (Array.isArray(allData?.blank_pages) ? allData.blank_pages : []);
+      if (bpList.length > 0) {
+        const bpPagesStr = bpList.map(b => b.page).filter(Boolean).join(', ');
+        errors.push([
+          'Photos & Exhibits',
+          'Blank Pages',
+          `Blank page(s) detected on Page(s): ${bpPagesStr}. Please remove blank pages or provide the missing exhibit.`,
+          ['BLANK_PAGES', bpPagesStr]
+        ]);
       }
     } catch (e) { }
 
@@ -2649,6 +2663,19 @@ function Subject({ defaultFormType }) {
         errors.push([item, ...values]);
       }
     });
+    try {
+      const bpList = Array.isArray(allData?.BLANK_PAGES) ? allData.BLANK_PAGES : (Array.isArray(allData?.blank_pages) ? allData.blank_pages : []);
+      if (bpList.length > 0) {
+        const bpPagesStr = bpList.map(b => b.page).filter(Boolean).join(', ');
+        errors.push([
+          'Photos & Exhibits',
+          'Blank Pages',
+          `Blank page(s) detected on Page(s): ${bpPagesStr}. Please remove blank pages or provide the missing exhibit.`,
+          ['BLANK_PAGES', bpPagesStr]
+        ]);
+      }
+    } catch (e) { }
+
     return errors;
   };
 
@@ -5243,6 +5270,8 @@ function Subject({ defaultFormType }) {
         const photoFields = {
           EXTRACTED_PHOTOS: json.photos,
           extracted_photos: json.photos,
+          BLANK_PAGES: Array.isArray(json.blank_pages) ? json.blank_pages : [],
+          blank_pages: Array.isArray(json.blank_pages) ? json.blank_pages : [],
           ...(hasEoPhoto ? { 'E&O': 'Present', 'E&O Present': 'Present', 'E&O Attached': 'Yes', has_eo: true } : {}),
           ...(hasInvPhoto ? { 'Invoice Attached': 'Yes', 'Invoice Present': 'Present' } : {})
         };

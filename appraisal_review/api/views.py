@@ -2186,9 +2186,10 @@ def extract_photos_view(request):
             if _p_cached is not None:
                 return Response(_p_cached)
 
+        blank_pages = []
         if tmp_path.lower().endswith(".pdf"):
             import pymupdf as fitz
-            from .pdf_extractor_offline import extract_photos_and_captions
+            from .pdf_extractor_offline import extract_photos_and_captions, detect_blank_pages
             from .pdf_extractor_v1_offline import extract_photos_and_exhibits
             _doc = fitz.open(tmp_path)
             try:
@@ -2198,6 +2199,10 @@ def extract_photos_view(request):
                     or ("Fannie Mae | Freddie Mac" in _p_text and "Uniform Residential Appraisal Report" in _p_text)
                 )
                 photos = extract_photos_and_exhibits(_doc) if is_v1 else extract_photos_and_captions(_doc, tmp_path)
+                try:
+                    blank_pages = detect_blank_pages(_doc)
+                except Exception:
+                    blank_pages = []
             finally:
                 _doc.close()
         else:
@@ -2208,12 +2213,36 @@ def extract_photos_view(request):
                 include_images=include_images,
                 companion_pdf_path=tmp_companion_path
             )
+            if tmp_companion_path and os.path.exists(tmp_companion_path) and tmp_companion_path.lower().endswith(".pdf"):
+                try:
+                    from .pdf_extractor_offline import detect_blank_pages
+                    blank_pages = detect_blank_pages(tmp_companion_path)
+                except Exception:
+                    blank_pages = []
+            elif tmp_path.lower().endswith(".xml"):
+                try:
+                    import pymupdf as fitz
+                    from .pdf_extractor_offline import detect_blank_pages
+                    with open(tmp_path, "rb") as _xf:
+                        _x_bytes = _xf.read()
+                    _m_pdf = re.search(rb'(JVBERi[A-Za-z0-9+/=\s]+)', _x_bytes)
+                    if _m_pdf:
+                        _pdf_bytes = base64.b64decode(_m_pdf.group(1))
+                        _emb_doc = fitz.open(stream=_pdf_bytes, filetype="pdf")
+                        try:
+                            blank_pages = detect_blank_pages(_emb_doc)
+                        finally:
+                            _emb_doc.close()
+                except Exception:
+                    blank_pages = []
         cats = sorted(list(set(p.get("category", "General") for p in photos)))
         resp_payload = {
             "status": "success",
             "total_photos": len(photos),
             "categories": cats,
-            "photos": photos
+            "photos": photos,
+            "blank_pages": blank_pages,
+            "blank_page_count": len(blank_pages),
         }
         if _p_ckey:
             _cache_set(_p_ckey, resp_payload)

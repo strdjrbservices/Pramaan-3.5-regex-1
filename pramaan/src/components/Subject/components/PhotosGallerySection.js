@@ -481,6 +481,44 @@ export const PhotosGallerySection = ({
 
       </Box>
 
+      {(() => {
+        const blankPages = Array.isArray(data?.BLANK_PAGES)
+          ? data.BLANK_PAGES
+          : (Array.isArray(allData?.BLANK_PAGES) ? allData.BLANK_PAGES : (Array.isArray(data?.blank_pages) ? data.blank_pages : []));
+        if (blankPages.length > 0) {
+          return (
+            <Alert severity="error" sx={{ mb: 2, borderRadius: 2 }}>
+              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                <Typography variant="body2" fontWeight={700}>
+                  Blank Page{blankPages.length > 1 ? 's' : ''} Detected ({blankPages.length}):
+                </Typography>
+                {blankPages.map((bp) => (
+                  <Chip
+                    key={bp.page}
+                    size="small"
+                    color="error"
+                    variant="outlined"
+                    label={`Page ${bp.page}`}
+                    onClick={() => {
+                      if (bp.base64_preview) {
+                        setPreviewPhoto({
+                          base64_preview: bp.base64_preview,
+                          caption: `Blank Page Detected — Page ${bp.page} (${bp.reason || 'Empty body'})`,
+                          page: bp.page,
+                          category: 'Blank Page'
+                        });
+                      }
+                    }}
+                    sx={{ fontWeight: 700, cursor: bp.base64_preview ? 'pointer' : 'default' }}
+                  />
+                ))}
+              </Stack>
+            </Alert>
+          );
+        }
+        return null;
+      })()}
+
 
 
       {/* Verification Checklist Bar */}

@@ -782,6 +782,10 @@ _CONTRACT_PRICE_BOILERPLATE_RE = re.compile(
     r'|explain\s+the\s+results\s+of\s+the\s+analysis\s+of\s+the\s+contract\s+for\s+sale'
     r'|is\s+the\s+property\s+seller\s+the\s+owner\s+of\s+public\s+record'
     r'|uniform\s+appraisal\s+dataset\s+definitions'
+    r'|adjusted\s+sale\s+price\s+of\s+comparables'
+    r'|basement\s*&\s*finished\s+rooms'
+    r'|heating/cooling\s+energy\s+efficient'
+    r'|net\s+adjustment\s*\(total\)'
     r')',
     re.IGNORECASE,
 )
@@ -862,7 +866,8 @@ def extract_contract_price_value_comment(
                 elif _CONTRACT_PRICE_TERM_RE.search(sent) and _CONTRACT_VALUE_CMP_RE.search(sent):
                     score = 10
                 elif (
-                    re.search(r'\b(?:contract|purchase|offer|sale)\s*(?:price|amount)?\b', sent, re.I)
+                    sent.count('$') < 3
+                    and re.search(r'\b(?:contract|purchase|offer)\s*(?:price|amount)?\b', sent, re.I)
                     and re.search(r'\b(?:appraised\s+value|market\s+value|opinion\s+of\s+value|indicated\s+value|reconciled\s+value)\b', sent, re.I)
                     and re.search(r'\b(?:higher|lower|above|below|exceed|differs?|difference|discrepancy|variance|less|greater|more|because|due\s+to|reason|explain)\b', sent, re.I)
                 ):

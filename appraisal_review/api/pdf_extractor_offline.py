@@ -8951,4 +8951,109 @@ def extract_fields_from_pdf_offline(pdf_path, extract_images: bool = True):
         }
 
 
+def detect_blank_pages(doc_or_path, max_pages: int = 120) -> List[Dict[str, Any]]:
+    """
+    Hybrid 2-step blank page detector:
+    1) PyMuPDF body-zone text check (ignores top 10% header & bottom 12% footer).
+    2) 72 DPI grayscale NumPy/OpenCV ink-ratio & variance check on body clip,
+       with RapidOCR confirmation on borderline pages.
+    """
+    import numpy as np
+
+    own_doc = False
+    doc = None
+    try:
+        if isinstance(doc_or_path, str):
+            doc = fitz.open(doc_or_path)
+            own_doc = True
+        else:
+            doc = doc_or_path
+
+        if doc is None:
+            return []
+
+        total = min(len(doc), max_pages)
+        blank_pages: List[Dict[str, Any]] = []
+
+        for idx in range(total):
+            page = doc[idx]
+            pw = float(page.rect.width or 612.0)
+            ph = float(page.rect.height or 792.0)
+
+            # Step 1: Body-zone text check (skip repeating header/footer)
+            body_text_parts = []
+            try:
+                for blk in page.get_text("blocks") or []:
+                    if len(blk) < 5:
+                        continue
+                    bx0, by0, bx1, by1, btxt = blk[0], blk[1], blk[2], blk[3], blk[4]
+                    if by1 < ph * 0.10 or by0 > ph * 0.88:
+                        continue
+                    t_clean = re.sub(r'\s+', ' ', str(btxt or '')).strip()
+                    if t_clean:
+                        body_text_parts.append(t_clean)
+            except Exception:
+                pass
+
+            body_text = " ".join(body_text_parts).strip()
+            if len(body_text) >= 25:
+                continue
+
+            # Step 2: 72 DPI grayscale pixel ink & variance check in body area
+            clip = fitz.Rect(pw * 0.06, ph * 0.10, pw * 0.94, ph * 0.88)
+            pix = page.get_pixmap(clip=clip, dpi=72, colorspace=fitz.csGRAY)
+            arr = np.frombuffer(pix.samples, dtype=np.uint8)
+            if arr.size == 0:
+                continue
+
+            ink_ratio = float(np.mean(arr < 235))
+            std_val = float(np.std(arr))
+
+            is_blank = False
+            reason = ""
+            if ink_ratio < 0.0025 and std_val < 6.0:
+                is_blank = True
+                reason = "Header/footer only (blank body)" if page.get_text("text").strip() else "Blank page (no text or image content)"
+            elif ink_ratio < 0.012 and std_val < 15.0:
+                # Step 3: Borderline check via RapidOCR to avoid false positives on short notes/signatures
+                try:
+                    from .eo_extractor import get_rapidocr_reader
+                    reader = get_rapidocr_reader()
+                    rgb_pix = page.get_pixmap(clip=clip, dpi=96, colorspace=fitz.csRGB)
+                    rgb_arr = np.frombuffer(rgb_pix.samples, dtype=np.uint8).reshape(rgb_pix.height, rgb_pix.width, 3).copy()
+                    ocr_res, _ = reader(rgb_arr)
+                    ocr_chars = sum(len(str(item[1]).strip()) for item in (ocr_res or []) if len(item) >= 2 and item[1])
+                    if ocr_chars < 10:
+                        is_blank = True
+                        reason = f"Near-blank page ({ink_ratio * 100:.2f}% ink)"
+                except Exception:
+                    pass
+
+            if is_blank:
+                preview_b64 = ""
+                try:
+                    prev_pix = page.get_pixmap(dpi=72)
+                    img_bytes = prev_pix.tobytes("jpeg", jpg_quality=75)
+                    preview_b64 = "data:image/jpeg;base64," + base64.b64encode(img_bytes).decode("ascii")
+                except Exception:
+                    pass
+                blank_pages.append({
+                    "page": idx + 1,
+                    "reason": reason,
+                    "ink_pct": round(ink_ratio * 100, 3),
+                    "base64_preview": preview_b64,
+                })
+
+        return blank_pages
+    except Exception:
+        return []
+    finally:
+        if own_doc and doc is not None:
+            try:
+                doc.close()
+            except Exception:
+                pass
+
+
+
 
