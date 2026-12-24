@@ -87,26 +87,39 @@ const Form1007 = ({
         revisionHandlers={revisionHandlers}
       />
 
-      <GridInfoCard
-        id="appraiser-section"
-        title="CERTIFICATION"
-        fields={appraiserFields}
-        hideEmptyFields={true}
-        data={data?.CERTIFICATION || {}}
-        cardClass="bg-info"
-        extractionAttempted={extractionAttempted}
-        onDataChange={(field, value) => handleDataChange(['CERTIFICATION', ...field], value)}
-        editingField={editingField}
-        setEditingField={setEditingField}
-        isEditable={true}
-        allData={allData}
-        loading={loading}
-        loadingSection={loadingSection}
-        manualValidations={manualValidations}
-        handleManualValidation={handleManualValidation}
-        onRevisionButtonClick={onCertificationRevisionButtonClick}
-        revisionHandlers={revisionHandlers}
-      />
+      {(() => {
+        const certData = data?.CERTIFICATION || {};
+        const hasCertValues = Array.isArray(appraiserFields) && appraiserFields.length > 0
+          ? appraiserFields.some(f => {
+              const k = typeof f === 'string' ? f : (f?.name || f?.key || f?.label);
+              const v = k ? certData[k] : undefined;
+              return v !== undefined && v !== null && String(v).trim() !== '' && String(v).trim() !== '—';
+            })
+          : Object.values(certData).some(v => v !== undefined && v !== null && String(v).trim() !== '' && String(v).trim() !== '—');
+        if (!hasCertValues) return null;
+        return (
+          <GridInfoCard
+            id="appraiser-section"
+            title="CERTIFICATION"
+            fields={appraiserFields}
+            hideEmptyFields={true}
+            data={certData}
+            cardClass="bg-info"
+            extractionAttempted={extractionAttempted}
+            onDataChange={(field, value) => handleDataChange(['CERTIFICATION', ...field], value)}
+            editingField={editingField}
+            setEditingField={setEditingField}
+            isEditable={true}
+            allData={allData}
+            loading={loading}
+            loadingSection={loadingSection}
+            manualValidations={manualValidations}
+            handleManualValidation={handleManualValidation}
+            onRevisionButtonClick={onCertificationRevisionButtonClick}
+            revisionHandlers={revisionHandlers}
+          />
+        );
+      })()}
 
     <GridInfoCard
       id="uspap-identification-section"
