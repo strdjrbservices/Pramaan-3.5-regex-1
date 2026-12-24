@@ -1,6 +1,7 @@
-import React from 'react';
-import { Tooltip, IconButton } from '@mui/material';
+import React, { useMemo, useState } from 'react';
+import { Tooltip, IconButton, Dialog, DialogTitle, DialogContent, Typography } from '@mui/material';
 import LibraryBooksIcon from '@mui/icons-material/LibraryBooks';
+import CloseIcon from '@mui/icons-material/Close';
 import { EditableField } from './EditableField';
 import {
   checkRentScheduleToBeBracketing,
@@ -34,6 +35,59 @@ const ComparableRentScheduleSection = ({
   revisionHandlers,
   isEditable = true,
 }) => {
+  const [previewPhoto, setPreviewPhoto] = useState(null);
+
+  const is1007Only = useMemo(() => {
+    const ft = String(allData?.formType || data?.['Form Type'] || data?.['From Type'] || '').trim();
+    return ft === '1007';
+  }, [allData, data]);
+
+  const extractedPhotos = useMemo(() => {
+    const raw =
+      allData?.EXTRACTED_PHOTOS ||
+      data?.EXTRACTED_PHOTOS ||
+      allData?.extracted_photos ||
+      data?.extracted_photos ||
+      [];
+    return Array.isArray(raw) ? raw : [];
+  }, [allData, data]);
+
+  const get1007Photo = (role, rentLabel = '') => {
+    if (!extractedPhotos.length) return null;
+    const pickSrc = (p) => p?.base64_preview || p?.image_base64 || p?.data_url || p?.src || '';
+    if (role === 'subject') {
+      const match = extractedPhotos.find(
+        (p) =>
+          (p?.category || '').toLowerCase().includes('subject') &&
+          (p?.view_type === 'Subject Front View' || /subject\s*front|front\s*view/i.test(p?.caption || p?.label || p?.title || '')) &&
+          pickSrc(p)
+      );
+      return match ? { src: pickSrc(match), label: match.caption || match.label || match.title || 'Subject Front' } : null;
+    }
+    const cNum = (String(rentLabel || '').match(/(\d+)/) || [])[1];
+    if (!cNum) return null;
+    const rentalRe = new RegExp(`(?:comparable\\s*rental|rental\\s*comp|rental)\\s*#?\\s*${cNum}\\b`, 'i');
+    const street = String(getRentVal(rentLabel, 'Address') || '').split(',')[0].trim().toLowerCase();
+    const candidates = extractedPhotos.filter(
+      (p) =>
+        ((p?.category || '').toLowerCase().includes('rental') || p?.is_rental || p?.comp_details?.['Is Rental']) &&
+        pickSrc(p)
+    );
+    const match =
+      candidates.find(
+        (p) =>
+          String(p?.comp_details?.['Comparable Number'] || p?.comp_details?.['Rental Number'] || p?.comp_num || p?.comp_number || '') === String(cNum)
+      ) ||
+      candidates.find((p) => rentalRe.test(p?.caption || p?.label || p?.title || '')) ||
+      (street
+        ? candidates.find(
+            (p) =>
+              (p?.comp_details?.Address || p?.address || '').toLowerCase().includes(street) ||
+              (p?.caption || p?.label || '').toLowerCase().includes(street)
+          )
+        : null);
+    return match ? { src: pickSrc(match), label: match.caption || match.label || match.title || `Comparable Rental #${cNum}` } : null;
+  };
   const getFieldAliases = (field) => {
     if (!field) return [];
     const aliases = [field];
@@ -385,6 +439,55 @@ const ComparableRentScheduleSection = ({
                 </td>
               ))}
             </tr>
+
+            {/* Photo (1007 only) */}
+            {is1007Only && (() => {
+              const subjPhoto = get1007Photo('subject');
+              return (
+                <tr>
+                  <td className="border border-gray-400 p-2 font-medium bg-light">Photo</td>
+                  <td className="border border-gray-400 p-2">
+                    {subjPhoto ? (
+                      <div>
+                        <img
+                          src={subjPhoto.src}
+                          alt={subjPhoto.label}
+                          onClick={() => setPreviewPhoto(subjPhoto)}
+                          style={{ width: 120, height: 85, objectFit: 'cover', borderRadius: 4, border: '1px solid #cbd5e1', cursor: 'pointer', display: 'block' }}
+                        />
+                        <div style={{ fontSize: '0.72rem', color: '#334155', marginTop: 4, fontWeight: 500 }}>
+                          {subjPhoto.label}
+                        </div>
+                      </div>
+                    ) : (
+                      <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Image not present</span>
+                    )}
+                  </td>
+                  {activeComparableRents.map((rent, idx) => {
+                    const compPhoto = get1007Photo('comp', rent);
+                    return (
+                      <td key={idx} colSpan={2} className="border border-gray-400 p-2">
+                        {compPhoto ? (
+                          <div>
+                            <img
+                              src={compPhoto.src}
+                              alt={compPhoto.label}
+                              onClick={() => setPreviewPhoto(compPhoto)}
+                              style={{ width: 120, height: 85, objectFit: 'cover', borderRadius: 4, border: '1px solid #cbd5e1', cursor: 'pointer', display: 'block' }}
+                            />
+                            <div style={{ fontSize: '0.72rem', color: '#334155', marginTop: 4, fontWeight: 500 }}>
+                              {compPhoto.label}
+                            </div>
+                          </div>
+                        ) : (
+                          <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Image not present</span>
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })()}
 
             {/* Proximity to Subject */}
             <tr>
@@ -1508,6 +1611,20 @@ const ComparableRentScheduleSection = ({
           </tbody>
         </table>
       </div>
+
+      <Dialog open={Boolean(previewPhoto)} onClose={() => setPreviewPhoto(null)} maxWidth="md" fullWidth>
+        <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', py: 1.5 }}>
+          <Typography variant="subtitle1" fontWeight="bold">{previewPhoto?.label || 'Photo Preview'}</Typography>
+          <IconButton size="small" onClick={() => setPreviewPhoto(null)}>
+            <CloseIcon />
+          </IconButton>
+        </DialogTitle>
+        <DialogContent sx={{ display: 'flex', justifyContent: 'center', p: 2, bgcolor: '#f8fafc' }}>
+          {previewPhoto?.src && (
+            <img src={previewPhoto.src} alt={previewPhoto.label} style={{ maxWidth: '100%', maxHeight: '75vh', objectFit: 'contain', borderRadius: 4 }} />
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };
