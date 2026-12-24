@@ -827,9 +827,11 @@ export const PhotosGallerySection = ({
 
                     ) : (
 
-                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'grey.500' }}>
+                      <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'grey.500', gap: 0.5 }}>
 
-                        <ImageSearchIcon sx={{ fontSize: 40 }} />
+                        <ImageSearchIcon sx={{ fontSize: 36 }} />
+
+                        <Typography variant="caption" sx={{ fontWeight: 600 }}>Image not present</Typography>
 
                       </Box>
 

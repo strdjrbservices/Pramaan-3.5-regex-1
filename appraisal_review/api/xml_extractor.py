@@ -7755,26 +7755,34 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
         fee_elem = root.find(".//_PER_UNIT_FEE")
         
     if fee_elem is not None:
-        raw_amt = fee_elem.attrib.get("_Amount", "")
-        if raw_amt and raw_amt != "0":
+        raw_amt = (fee_elem.attrib.get("_Amount", "") or "").strip()
+        if raw_amt.upper() in ("N/A", "NA", "NONE", "NOT APPLICABLE", "-"):
+            hoa_fee = "N/A"
+        elif raw_amt:
             pud_fee_amt = _clean_currency(raw_amt)
-            pud_fee_period = fee_elem.attrib.get("_PeriodType", "")
-            if "month" in pud_fee_period.lower():
-                pud_fee_month = "Yes"
-                pud_fee_year = ""
-            elif "year" in pud_fee_period.lower() or "annual" in pud_fee_period.lower():
-                pud_fee_year = "Yes"
-                pud_fee_month = ""
-            else:
-                pud_fee_month = "Yes"
-                pud_fee_year = ""
-            hoa_fee = f"${pud_fee_amt}"
-            if not pud_indicator:
-                pud_indicator = "Yes"
-        elif raw_amt == "0":
-            hoa_fee = "0"
-            if pud_indicator == "Yes":
-                pud_fee_amt = "0"
+            _is_zero_fee = False
+            try:
+                _is_zero_fee = (not pud_fee_amt) or (float(str(pud_fee_amt).replace(",", "")) == 0.0)
+            except (TypeError, ValueError):
+                _is_zero_fee = True
+            if not _is_zero_fee:
+                pud_fee_period = fee_elem.attrib.get("_PeriodType", "")
+                if "month" in pud_fee_period.lower():
+                    pud_fee_month = "Yes"
+                    pud_fee_year = ""
+                elif "year" in pud_fee_period.lower() or "annual" in pud_fee_period.lower():
+                    pud_fee_year = "Yes"
+                    pud_fee_month = ""
+                else:
+                    pud_fee_month = "Yes"
+                    pud_fee_year = ""
+                hoa_fee = f"${pud_fee_amt}"
+                if not pud_indicator:
+                    pud_indicator = "Yes"
+            elif raw_amt in ("0", "0.0", "0.00"):
+                hoa_fee = "0"
+                if pud_indicator == "Yes":
+                    pud_fee_amt = "0"
 
     pud_info_section = {
         "PUD Fees $": pud_fee_amt,

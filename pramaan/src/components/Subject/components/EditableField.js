@@ -78,6 +78,7 @@ export const HighlightKeywords = ({ text, keywords }) => {
 export const EditableField = ({ fieldPath, value, onDataChange, editingField, setEditingField, usePre, isMissing, inputClassName, inputStyle, valueStyle, isEditable = true, isAdjustment, allData, saleName, manualValidations, handleManualValidation, revisionHandlers = {}, customValidation, showBlankValidation = false, disableValidation = false, prefix, suffix }) => {
   isMissing = false;
   const [internalEditing, setInternalEditing] = React.useState(false);
+  const [isExpanded, setIsExpanded] = React.useState(false);
   const isFieldEditable = isEditable !== false;
   const isControlled = setEditingField !== undefined;
   const isEditing = isFieldEditable && (
@@ -1531,11 +1532,43 @@ export const EditableField = ({ fieldPath, value, onDataChange, editingField, se
             if (isValEmpty) {
               return null;
             }
+            const isLongText = strVal.length > 220;
+            const displayStr = isLongText && !isExpanded ? `${strVal.slice(0, 200).trim()}...` : strVal;
             return (
-              <HighlightKeywords
-                text={strVal}
-                keywords={['suburban', 'urban', 'rural', 'one-unit', '2-4 unit', 'multi-family', 'commercial']}
-              />
+              <>
+                <HighlightKeywords
+                  text={displayStr}
+                  keywords={['suburban', 'urban', 'rural', 'one-unit', '2-4 unit', 'multi-family', 'commercial']}
+                />
+                {isLongText && (
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setIsExpanded(prev => !prev);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setIsExpanded(prev => !prev);
+                      }
+                    }}
+                    style={{
+                      marginLeft: '6px',
+                      fontWeight: 700,
+                      fontSize: '0.75rem',
+                      textDecoration: 'underline',
+                      cursor: 'pointer',
+                      color: '#0f172a',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    {isExpanded ? 'Show less' : 'Read more'}
+                  </span>
+                )}
+              </>
             );
           })()}
           {suffix && !isValEmpty && <span style={{ opacity: 0.85, fontSize: '0.75rem', marginLeft: '2px' }}>{suffix}</span>}

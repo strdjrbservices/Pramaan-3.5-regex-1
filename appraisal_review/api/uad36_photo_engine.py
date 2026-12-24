@@ -49,50 +49,8 @@ def _normalize_txt(t: str) -> str:
 
 
 def _generate_photo_svg_preview(title: str, category: str, address: str = "", room_type: str = "") -> str:
-    """Generates a vector SVG preview card when no binary image is available."""
-    cat_lower = (category or "").lower()
-    if "sketch" in cat_lower or "floor" in cat_lower:
-        bg1, bg2, accent, icon_char, badge_text = "#0f172a", "#1e293b", "#f97316", "SKETCH", "Building Sketch"
-    elif "map" in cat_lower or "aerial" in cat_lower:
-        bg1, bg2, accent, icon_char, badge_text = "#064e3b", "#065f46", "#10b981", "MAP", "Maps & Aerials"
-    elif "comparable" in cat_lower:
-        bg1, bg2, accent, icon_char, badge_text = "#1e1b4b", "#312e81", "#8b5cf6", "COMP", "Comparable Property"
-    elif "rental" in cat_lower:
-        bg1, bg2, accent, icon_char, badge_text = "#3b0764", "#581c87", "#d946ef", "RENT", "Rental Property"
-    elif "interior" in cat_lower:
-        bg1, bg2, accent, icon_char, badge_text = "#083344", "#164e63", "#06b6d4", "INT", "Subject Interior"
-    else:
-        bg1, bg2, accent, icon_char, badge_text = "#0f172a", "#172554", "#3b82f6", "PROP", "Subject Property"
-
-    safe_title = html.escape((title or "Property Exhibit")[:42])
-    safe_addr = html.escape((address or "UAD 3.6 Appraisal Exhibit")[:48])
-    safe_badge = html.escape(badge_text)
-
-    svg = (
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480" width="640" height="480">'
-        f'<defs>'
-        f'<linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">'
-        f'<stop offset="0%" stop-color="{bg1}"/><stop offset="100%" stop-color="{bg2}"/>'
-        f'</linearGradient>'
-        f'<pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">'
-        f'<path d="M 32 0 L 0 0 0 32" fill="none" stroke="rgba(255,255,255,0.04)" stroke-width="1"/>'
-        f'</pattern>'
-        f'</defs>'
-        f'<rect width="640" height="480" fill="url(#bg)"/>'
-        f'<rect width="640" height="480" fill="url(#grid)"/>'
-        f'<rect x="24" y="24" width="592" height="432" rx="16" fill="none" stroke="{accent}" stroke-opacity="0.35" stroke-width="2"/>'
-        f'<rect x="255" y="135" width="130" height="34" rx="17" fill="{accent}" fill-opacity="0.2" stroke="{accent}" stroke-width="1.5"/>'
-        f'<text x="320" y="157" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="700" fill="{accent}" text-anchor="middle">{icon_char}</text>'
-        f'<rect x="220" y="190" width="200" height="32" rx="16" fill="{accent}" fill-opacity="0.18" stroke="{accent}" stroke-width="1.2"/>'
-        f'<text x="320" y="211" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="700" fill="{accent}" text-anchor="middle">{safe_badge}</text>'
-        f'<text x="320" y="265" font-family="system-ui, -apple-system, sans-serif" font-size="24" font-weight="800" fill="#ffffff" text-anchor="middle">{safe_title}</text>'
-        f'<text x="320" y="302" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="500" fill="#94a3b8" text-anchor="middle">{safe_addr}</text>'
-        f'<rect x="210" y="405" width="220" height="26" rx="13" fill="rgba(255,255,255,0.06)"/>'
-        f'<text x="320" y="423" font-family="system-ui, -apple-system, sans-serif" font-size="11" font-weight="600" fill="#cbd5e1" text-anchor="middle">UAD 3.6 XML METADATA</text>'
-        f'</svg>'
-    )
-    b64_svg = base64.b64encode(svg.encode("utf-8")).decode("ascii")
-    return f"data:image/svg+xml;base64,{b64_svg}"
+    """Return empty string when no binary image is available (avoid synthetic SVG cards)."""
+    return ""
 
 
 def _is_boilerplate_line(line: str) -> bool:

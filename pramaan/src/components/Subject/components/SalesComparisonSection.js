@@ -1,9 +1,10 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { EditableField } from './FormComponents';
-import { Tooltip, IconButton, Paper, Box, Typography, Table, TableBody, TableCell, TableContainer, TableHead, TableRow } from '@mui/material';
+import { Tooltip, IconButton, Paper, Box, Typography, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Dialog, DialogContent, DialogTitle } from '@mui/material';
 import { getOpinionOfMarketValue, getComparableSalesPrices, evaluateBracketing, getSubjectExpectedActualAge } from '../../../validations/salesComparisonValidation';
 import { isPositiveAdu, getAduFileCheckValue, isUnitsAccessoryChecked, isAduLabel } from '../../../validations/improvementsValidation';
 import LibraryBooksIcon from '@mui/icons-material/LibraryBooks';
+import CloseIcon from '@mui/icons-material/Close';
 
 
 const SalesComparisonSection = ({
@@ -26,6 +27,50 @@ const SalesComparisonSection = ({
   revisionHandlers
 }) => {
   extractionAttempted = false;
+  const [previewPhoto, setPreviewPhoto] = useState(null);
+
+  const extractedPhotos = useMemo(() => {
+    const raw =
+      allData?.EXTRACTED_PHOTOS ||
+      data?.EXTRACTED_PHOTOS ||
+      allData?.extracted_photos ||
+      data?.extracted_photos ||
+      [];
+    return Array.isArray(raw) ? raw : [];
+  }, [allData, data]);
+
+  const getSalesGridPhotoSrc = (role, saleLabel = '') => {
+    if (!extractedPhotos.length) return null;
+    const pickSrc = (p) => p?.image_base64 || p?.base64_preview || p?.data_url || p?.src || '';
+    if (role === 'subject') {
+      const match =
+        extractedPhotos.find(
+          (p) =>
+            !p?.is_rental &&
+            (p?.category || '').toLowerCase().includes('subject') &&
+            (p?.view_type === 'Subject Front View' || /subject\s*front|front\s*view/i.test(p?.label || p?.title || '')) &&
+            pickSrc(p)
+        ) ||
+        extractedPhotos.find(
+          (p) => !p?.is_rental && !p?.comp_num && /subject\s*front|front\s*view/i.test(p?.label || p?.title || '') && pickSrc(p)
+        );
+      return match ? pickSrc(match) : null;
+    }
+    const cNum = (String(saleLabel || '').match(/(\d+)/) || [])[1];
+    if (!cNum) return null;
+    const candidates = extractedPhotos.filter(
+      (p) =>
+        !p?.is_rental &&
+        String(p?.comp_num || p?.comp_number || '') === String(cNum) &&
+        !(p?.category || '').toLowerCase().includes('rental') &&
+        pickSrc(p)
+    );
+    const preferred =
+      candidates.find((p) => /comparable\s*sale/i.test(p?.label || p?.title || '')) ||
+      candidates.find((p) => (p?.category || '').toLowerCase().includes('comparable')) ||
+      candidates[0];
+    return preferred ? pickSrc(preferred) : null;
+  };
 
   const is1073Form = Boolean(
     formType === '1073' ||
@@ -316,6 +361,44 @@ const SalesComparisonSection = ({
                     if (calcAge !== null && !isNaN(calcAge)) {
                       subjectValue = String(calcAge);
                     }
+                  }
+
+                  if (row.valueKey === 'Photo' || row.label === 'Photo') {
+                    const subjPhoto = getSalesGridPhotoSrc('subject');
+                    return (
+                      <TableRow key={idx}>
+                        <TableCell sx={{ fontWeight: 'medium', borderRight: '1px solid rgba(224, 224, 224, 1)' }}>{row.label}</TableCell>
+                        <TableCell sx={{ borderRight: '1px solid rgba(224, 224, 224, 1)', py: 0.75 }}>
+                          {subjPhoto ? (
+                            <img
+                              src={subjPhoto}
+                              alt="Subject Front"
+                              onClick={() => setPreviewPhoto({ src: subjPhoto, title: 'Subject Front Photo' })}
+                              style={{ width: 120, height: 85, objectFit: 'cover', borderRadius: 4, border: '1px solid #cbd5e1', cursor: 'pointer', display: 'block' }}
+                            />
+                          ) : (
+                            <Typography variant="caption" color="text.secondary">Image not present</Typography>
+                          )}
+                        </TableCell>
+                        {comparableSales.map((sale, cidx) => {
+                          const compPhoto = getSalesGridPhotoSrc('comp', sale);
+                          return (
+                            <TableCell key={cidx} sx={{ borderRight: '1px solid rgba(224, 224, 224, 1)', py: 0.75 }}>
+                              {compPhoto ? (
+                                <img
+                                  src={compPhoto}
+                                  alt={sale}
+                                  onClick={() => setPreviewPhoto({ src: compPhoto, title: sale })}
+                                  style={{ width: 120, height: 85, objectFit: 'cover', borderRadius: 4, border: '1px solid #cbd5e1', cursor: 'pointer', display: 'block' }}
+                                />
+                              ) : (
+                                <Typography variant="caption" color="text.secondary">Image not present</Typography>
+                              )}
+                            </TableCell>
+                          );
+                        })}
+                      </TableRow>
+                    );
                   }
 
                   const subjectStyle = {};
@@ -709,6 +792,20 @@ const SalesComparisonSection = ({
           </TableContainer>
         </Paper>
       )}
+
+      <Dialog open={Boolean(previewPhoto)} onClose={() => setPreviewPhoto(null)} maxWidth="md" fullWidth>
+        <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', py: 1.5 }}>
+          <Typography variant="subtitle1" fontWeight="bold">{previewPhoto?.title || 'Photo Preview'}</Typography>
+          <IconButton size="small" onClick={() => setPreviewPhoto(null)}>
+            <CloseIcon />
+          </IconButton>
+        </DialogTitle>
+        <DialogContent sx={{ display: 'flex', justifyContent: 'center', p: 2, bgcolor: '#f8fafc' }}>
+          {previewPhoto?.src && (
+            <img src={previewPhoto.src} alt={previewPhoto.title} style={{ maxWidth: '100%', maxHeight: '75vh', objectFit: 'contain', borderRadius: 4 }} />
+          )}
+        </DialogContent>
+      </Dialog>
     </>
   );
 };

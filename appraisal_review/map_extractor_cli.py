@@ -1147,7 +1147,12 @@ class MapExtractor:
                             if _anchor_in_panel(cl_box, anc)
                         ]
                         for b in cl_blocks:
-                            if not cl_anchors:
+                            if not cl_anchors and anchors:
+                                cl_cx = (cl_box[0] + cl_box[2]) / 2
+                                cl_cy = (cl_box[1] + cl_box[3]) / 2
+                                best_a = min(anchors, key=lambda a: ((cl_cx - a['cx'])**2 + (cl_cy - a['cy'])**2)**0.5)
+                                block_level_map[id(b)] = best_a['level']
+                            elif not cl_anchors:
                                 block_level_map[id(b)] = "1st Floor"
                             else:
                                 cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
@@ -1958,6 +1963,12 @@ class MapExtractor:
         t = re.sub(r'\b(miles?)\s*es\b', r'\1', t, flags=re.I)
         t = re.sub(r'(\d+(?:st|nd|rd|th))(St|Ave|Rd|Dr|Ln|Ct|Pl|Blvd|Way|Pkwy|Tr|Cir)(?=\b|[NSEW]{1,2}\b)', r'\1 \2', t, flags=re.I)
         t = re.sub(r'\b(St|Ave|Rd|Dr|Ln|Ct|Pl|Blvd|Way|Pkwy|Tr|Cir)(NE|NW|SE|SW|[NSEW])\b', r'\1 \2', t)
+        t = re.sub(
+            r'\b(\d{4,5})([12]\d{2}(?:st|nd|rd|th))(?=\s*(?:St|Ave|Rd|Dr|Ln|Ct|Pl|Blvd|Way|Pkwy|Tr|Cir)\b)',
+            r'\1 \2',
+            t,
+            flags=re.I,
+        )
         t = re.sub(
             r'\b(\d{3,5})((?:1st|2nd|3rd|[4-9]th|1[0-9]th|[2-9]0th|[2-9]1st|[2-9]2nd|[2-9]3rd|[2-9][4-9]th))(?=\s*(?:St|Ave|Rd|Dr|Ln|Ct|Pl|Blvd|Way|Pkwy|Tr|Cir)\b)',
             r'\1 \2',

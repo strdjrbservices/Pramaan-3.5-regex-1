@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { GridInfoCard, EditableField } from '../components/FormComponents';
 import ActionButtons from '../components/ActionButtons';
 import SalesComparisonSection from '../components/SalesComparisonSection';
 import MapAndSketchExhibitsSection from '../components/MapAndSketchExhibitsSection';
-import { Tooltip, IconButton, Paper, Box, Typography, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Checkbox } from '@mui/material';
+import { Tooltip, IconButton, Paper, Box, Typography, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Checkbox, Dialog, DialogContent, DialogTitle } from '@mui/material';
 import LibraryBooksIcon from '@mui/icons-material/LibraryBooks';
+import CloseIcon from '@mui/icons-material/Close';
 import { isPriorSaleIncreaseOver15, extractIncreaseComment } from '../../../validations/priorSaleHistoryValidation';
 
 const Version1 = ({
@@ -59,6 +60,7 @@ const Version1 = ({
   selectedFile,
   revisionHandlers
 }) => {
+  const [rentalPreviewPhoto, setRentalPreviewPhoto] = useState(null);
   const assignmentFields = [
     'Assignment Reason',
     'Borrower Name',
@@ -322,34 +324,53 @@ const Version1 = ({
         <Box sx={{ p: 2 }}>
           <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 1, color: 'text.secondary' }}>General Site Info</Typography>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: '8px 16px', marginBottom: '24px' }}>
-            {[
-              'Total Site Size', 'Number of Parcels', 'Assessor Parcel Number (APN)', 'APN Description', 'Parcel Size',
-              'Zoning Compliance', 'Zoning Classification Code', 'Zoning Classification Description', 'Primary Access',
-              'Street Type and Surface', 'Typical for Market', 'Non-Residential Use', 'Apparent Defects, Damages, Deficiencies (Site)',
-              'Renewable Energy Components', 'Ownership', 'Financing Arrangement',
-              'Known Building Certifications', 'Known Efficiency Ratings',
-              'Energy Efficient and Green Features Impact to Value/Marketability',
-            ].map(field => {
-              const isHighlighted = highlightedSiteFields && highlightedSiteFields.includes(field);
-              return (
-                <div key={field} style={{ borderBottom: '1px solid #e0e0e0', paddingBottom: '4px' }} className={isHighlighted ? 'highlighted-field' : ''}>
-                  <span style={{ fontSize: '0.75rem', fontWeight: 'bold', color: '#666', display: 'block' }}>{field}</span>
-                  <EditableField
-                    fieldPath={['SITE', field]}
-                    value={data.SITE?.[field] || data[field] || ''}
-                    onDataChange={handleDataChange}
-                    editingField={editingField}
-                    setEditingField={setEditingField}
-                    isEditable={true}
-                    allData={allData}
-                    manualValidations={manualValidations}
-                    handleManualValidation={handleManualValidation}
-                    revisionHandlers={revisionHandlers}
-                    showBlankValidation={extractionAttempted}
-                  />
-                </div>
-              );
-            })}
+            {(() => {
+              const zcVal = String(data.SITE?.['Zoning Compliance'] || data['Zoning Compliance'] || '').toLowerCase();
+              const zcCommentVal = data.SITE?.['Zoning Compliance Comment'] || data.SITE?.['Zoning Compliance comment'] || data.SITE?.['Legal Nonconforming (Grandfathered Use) comment'] || data['Zoning Compliance Comment'] || '';
+              const showZoningComment = zcVal.includes('nonconforming') || zcVal.includes('non-conforming') || zcVal.includes('grandfathered') || Boolean(String(zcCommentVal).trim());
+              const siteInfoFields = [
+                'Total Site Size', 'Number of Parcels', 'Assessor Parcel Number (APN)', 'APN Description', 'Parcel Size',
+                'Zoning Compliance',
+                ...(showZoningComment ? ['Zoning Compliance Comment'] : []),
+                'Zoning Classification Code', 'Zoning Classification Description', 'Primary Access',
+                'Street Type and Surface', 'Typical for Market', 'Non-Residential Use', 'Apparent Defects, Damages, Deficiencies (Site)',
+                'Renewable Energy Components', 'Ownership', 'Financing Arrangement',
+                'Known Building Certifications', 'Known Efficiency Ratings',
+                'Energy Efficient and Green Features Impact to Value/Marketability',
+              ];
+              return siteInfoFields.map(field => {
+                const isHighlighted = highlightedSiteFields && highlightedSiteFields.includes(field);
+                const fieldVal = field === 'Zoning Compliance Comment'
+                  ? (data.SITE?.['Zoning Compliance Comment'] || data.SITE?.['Zoning Compliance comment'] || data.SITE?.['Legal Nonconforming (Grandfathered Use) comment'] || data['Zoning Compliance Comment'] || '')
+                  : (data.SITE?.[field] || data[field] || '');
+                return (
+                  <div
+                    key={field}
+                    style={{
+                      borderBottom: '1px solid #e0e0e0',
+                      paddingBottom: '4px',
+                      ...(field === 'Zoning Compliance Comment' ? { gridColumn: '1 / -1' } : {})
+                    }}
+                    className={isHighlighted ? 'highlighted-field' : ''}
+                  >
+                    <span style={{ fontSize: '0.75rem', fontWeight: 'bold', color: '#666', display: 'block' }}>{field}</span>
+                    <EditableField
+                      fieldPath={['SITE', field]}
+                      value={fieldVal}
+                      onDataChange={handleDataChange}
+                      editingField={editingField}
+                      setEditingField={setEditingField}
+                      isEditable={true}
+                      allData={allData}
+                      manualValidations={manualValidations}
+                      handleManualValidation={handleManualValidation}
+                      revisionHandlers={revisionHandlers}
+                      showBlankValidation={extractionAttempted}
+                    />
+                  </div>
+                );
+              });
+            })()}
           </div>
 
           <TableContainer component={Paper} variant="outlined" sx={{ mb: 4, borderRadius: 1, overflow: 'hidden' }}>
@@ -367,23 +388,45 @@ const Version1 = ({
                 </TableRow>
               </TableHead>
               <TableBody>
-                <TableRow hover>
-                  <TableCell sx={{ py: 0.5 }}>
-                    <EditableField fieldPath={['SITE', 'Site Influence']} value={data.SITE?.['Site Influence'] || data['Site Influence'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
-                  </TableCell>
-                  <TableCell sx={{ py: 0.5 }}>
-                    <EditableField fieldPath={['SITE', 'Site Influence Proximity']} value={data.SITE?.['Site Influence Proximity'] || data['Site Influence Proximity'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
-                  </TableCell>
-                  <TableCell sx={{ py: 0.5 }}>
-                    <EditableField fieldPath={['SITE', 'Site Influence Detail']} value={data.SITE?.['Site Influence Detail'] || data['Site Influence Detail'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
-                  </TableCell>
-                  <TableCell sx={{ py: 0.5 }}>
-                    <EditableField fieldPath={['SITE', 'Site Influence Impact']} value={data.SITE?.['Site Influence Impact'] || data['Site Influence Impact'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
-                  </TableCell>
-                  <TableCell sx={{ py: 0.5 }}>
-                    <EditableField fieldPath={['SITE', 'Site Influence Comment']} value={data.SITE?.['Site Influence Comment'] || data['Site Influence Comment'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
-                  </TableCell>
-                </TableRow>
+                {(Array.isArray(data.SITE?.['Site Influence List']) && data.SITE['Site Influence List'].length > 0) ? (
+                  data.SITE['Site Influence List'].map((siRow, siIdx) => (
+                    <TableRow key={siIdx} hover>
+                      <TableCell sx={{ py: 0.5 }}>
+                        <EditableField fieldPath={['SITE', 'Site Influence List', siIdx, 'Influence']} value={siRow.Influence || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                      </TableCell>
+                      <TableCell sx={{ py: 0.5 }}>
+                        <EditableField fieldPath={['SITE', 'Site Influence List', siIdx, 'Proximity']} value={siRow.Proximity || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                      </TableCell>
+                      <TableCell sx={{ py: 0.5 }}>
+                        <EditableField fieldPath={['SITE', 'Site Influence List', siIdx, 'Detail']} value={siRow.Detail || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                      </TableCell>
+                      <TableCell sx={{ py: 0.5 }}>
+                        <EditableField fieldPath={['SITE', 'Site Influence List', siIdx, 'Impact']} value={siRow.Impact || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                      </TableCell>
+                      <TableCell sx={{ py: 0.5 }}>
+                        <EditableField fieldPath={['SITE', 'Site Influence List', siIdx, 'Comment']} value={siRow.Comment || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                      </TableCell>
+                    </TableRow>
+                  ))
+                ) : (
+                  <TableRow hover>
+                    <TableCell sx={{ py: 0.5 }}>
+                      <EditableField fieldPath={['SITE', 'Site Influence']} value={data.SITE?.['Site Influence'] || data['Site Influence'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                    </TableCell>
+                    <TableCell sx={{ py: 0.5 }}>
+                      <EditableField fieldPath={['SITE', 'Site Influence Proximity']} value={data.SITE?.['Site Influence Proximity'] || data['Site Influence Proximity'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                    </TableCell>
+                    <TableCell sx={{ py: 0.5 }}>
+                      <EditableField fieldPath={['SITE', 'Site Influence Detail']} value={data.SITE?.['Site Influence Detail'] || data['Site Influence Detail'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                    </TableCell>
+                    <TableCell sx={{ py: 0.5 }}>
+                      <EditableField fieldPath={['SITE', 'Site Influence Impact']} value={data.SITE?.['Site Influence Impact'] || data['Site Influence Impact'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                    </TableCell>
+                    <TableCell sx={{ py: 0.5 }}>
+                      <EditableField fieldPath={['SITE', 'Site Influence Comment']} value={data.SITE?.['Site Influence Comment'] || data['Site Influence Comment'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                    </TableCell>
+                  </TableRow>
+                )}
               </TableBody>
             </Table>
             <Box sx={{ p: 2, borderTop: '1px solid #e0e0e0', display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -407,17 +450,33 @@ const Version1 = ({
                 </TableRow>
               </TableHead>
               <TableBody>
-                <TableRow hover>
-                  <TableCell sx={{ py: 0.5 }}>
-                    <EditableField fieldPath={['SITE', 'View']} value={data.SITE?.['View'] || data['View'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
-                  </TableCell>
-                  <TableCell sx={{ py: 0.5 }}>
-                    <EditableField fieldPath={['SITE', 'Range of View']} value={data.SITE?.['Range of View'] || data['Range of View'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
-                  </TableCell>
-                  <TableCell sx={{ py: 0.5 }}>
-                    <EditableField fieldPath={['SITE', 'View Impact']} value={data.SITE?.['View Impact'] || data['View Impact'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
-                  </TableCell>
-                </TableRow>
+                {(Array.isArray(data.SITE?.['Site View List']) && data.SITE['Site View List'].length > 0) ? (
+                  data.SITE['Site View List'].map((svRow, svIdx) => (
+                    <TableRow key={svIdx} hover>
+                      <TableCell sx={{ py: 0.5 }}>
+                        <EditableField fieldPath={['SITE', 'Site View List', svIdx, 'View']} value={svRow.View || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                      </TableCell>
+                      <TableCell sx={{ py: 0.5 }}>
+                        <EditableField fieldPath={['SITE', 'Site View List', svIdx, 'Range']} value={svRow.Range || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                      </TableCell>
+                      <TableCell sx={{ py: 0.5 }}>
+                        <EditableField fieldPath={['SITE', 'Site View List', svIdx, 'Impact']} value={svRow.Impact || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                      </TableCell>
+                    </TableRow>
+                  ))
+                ) : (
+                  <TableRow hover>
+                    <TableCell sx={{ py: 0.5 }}>
+                      <EditableField fieldPath={['SITE', 'View']} value={data.SITE?.['View'] || data['View'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                    </TableCell>
+                    <TableCell sx={{ py: 0.5 }}>
+                      <EditableField fieldPath={['SITE', 'Range of View']} value={data.SITE?.['Range of View'] || data['Range of View'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                    </TableCell>
+                    <TableCell sx={{ py: 0.5 }}>
+                      <EditableField fieldPath={['SITE', 'View Impact']} value={data.SITE?.['View Impact'] || data['View Impact'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                    </TableCell>
+                  </TableRow>
+                )}
               </TableBody>
             </Table>
             <Box sx={{ p: 2, borderTop: '1px solid #e0e0e0', display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -442,20 +501,39 @@ const Version1 = ({
                 </TableRow>
               </TableHead>
               <TableBody>
-                <TableRow hover>
-                  <TableCell sx={{ py: 0.5 }}>
-                    <EditableField fieldPath={['SITE', 'Site Feature']} value={data.SITE?.['Site Feature'] || data['Site Feature'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
-                  </TableCell>
-                  <TableCell sx={{ py: 0.5 }}>
-                    <EditableField fieldPath={['SITE', 'Site Feature Detail']} value={data.SITE?.['Site Feature Detail'] || data['Site Feature Detail'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
-                  </TableCell>
-                  <TableCell sx={{ py: 0.5 }}>
-                    <EditableField fieldPath={['SITE', 'Site Feature Impact']} value={data.SITE?.['Site Feature Impact'] || data['Site Feature Impact'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
-                  </TableCell>
-                  <TableCell sx={{ py: 0.5 }}>
-                    <EditableField fieldPath={['SITE', 'Site Feature Comment']} value={data.SITE?.['Site Feature Comment'] || data['Site Feature Comment'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
-                  </TableCell>
-                </TableRow>
+                {(Array.isArray(data.SITE?.['Site Feature List']) && data.SITE['Site Feature List'].length > 0) ? (
+                  data.SITE['Site Feature List'].map((sfRow, sfIdx) => (
+                    <TableRow key={sfIdx} hover>
+                      <TableCell sx={{ py: 0.5 }}>
+                        <EditableField fieldPath={['SITE', 'Site Feature List', sfIdx, 'Feature']} value={sfRow.Feature || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                      </TableCell>
+                      <TableCell sx={{ py: 0.5 }}>
+                        <EditableField fieldPath={['SITE', 'Site Feature List', sfIdx, 'Detail']} value={sfRow.Detail || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                      </TableCell>
+                      <TableCell sx={{ py: 0.5 }}>
+                        <EditableField fieldPath={['SITE', 'Site Feature List', sfIdx, 'Impact']} value={sfRow.Impact || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                      </TableCell>
+                      <TableCell sx={{ py: 0.5 }}>
+                        <EditableField fieldPath={['SITE', 'Site Feature List', sfIdx, 'Comment']} value={sfRow.Comment || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                      </TableCell>
+                    </TableRow>
+                  ))
+                ) : (
+                  <TableRow hover>
+                    <TableCell sx={{ py: 0.5 }}>
+                      <EditableField fieldPath={['SITE', 'Site Feature']} value={data.SITE?.['Site Feature'] || data['Site Feature'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                    </TableCell>
+                    <TableCell sx={{ py: 0.5 }}>
+                      <EditableField fieldPath={['SITE', 'Site Feature Detail']} value={data.SITE?.['Site Feature Detail'] || data['Site Feature Detail'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                    </TableCell>
+                    <TableCell sx={{ py: 0.5 }}>
+                      <EditableField fieldPath={['SITE', 'Site Feature Impact']} value={data.SITE?.['Site Feature Impact'] || data['Site Feature Impact'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                    </TableCell>
+                    <TableCell sx={{ py: 0.5 }}>
+                      <EditableField fieldPath={['SITE', 'Site Feature Comment']} value={data.SITE?.['Site Feature Comment'] || data['Site Feature Comment'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                    </TableCell>
+                  </TableRow>
+                )}
               </TableBody>
             </Table>
             <Box sx={{ p: 2, borderTop: '1px solid #e0e0e0', display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -1167,6 +1245,25 @@ const Version1 = ({
             />
           </Paper>
 
+          {Boolean(data['Unit Interior Commentary'] || data.IMPROVEMENTS?.['Unit Interior Commentary']) && (
+            <Paper variant="outlined" sx={{ p: 2, mb: 4, borderRadius: 1 }}>
+              <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 1 }}>Unit Interior Commentary</Typography>
+              <EditableField
+                fieldPath={['IMPROVEMENTS', 'Unit Interior Commentary']}
+                value={data['Unit Interior Commentary'] || data.IMPROVEMENTS?.['Unit Interior Commentary'] || ''}
+                onDataChange={handleDataChange}
+                editingField={editingField}
+                setEditingField={setEditingField}
+                isEditable={true}
+                allData={allData}
+                manualValidations={manualValidations}
+                handleManualValidation={handleManualValidation}
+                revisionHandlers={revisionHandlers}
+                showBlankValidation={extractionAttempted}
+              />
+            </Paper>
+          )}
+
           <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 1, overflow: 'hidden' }}>
             <Box sx={{ bgcolor: '#f5f5f5', px: 2, py: 1, borderBottom: '1px solid #e0e0e0' }}>
               <Typography variant="subtitle2" fontWeight="bold">Quality and Condition</Typography>
@@ -1194,6 +1291,182 @@ const Version1 = ({
 
         </Box>
       </Paper>
+
+      {Boolean(data['Functional Issues'] || data.IMPROVEMENTS?.['Functional Issues']) && (
+        <Paper elevation={3} sx={{ mb: 4, borderRadius: 2, overflow: 'hidden', border: '1px solid', borderColor: 'success.main' }}>
+          <Box sx={{ bgcolor: 'success.main', color: 'black', px: 2, py: 1.5 }}>
+            <Typography variant="subtitle1" fontWeight="bold">Functional Obsolescence</Typography>
+          </Box>
+          <Box sx={{ p: 2, display: 'flex', alignItems: 'center', gap: '16px' }}>
+            <Typography variant="subtitle2" fontWeight="bold" sx={{ minWidth: '140px' }}>Functional Issues</Typography>
+            <Box sx={{ width: '250px' }}>
+              <EditableField fieldPath={['IMPROVEMENTS', 'Functional Issues']} value={data['Functional Issues'] || data.IMPROVEMENTS?.['Functional Issues'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+            </Box>
+          </Box>
+        </Paper>
+      )}
+
+      {(() => {
+        const vsList = data.IMPROVEMENTS?.['Vehicle Storage List'] || data['Vehicle Storage List'] || [];
+        const vsDef = data.IMPROVEMENTS?.['Apparent Defects, Damages, Deficiencies (Vehicle Storage)'] || data['Apparent Defects, Damages, Deficiencies (Vehicle Storage)'] || '';
+        const vsComm = data.IMPROVEMENTS?.['Vehicle Storage Commentary'] || data['Vehicle Storage Commentary'] || '';
+        if ((!Array.isArray(vsList) || vsList.length === 0) && !vsDef && !vsComm) return null;
+        return (
+          <Paper elevation={3} sx={{ mb: 4, borderRadius: 2, overflow: 'hidden', border: '1px solid', borderColor: 'success.main' }}>
+            <Box sx={{ bgcolor: 'success.main', color: 'black', px: 2, py: 1.5 }}>
+              <Typography variant="subtitle1" fontWeight="bold">Vehicle Storage</Typography>
+            </Box>
+            <Box sx={{ p: 2 }}>
+              {Array.isArray(vsList) && vsList.length > 0 && (
+                <TableContainer component={Paper} variant="outlined" sx={{ mb: 2, borderRadius: 1, overflow: 'hidden' }}>
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow sx={{ bgcolor: '#fafafa' }}>
+                        <TableCell sx={{ fontWeight: 'bold', fontSize: '0.8rem', py: 1 }}>Storage</TableCell>
+                        <TableCell sx={{ fontWeight: 'bold', fontSize: '0.8rem', py: 1 }}>Number of Parking Spaces</TableCell>
+                        <TableCell sx={{ fontWeight: 'bold', fontSize: '0.8rem', py: 1 }}>Detail</TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {vsList.map((vsRow, vsIdx) => (
+                        <TableRow key={vsIdx} hover>
+                          <TableCell sx={{ py: 0.5 }}>
+                            <EditableField fieldPath={['IMPROVEMENTS', 'Vehicle Storage List', vsIdx, 'Storage']} value={vsRow.Storage || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                          </TableCell>
+                          <TableCell sx={{ py: 0.5 }}>
+                            <EditableField fieldPath={['IMPROVEMENTS', 'Vehicle Storage List', vsIdx, 'Spaces']} value={vsRow.Spaces || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                          </TableCell>
+                          <TableCell sx={{ py: 0.5 }}>
+                            <EditableField fieldPath={['IMPROVEMENTS', 'Vehicle Storage List', vsIdx, 'Detail']} value={vsRow.Detail || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              )}
+              {vsDef && (
+                <Paper variant="outlined" sx={{ p: 1.5, mb: vsComm ? 2 : 0, borderRadius: 1 }}>
+                  <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 0.5 }}>Apparent Defects, Damages, Deficiencies (Vehicle Storage)</Typography>
+                  <EditableField fieldPath={['IMPROVEMENTS', 'Apparent Defects, Damages, Deficiencies (Vehicle Storage)']} value={vsDef} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                </Paper>
+              )}
+              {vsComm && (
+                <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 1 }}>
+                  <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 0.5 }}>Vehicle Storage Commentary</Typography>
+                  <EditableField fieldPath={['IMPROVEMENTS', 'Vehicle Storage Commentary']} value={vsComm} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                </Paper>
+              )}
+            </Box>
+          </Paper>
+        );
+      })()}
+
+      {(() => {
+        const amList = data.IMPROVEMENTS?.['Subject Property Amenities List'] || data['Subject Property Amenities List'] || [];
+        const amDef = data.IMPROVEMENTS?.['Apparent Defects, Damages, Deficiencies (Subject Property Amenities)'] || data['Apparent Defects, Damages, Deficiencies (Subject Property Amenities)'] || '';
+        const amComm = data.IMPROVEMENTS?.['Subject Property Amenities Commentary'] || data['Subject Property Amenities Commentary'] || '';
+        if ((!Array.isArray(amList) || amList.length === 0) && !amDef && !amComm) return null;
+        return (
+          <Paper elevation={3} sx={{ mb: 4, borderRadius: 2, overflow: 'hidden', border: '1px solid', borderColor: 'success.main' }}>
+            <Box sx={{ bgcolor: 'success.main', color: 'black', px: 2, py: 1.5 }}>
+              <Typography variant="subtitle1" fontWeight="bold">Subject Property Amenities</Typography>
+            </Box>
+            <Box sx={{ p: 2 }}>
+              {Array.isArray(amList) && amList.length > 0 && (
+                <TableContainer component={Paper} variant="outlined" sx={{ mb: 2, borderRadius: 1, overflow: 'hidden' }}>
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow sx={{ bgcolor: '#fafafa' }}>
+                        <TableCell sx={{ fontWeight: 'bold', fontSize: '0.8rem', py: 1 }}>Amenity Category</TableCell>
+                        <TableCell sx={{ fontWeight: 'bold', fontSize: '0.8rem', py: 1 }}>Subject Property Amenity</TableCell>
+                        <TableCell sx={{ fontWeight: 'bold', fontSize: '0.8rem', py: 1 }}>Material</TableCell>
+                        <TableCell sx={{ fontWeight: 'bold', fontSize: '0.8rem', py: 1 }}>Detail</TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {amList.map((amRow, amIdx) => (
+                        <TableRow key={amIdx} hover>
+                          <TableCell sx={{ py: 0.5 }}>
+                            <EditableField fieldPath={['IMPROVEMENTS', 'Subject Property Amenities List', amIdx, 'Category']} value={amRow.Category || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                          </TableCell>
+                          <TableCell sx={{ py: 0.5 }}>
+                            <EditableField fieldPath={['IMPROVEMENTS', 'Subject Property Amenities List', amIdx, 'Amenity']} value={amRow.Amenity || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                          </TableCell>
+                          <TableCell sx={{ py: 0.5 }}>
+                            <EditableField fieldPath={['IMPROVEMENTS', 'Subject Property Amenities List', amIdx, 'Material']} value={amRow.Material || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                          </TableCell>
+                          <TableCell sx={{ py: 0.5 }}>
+                            <EditableField fieldPath={['IMPROVEMENTS', 'Subject Property Amenities List', amIdx, 'Detail']} value={amRow.Detail || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              )}
+              {amDef && (
+                <Paper variant="outlined" sx={{ p: 1.5, mb: amComm ? 2 : 0, borderRadius: 1 }}>
+                  <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 0.5 }}>Apparent Defects, Damages, Deficiencies (Subject Property Amenities)</Typography>
+                  <EditableField fieldPath={['IMPROVEMENTS', 'Apparent Defects, Damages, Deficiencies (Subject Property Amenities)']} value={amDef} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                </Paper>
+              )}
+              {amComm && (
+                <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 1 }}>
+                  <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 0.5 }}>Subject Property Amenities Commentary</Typography>
+                  <EditableField fieldPath={['IMPROVEMENTS', 'Subject Property Amenities Commentary']} value={amComm} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                </Paper>
+              )}
+            </Box>
+          </Paper>
+        );
+      })()}
+
+      {(() => {
+        const oq = data.IMPROVEMENTS?.['Overall Quality'] || data['Overall Quality'] || '';
+        const oc = data.IMPROVEMENTS?.['Overall Condition'] || data['Overall Condition'] || '';
+        const eq = data.IMPROVEMENTS?.['Exterior Quality'] || data['Exterior Quality'] || '';
+        const iq = data.IMPROVEMENTS?.['Interior Quality'] || data['Interior Quality'] || '';
+        const ec = data.IMPROVEMENTS?.['Exterior Condition'] || data['Exterior Condition'] || '';
+        const ic = data.IMPROVEMENTS?.['Interior Condition'] || data['Interior Condition'] || '';
+        const qcRec = data.IMPROVEMENTS?.['Reconciliation of Overall Quality and Condition'] || data['Reconciliation of Overall Quality and Condition'] || '';
+        if (!oq && !oc && !qcRec) return null;
+        return (
+          <Paper elevation={3} sx={{ mb: 4, borderRadius: 2, overflow: 'hidden', border: '1px solid', borderColor: 'success.main' }}>
+            <Box sx={{ bgcolor: 'success.main', color: 'black', px: 2, py: 1.5 }}>
+              <Typography variant="subtitle1" fontWeight="bold">Overall Quality and Condition</Typography>
+            </Box>
+            <Box sx={{ p: 2 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '16px', marginBottom: qcRec ? '16px' : 0 }}>
+                <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 1 }}>
+                  <Table size="small">
+                    <TableBody>
+                      <TableRow><TableCell sx={{ fontWeight: 'bold' }}>Overall Quality</TableCell><TableCell><EditableField fieldPath={['IMPROVEMENTS', 'Overall Quality']} value={oq} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} /></TableCell></TableRow>
+                      <TableRow><TableCell>Exterior Quality</TableCell><TableCell><EditableField fieldPath={['IMPROVEMENTS', 'Exterior Quality']} value={eq} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} /></TableCell></TableRow>
+                      <TableRow><TableCell>Interior Quality</TableCell><TableCell><EditableField fieldPath={['IMPROVEMENTS', 'Interior Quality']} value={iq} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} /></TableCell></TableRow>
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+                <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 1 }}>
+                  <Table size="small">
+                    <TableBody>
+                      <TableRow><TableCell sx={{ fontWeight: 'bold' }}>Overall Condition</TableCell><TableCell><EditableField fieldPath={['IMPROVEMENTS', 'Overall Condition']} value={oc} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} /></TableCell></TableRow>
+                      <TableRow><TableCell>Exterior Condition</TableCell><TableCell><EditableField fieldPath={['IMPROVEMENTS', 'Exterior Condition']} value={ec} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} /></TableCell></TableRow>
+                      <TableRow><TableCell>Interior Condition</TableCell><TableCell><EditableField fieldPath={['IMPROVEMENTS', 'Interior Condition']} value={ic} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} /></TableCell></TableRow>
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </div>
+              {qcRec && (
+                <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 1 }}>
+                  <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 0.5 }}>Reconciliation of Overall Quality and Condition</Typography>
+                  <EditableField fieldPath={['IMPROVEMENTS', 'Reconciliation of Overall Quality and Condition']} value={qcRec} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} manualValidations={manualValidations} handleManualValidation={handleManualValidation} revisionHandlers={revisionHandlers} showBlankValidation={extractionAttempted} />
+                </Paper>
+              )}
+            </Box>
+          </Paper>
+        );
+      })()}
 
       <Paper id="highest-best-use-market" elevation={3} sx={{ mb: 4, borderRadius: 2, overflow: 'hidden', border: '1px solid', borderColor: 'info.main' }}>
         <Box sx={{ bgcolor: 'info.main', color: 'black', px: 2, py: 1.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -1362,6 +1635,49 @@ const Version1 = ({
           </Paper>
 
           <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 1, color: 'text.secondary' }}>Additional Neighborhood Info</Typography>
+          {(() => {
+            const lhList = data.NEIGHBORHOOD?.['Subject Listing History List'] || data['Subject Listing History List'] || [];
+            const totalDom = data.NEIGHBORHOOD?.['Total DOM'] || data['Total DOM'] || '';
+            if (!Array.isArray(lhList) || lhList.length === 0) return null;
+            return (
+              <TableContainer component={Paper} variant="outlined" sx={{ mb: 2, borderRadius: 1, overflow: 'hidden' }}>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow sx={{ bgcolor: '#fafafa' }}>
+                      <TableCell sx={{ fontWeight: 'bold', fontSize: '0.78rem', py: 0.75 }}>Listing Status</TableCell>
+                      <TableCell sx={{ fontWeight: 'bold', fontSize: '0.78rem', py: 0.75 }}>Listing Type</TableCell>
+                      <TableCell sx={{ fontWeight: 'bold', fontSize: '0.78rem', py: 0.75 }}>Listing ID</TableCell>
+                      <TableCell sx={{ fontWeight: 'bold', fontSize: '0.78rem', py: 0.75 }}>Start Date</TableCell>
+                      <TableCell sx={{ fontWeight: 'bold', fontSize: '0.78rem', py: 0.75 }}>End Date</TableCell>
+                      <TableCell sx={{ fontWeight: 'bold', fontSize: '0.78rem', py: 0.75 }}>DOM</TableCell>
+                      <TableCell sx={{ fontWeight: 'bold', fontSize: '0.78rem', py: 0.75 }}>Starting List Price</TableCell>
+                      <TableCell sx={{ fontWeight: 'bold', fontSize: '0.78rem', py: 0.75 }}>Current or Final List Price</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {lhList.map((lhRow, lhIdx) => (
+                      <TableRow key={lhIdx} hover>
+                        <TableCell sx={{ py: 0.5 }}><EditableField fieldPath={['NEIGHBORHOOD', 'Subject Listing History List', lhIdx, 'ListingStatus']} value={lhRow.ListingStatus || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} /></TableCell>
+                        <TableCell sx={{ py: 0.5 }}><EditableField fieldPath={['NEIGHBORHOOD', 'Subject Listing History List', lhIdx, 'ListingType']} value={lhRow.ListingType || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} /></TableCell>
+                        <TableCell sx={{ py: 0.5 }}><EditableField fieldPath={['NEIGHBORHOOD', 'Subject Listing History List', lhIdx, 'ListingID']} value={lhRow.ListingID || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} /></TableCell>
+                        <TableCell sx={{ py: 0.5 }}><EditableField fieldPath={['NEIGHBORHOOD', 'Subject Listing History List', lhIdx, 'StartDate']} value={lhRow.StartDate || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} /></TableCell>
+                        <TableCell sx={{ py: 0.5 }}><EditableField fieldPath={['NEIGHBORHOOD', 'Subject Listing History List', lhIdx, 'EndDate']} value={lhRow.EndDate || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} /></TableCell>
+                        <TableCell sx={{ py: 0.5 }}><EditableField fieldPath={['NEIGHBORHOOD', 'Subject Listing History List', lhIdx, 'DOM']} value={lhRow.DOM || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} /></TableCell>
+                        <TableCell sx={{ py: 0.5 }}><EditableField fieldPath={['NEIGHBORHOOD', 'Subject Listing History List', lhIdx, 'StartingListPrice']} value={lhRow.StartingListPrice || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} /></TableCell>
+                        <TableCell sx={{ py: 0.5 }}><EditableField fieldPath={['NEIGHBORHOOD', 'Subject Listing History List', lhIdx, 'CurrentOrFinalListPrice']} value={lhRow.CurrentOrFinalListPrice || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} /></TableCell>
+                      </TableRow>
+                    ))}
+                    {totalDom && (
+                      <TableRow sx={{ bgcolor: '#f1f5f9' }}>
+                        <TableCell colSpan={5} sx={{ textAlign: 'right', fontWeight: 'bold', py: 0.5 }}>Total DOM</TableCell>
+                        <TableCell colSpan={3} sx={{ fontWeight: 'bold', py: 0.5 }}>{totalDom}</TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            );
+          })()}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: '8px 16px' }}>
             {[
               { label: 'Current or Relevant Listings', key: 'Current or Relevant Listings' },
@@ -1754,8 +2070,8 @@ const Version1 = ({
               </TableHead>
               <TableBody>
                 {(() => {
-                  let maxComp = 3;
-                  for (let i = 4; i <= 10; i++) {
+                  let maxComp = 0;
+                  for (let i = 1; i <= 10; i++) {
                     if (
                       data.PRIOR_SALE_HISTORY?.[`Comparable ${i} Transfer Terms`] !== undefined ||
                       data[`Comparable ${i} Transfer Terms`] !== undefined ||
@@ -1836,42 +2152,82 @@ const Version1 = ({
         />
       </div>
 
-      <Paper id="cost-approach" elevation={3} sx={{ mb: 4, borderRadius: 2, overflow: 'hidden', border: '1px solid', borderColor: 'grey.800' }}>
-        <Box sx={{ bgcolor: 'grey.800', color: 'white', px: 2, py: 1.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Typography variant="subtitle1" fontWeight="bold">Cost Approach</Typography>
-          {onCostApproachRevisionButtonClick && (
-            <Tooltip title="Revision Language">
-              <IconButton onClick={onCostApproachRevisionButtonClick} size="small" sx={{ color: 'white', ml: 'auto' }}><LibraryBooksIcon /></IconButton>
-            </Tooltip>
-          )}
-        </Box>
-        <Box sx={{ p: 2 }}>
-          <TableContainer component={Paper} variant="outlined" sx={{ mb: 4, borderRadius: 1, overflow: 'hidden' }}>
-            <Box sx={{ bgcolor: '#fafafa', px: 2, py: 1.5, borderBottom: '1px solid #e0e0e0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Typography variant="subtitle2" fontWeight="bold">Indicated Value by Cost Approach</Typography>
-              <Box sx={{ width: '200px' }}>
-                <EditableField fieldPath={['Indicated Value by Cost Approach']} value={data['Indicated Value by Cost Approach'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} showBlankValidation={extractionAttempted} />
-              </Box>
-            </Box>
-            <Table size="small">
-              <TableBody>
-                {[
-                  { label: 'Depreciated Cost of Dwellings', key: 'Depreciated Cost of Dwellings' },
-                  { label: 'As Is Value of Site Improvements', key: 'As Is Value of Site Improvements' },
-                  { label: 'Opinion of Site Value', key: 'Opinion of Site Value' }
-                ].map(row => (
-                  <TableRow key={row.key} hover>
-                    <TableCell sx={{ pl: 4, py: 0.5, fontWeight: 'bold' }}>{row.label}</TableCell>
-                    <TableCell sx={{ py: 0.5, textAlign: 'right', pr: 4, width: '250px' }}>
-                      <EditableField fieldPath={[row.key]} value={data[row.key] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} showBlankValidation={extractionAttempted} />
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </TableContainer>
+      {(() => {
+        const hasCostVal = (k) => {
+          const v = data[k] ?? data.COST_APPROACH?.[k];
+          return v !== undefined && v !== null && String(v).trim() !== '' && String(v).trim() !== '—';
+        };
+        const costSpecificKeys = [
+          'Indicated Value by Cost Approach', 'Depreciated Cost of Dwellings', 'As Is Value of Site Improvements',
+          'Opinion of Site Value', 'Cost Per Square Foot', 'Dwelling Cost Item 1 Rate', 'Depreciated Cost',
+          'Dwelling Cost Item 1 Amount', 'Remaining Economic Life', 'Commentary on Remaining Economic Life',
+          'Commentary on Effective Age', 'Site Improvement Description', 'Site Improvement Amount',
+          'Primary Site Valuation Method', 'Land Comparable 1 Address', 'Reconciliation of Site Value',
+          'Cost Type', 'Cost Data Source', 'Cost Method', 'Depreciation Method', 'Cost Approach Commentary',
+          'Cost Approach Exhibits'
+        ];
+        if (!costSpecificKeys.some(hasCostVal)) return null;
 
-          <TableContainer component={Paper} variant="outlined" sx={{ mb: 4, borderRadius: 1, overflow: 'hidden' }}>
+        const summaryCostRows = [
+          { label: 'Depreciated Cost of Dwellings', key: 'Depreciated Cost of Dwellings' },
+          { label: 'As Is Value of Site Improvements', key: 'As Is Value of Site Improvements' },
+          { label: 'Opinion of Site Value', key: 'Opinion of Site Value' }
+        ].filter(r => hasCostVal(r.key));
+
+        const hasDwellingCostDetails =
+          hasCostVal('Cost Per Square Foot') || hasCostVal('Dwelling Cost Item 1 Rate') ||
+          hasCostVal('Depreciated Cost') || hasCostVal('Dwelling Cost Item 1 Amount') ||
+          hasCostVal('Depreciated Cost of Dwellings') || hasCostVal('Total Depreciation') ||
+          hasCostVal('Physical Depreciation Amount') || hasCostVal('Functional Depreciation Amount') || hasCostVal('External Depreciation Amount');
+
+        const hasSiteImprTable = hasCostVal('Site Improvement Description') || hasCostVal('Site Improvement Amount') || hasCostVal('As Is Value of Site Improvements');
+        const hasSiteValueCard = hasCostVal('Primary Site Valuation Method') || hasCostVal('Opinion of Site Value');
+        const populatedLandComps = [1, 2, 3].filter(idx =>
+          hasCostVal(`Land Comparable ${idx} Address`) || hasCostVal(`Land Comparable ${idx} County`) ||
+          hasCostVal(`Land Comparable ${idx} Sale Price`) || hasCostVal(`Land Comparable ${idx} Site Size`)
+        );
+        const hasGeneralDesc = hasCostVal('Cost Type') || hasCostVal('Cost Data Source') || hasCostVal('Quality Rating') || hasCostVal('Cost Method') || hasCostVal('Depreciation Method');
+
+        return (
+          <Paper id="cost-approach" elevation={3} sx={{ mb: 4, borderRadius: 2, overflow: 'hidden', border: '1px solid', borderColor: 'grey.800' }}>
+            <Box sx={{ bgcolor: 'grey.800', color: 'white', px: 2, py: 1.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Typography variant="subtitle1" fontWeight="bold">Cost Approach</Typography>
+              {onCostApproachRevisionButtonClick && (
+                <Tooltip title="Revision Language">
+                  <IconButton onClick={onCostApproachRevisionButtonClick} size="small" sx={{ color: 'white', ml: 'auto' }}><LibraryBooksIcon /></IconButton>
+                </Tooltip>
+              )}
+            </Box>
+            <Box sx={{ p: 2 }}>
+              {(hasCostVal('Indicated Value by Cost Approach') || summaryCostRows.length > 0) && (
+                <TableContainer component={Paper} variant="outlined" sx={{ mb: 3, borderRadius: 1, overflow: 'hidden' }}>
+                  {hasCostVal('Indicated Value by Cost Approach') && (
+                    <Box sx={{ bgcolor: '#fafafa', px: 2, py: 1.5, borderBottom: summaryCostRows.length > 0 ? '1px solid #e0e0e0' : 'none', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <Typography variant="subtitle2" fontWeight="bold">Indicated Value by Cost Approach</Typography>
+                      <Box sx={{ width: '200px' }}>
+                        <EditableField fieldPath={['Indicated Value by Cost Approach']} value={data['Indicated Value by Cost Approach'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} showBlankValidation={extractionAttempted} />
+                      </Box>
+                    </Box>
+                  )}
+                  {summaryCostRows.length > 0 && (
+                    <Table size="small">
+                      <TableBody>
+                        {summaryCostRows.map(row => (
+                          <TableRow key={row.key} hover>
+                            <TableCell sx={{ pl: 4, py: 0.5, fontWeight: 'bold' }}>{row.label}</TableCell>
+                            <TableCell sx={{ py: 0.5, textAlign: 'right', pr: 4, width: '250px' }}>
+                              <EditableField fieldPath={[row.key]} value={data[row.key] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} showBlankValidation={extractionAttempted} />
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  )}
+                </TableContainer>
+              )}
+
+              {hasDwellingCostDetails && (
+                <TableContainer component={Paper} variant="outlined" sx={{ mb: 3, borderRadius: 1, overflow: 'hidden' }}>
             <Box sx={{ bgcolor: '#f5f5f5', px: 2, py: 1, borderBottom: '1px solid #e0e0e0' }}>
               <Typography variant="subtitle2" fontWeight="bold">Depreciated Cost - Dwelling</Typography>
             </Box>
@@ -1960,29 +2316,41 @@ const Version1 = ({
               </TableBody>
             </Table>
           </TableContainer>
+              )}
 
+          {(hasCostVal('Remaining Economic Life') || hasCostVal('Effective Age')) && (
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px 24px', marginBottom: '24px' }}>
+            {hasCostVal('Remaining Economic Life') && (
             <div style={{ borderBottom: '1px solid #e0e0e0', paddingBottom: '4px' }}>
               <span style={{ fontSize: '0.75rem', fontWeight: 'bold', color: '#666', display: 'block' }}>Remaining Economic Life</span>
               <EditableField fieldPath={['Remaining Economic Life']} value={data['Remaining Economic Life'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} placeholder="80 years" />
             </div>
+            )}
+            {hasCostVal('Effective Age') && (
             <div style={{ borderBottom: '1px solid #e0e0e0', paddingBottom: '4px' }}>
               <span style={{ fontSize: '0.75rem', fontWeight: 'bold', color: '#666', display: 'block' }}>Effective Age</span>
               <EditableField fieldPath={['Effective Age']} value={data['Effective Age'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} placeholder="2 years" />
             </div>
+            )}
           </div>
+          )}
 
-          <Paper variant="outlined" sx={{ p: 2, mb: 4, borderRadius: 1 }}>
+          {hasCostVal('Commentary on Remaining Economic Life') && (
+          <Paper variant="outlined" sx={{ p: 2, mb: 3, borderRadius: 1 }}>
             <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 1 }}>Commentary on Remaining Economic Life</Typography>
             <EditableField fieldPath={['Commentary on Remaining Economic Life']} value={data['Commentary on Remaining Economic Life'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} showBlankValidation={extractionAttempted} />
           </Paper>
+          )}
 
-          <Paper variant="outlined" sx={{ p: 2, mb: 4, borderRadius: 1 }}>
+          {hasCostVal('Commentary on Effective Age') && (
+          <Paper variant="outlined" sx={{ p: 2, mb: 3, borderRadius: 1 }}>
             <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 1 }}>Commentary on Effective Age</Typography>
             <EditableField fieldPath={['Commentary on Effective Age']} value={data['Commentary on Effective Age'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} showBlankValidation={extractionAttempted} />
           </Paper>
+          )}
 
-          <TableContainer component={Paper} variant="outlined" sx={{ mb: 4, borderRadius: 1, overflow: 'hidden' }}>
+          {hasSiteImprTable && (
+          <TableContainer component={Paper} variant="outlined" sx={{ mb: 3, borderRadius: 1, overflow: 'hidden' }}>
             <Box sx={{ bgcolor: '#f5f5f5', px: 2, py: 1, borderBottom: '1px solid #e0e0e0' }}>
               <Typography variant="subtitle2" fontWeight="bold">As Is Value of Site Improvements</Typography>
             </Box>
@@ -2011,8 +2379,10 @@ const Version1 = ({
               </TableBody>
             </Table>
           </TableContainer>
+          )}
 
-          <TableContainer component={Paper} variant="outlined" sx={{ mb: 4, borderRadius: 1, overflow: 'hidden' }}>
+          {hasSiteValueCard && (
+          <TableContainer component={Paper} variant="outlined" sx={{ mb: 3, borderRadius: 1, overflow: 'hidden' }}>
             <Box sx={{ bgcolor: '#f5f5f5', px: 2, py: 1, borderBottom: '1px solid #e0e0e0' }}>
               <Typography variant="subtitle2" fontWeight="bold">Site Value</Typography>
             </Box>
@@ -2031,8 +2401,10 @@ const Version1 = ({
               </div>
             </div>
           </TableContainer>
+          )}
 
-          <TableContainer component={Paper} variant="outlined" sx={{ mb: 4, borderRadius: 1, overflow: 'hidden' }}>
+          {populatedLandComps.length > 0 && (
+          <TableContainer component={Paper} variant="outlined" sx={{ mb: 3, borderRadius: 1, overflow: 'hidden' }}>
             <Box sx={{ bgcolor: '#f5f5f5', px: 2, py: 1, borderBottom: '1px solid #e0e0e0' }}>
               <Typography variant="subtitle2" fontWeight="bold">Land Comparables</Typography>
             </Box>
@@ -2050,7 +2422,7 @@ const Version1 = ({
                 </TableRow>
               </TableHead>
               <TableBody>
-                {[1, 2, 3].map(idx => {
+                {populatedLandComps.map(idx => {
                   const addrKey = `Land Comparable ${idx} Address`;
                   const countyKey = `Land Comparable ${idx} County`;
                   const dsKey = `Land Comparable ${idx} Data Source`;
@@ -2089,13 +2461,17 @@ const Version1 = ({
               </TableBody>
             </Table>
           </TableContainer>
+          )}
 
-          <Paper variant="outlined" sx={{ p: 2, mb: 4, borderRadius: 1 }}>
+          {hasCostVal('Reconciliation of Site Value') && (
+          <Paper variant="outlined" sx={{ p: 2, mb: 3, borderRadius: 1 }}>
             <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 1 }}>Reconciliation of Site Value</Typography>
             <EditableField fieldPath={['Reconciliation of Site Value']} value={data['Reconciliation of Site Value'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} showBlankValidation={extractionAttempted} />
           </Paper>
+          )}
 
-          <TableContainer component={Paper} variant="outlined" sx={{ mb: 4, borderRadius: 1, overflow: 'hidden' }}>
+          {hasGeneralDesc && (
+          <TableContainer component={Paper} variant="outlined" sx={{ mb: 3, borderRadius: 1, overflow: 'hidden' }}>
             <Box sx={{ bgcolor: '#f5f5f5', px: 2, py: 1, borderBottom: '1px solid #e0e0e0' }}>
               <Typography variant="subtitle2" fontWeight="bold">General Description</Typography>
             </Box>
@@ -2143,19 +2519,26 @@ const Version1 = ({
               </div>
             </div>
           </TableContainer>
+          )}
 
-          <Paper variant="outlined" sx={{ p: 2, mb: 4, borderRadius: 1 }}>
+          {hasCostVal('Cost Approach Commentary') && (
+          <Paper variant="outlined" sx={{ p: 2, mb: hasCostVal('Cost Approach Exhibits') ? 3 : 0, borderRadius: 1 }}>
             <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 1 }}>Cost Approach Commentary</Typography>
             <EditableField fieldPath={['Cost Approach Commentary']} value={data['Cost Approach Commentary'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} showBlankValidation={extractionAttempted} />
           </Paper>
+          )}
 
+          {hasCostVal('Cost Approach Exhibits') && (
           <Paper variant="outlined" sx={{ p: 2, borderRadius: 1 }}>
             <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 1 }}>Cost Approach Exhibits</Typography>
             <EditableField fieldPath={['Cost Approach Exhibits']} value={data['Cost Approach Exhibits'] || ''} onDataChange={handleDataChange} editingField={editingField} setEditingField={setEditingField} isEditable={true} allData={allData} showBlankValidation={extractionAttempted} />
           </Paper>
+          )}
 
         </Box>
       </Paper>
+        );
+      })()}
 
       <Paper id="reconciliation" elevation={3} sx={{ mb: 4, borderRadius: 2, overflow: 'hidden', border: '1px solid', borderColor: 'secondary.main' }}>
         <Box sx={{ bgcolor: 'secondary.main', color: 'white', px: 2, py: 1.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -2402,20 +2785,35 @@ const Version1 = ({
         const hasRentalData = Object.keys(subjRent).length > 0 || compRentKeys.length > 0;
         if (!hasRentalData) return null;
 
-        const subjSummaryFields = [
-          { label: 'Property Address', keys: ['Address', 'Full Address', 'Property Address'] },
-          { label: 'Monthly Rent (Actual)', keys: ['Monthly Rent', 'Monthly Rental', 'Actual Rent'] },
-          { label: 'Opinion of Market Rent', keys: ['Indicated Monthly Market Rent', 'Adjusted Monthly Rent'] },
-          { label: 'Rent Per Sq. Ft.', keys: ['Rent per Sq. Ft.'] },
-          { label: 'Gross Living Area', keys: ['Gross Living Area', 'GLA'] },
-          { label: 'Bedrooms', keys: ['Bedrooms', 'Total Bedrooms'] },
-          { label: 'Bathrooms (Full)', keys: ['Bathrooms - Full', 'Total Bathrooms - Full'] },
-          { label: 'Bathrooms (Half)', keys: ['Bathrooms - Half', 'Total Bathrooms - Half'] },
-          { label: 'Condition', keys: ['Condition', 'Overall Condition'] },
-          { label: 'Location / View', keys: ['Location/View'] },
-          { label: 'Design / Style', keys: ['Design and Appeal'] },
-          { label: 'Year Built', keys: ['Year Built'] }
-        ];
+        const pickVal = (obj, keys) => {
+          if (!obj) return '';
+          for (const k of keys) {
+            if (obj[k] !== undefined && obj[k] !== null && String(obj[k]).trim() !== '') return obj[k];
+          }
+          return '';
+        };
+
+        const subjScheduleCols = [
+          { label: 'Currently Rented', keys: ['Currently Rented'] },
+          { label: 'Occupancy', keys: ['Occupancy'] },
+          { label: 'Monthly Rent', keys: ['Monthly Rent', 'Monthly Rental', 'Actual Rent'] },
+          { label: 'Month-to-Month', keys: ['Month-to-Month'] },
+          { label: 'Lease Start', keys: ['Lease Start', 'Lease Start Date'] },
+          { label: 'Rent Control', keys: ['Rent Control'] },
+          { label: 'Rent Concessions', keys: ['Rent Concessions'] },
+          { label: 'Utilities/Services Included', keys: ['Utilities/Services Included'] },
+          { label: 'Furnished', keys: ['Furnished'] }
+        ].filter(c => Boolean(pickVal(subjRent, c.keys)));
+
+        const rentControlDesc = pickVal(subjRent, ['Description of Rent Control and Impact to Value/Marketability']);
+        const actualRentVal = pickVal(subjRent, ['Actual Rent', 'Monthly Rent', 'Monthly Rental']);
+        const actualRentSub = pickVal(subjRent, ['Actual Rent Subtotal', 'Actual Rent', 'Monthly Rent']);
+        const otherActualInc = pickVal(subjRent, ['Other Actual Rental Income']);
+        const totalActualInc = pickVal(subjRent, ['Total Actual Monthly Income', 'Actual Rent', 'Monthly Rent']);
+        const marketRentVal = pickVal(subjRent, ['Opinion of Market Rent', 'Indicated Monthly Market Rent', 'Adjusted Monthly Rent']);
+        const marketRentSub = pickVal(subjRent, ['Market Rent Subtotal', 'Opinion of Market Rent', 'Indicated Monthly Market Rent']);
+        const otherMarketInc = pickVal(subjRent, ['Other Market Rental Income']);
+        const totalMarketInc = pickVal(subjRent, ['Total Market Monthly Income', 'Opinion of Market Rent', 'Indicated Monthly Market Rent']);
 
         const normalizeRentalAddr = (a) => String(a || '').toLowerCase().replace(/[^a-z0-9]/g, '').trim();
 
@@ -2449,30 +2847,74 @@ const Version1 = ({
 
         const compRows = [
           { label: 'Address', keys: ['Address', 'Full Address', 'Property Address'], disableValidation: true, customValidation: validateRentalAddress },
+          { label: 'Photo', isPhotoRow: true },
           { label: 'Data Source', keys: ['Data Source'] },
           { label: 'Lease Start Date', keys: ['Lease Start Date', 'Date Lease Begins', 'Lease Date'], disableValidation: true, customValidation: validateLeaseStartDate },
           { label: 'Proximity to Subject', keys: ['Proximity to Subject', 'Proximity'] },
-          { label: 'Location / View', keys: ['Location/View', 'View'], disableValidation: true },
+          { label: 'View from Unit', keys: ['View from Unit', 'Location/View', 'View'], disableValidation: true },
+          { label: 'Site Size', keys: ['Site Size', 'Lot Size'] },
           { label: 'Amenities', keys: ['Amenities'] },
+          { label: 'Interior Condition', keys: ['Condition', 'Overall Condition'] },
           { label: 'Bedrooms', keys: ['Bedrooms', 'Total Bedrooms', 'Room Count Bdrms'] },
           { label: 'Bathrooms (Full)', keys: ['Bathrooms - Full', 'Total Bathrooms - Full'] },
           { label: 'Bathrooms (Half)', keys: ['Bathrooms - Half', 'Total Bathrooms - Half'] },
-          { label: 'Finished Area (GLA)', keys: ['Gross Living Area', 'GLA', 'GLA / GBA'], disableValidation: true },
-          { label: 'Vehicle Storage', keys: ['Vehicle Storage', 'Car Storage'] },
-          { label: 'Rent Per Sq. Ft.', keys: ['Rent per Sq. Ft.'] },
+          { label: 'Finished Area', keys: ['Finished Area', 'Gross Living Area', 'GLA', 'GLA / GBA'], disableValidation: true },
+          { label: 'Vehicle Storage | Spaces', keys: ['Vehicle Storage', 'Car Storage'] },
+          { label: 'Rent Per Finished Area', keys: ['Rent per Sq. Ft.'] },
           { label: 'Actual Rent', keys: ['Actual Rent', 'Monthly Rent', 'Monthly Rental'] },
+          { label: 'Overall Comparison to Subject', keys: ['Overall Comparison to Subject'] },
           { label: 'Adjusted Rent', keys: ['Adjusted Rent', 'Adjusted Monthly Rent'] },
-          { label: 'Opinion of Market Rent', keys: ['Indicated Monthly Market Rent'] },
-          { label: 'Condition', keys: ['Condition', 'Overall Condition'] },
+          { label: 'Opinion of Market Rent', keys: ['Opinion of Market Rent', 'Indicated Monthly Market Rent'] },
           { label: 'Comparable Weight', keys: ['Comparable Weight'] }
-        ];
+        ].filter(row => {
+          if (row.isPhotoRow) return true;
+          const hasSubj = String(pickVal(subjRent, row.keys) || '').trim() !== '';
+          const hasComp = compRentKeys.some(ck => String(pickVal(compRentGrid[ck] || {}, row.keys) || '').trim() !== '');
+          return hasSubj || hasComp;
+        });
 
-        const pickVal = (obj, keys) => {
-          if (!obj) return '';
-          for (const k of keys) {
-            if (obj[k] !== undefined && obj[k] !== null && String(obj[k]).trim() !== '') return obj[k];
+        const rentalPhotos = Array.isArray(allData?.EXTRACTED_PHOTOS || data?.EXTRACTED_PHOTOS || allData?.extracted_photos || data?.extracted_photos)
+          ? (allData?.EXTRACTED_PHOTOS || data?.EXTRACTED_PHOTOS || allData?.extracted_photos || data?.extracted_photos)
+          : [];
+        const pickPhotoSrc = (p) => p?.image_base64 || p?.base64_preview || p?.data_url || p?.src || '';
+        const getRentalGridPhoto = (role, ck = '', cObj = {}) => {
+          if (!rentalPhotos.length) return null;
+          if (role === 'subject') {
+            const match =
+              rentalPhotos.find(
+                p =>
+                  !p?.is_rental &&
+                  (p?.category || '').toLowerCase().includes('subject') &&
+                  (p?.view_type === 'Subject Front View' || /subject\s*front|front\s*view/i.test(p?.label || p?.title || '')) &&
+                  pickPhotoSrc(p)
+              ) ||
+              rentalPhotos.find(
+                p => !p?.is_rental && !p?.comp_num && /subject\s*front|front\s*view/i.test(p?.label || p?.title || '') && pickPhotoSrc(p)
+              );
+            return match ? pickPhotoSrc(match) : null;
           }
-          return '';
+          const cNum = (String(ck || '').match(/(\d+)/) || [])[1];
+          if (!cNum) return null;
+          const street = String(pickVal(cObj, ['Street Address', 'Address', 'Full Address', 'Property Address']) || '')
+            .split(',')[0]
+            .trim()
+            .toLowerCase();
+          const candidates = rentalPhotos.filter(
+            p =>
+              (p?.is_rental || (p?.category || '').toLowerCase().includes('rental')) &&
+              String(p?.comp_num || p?.comp_number || '') === String(cNum) &&
+              pickPhotoSrc(p)
+          );
+          const preferred =
+            (street &&
+              candidates.find(
+                p =>
+                  (p?.address || '').toLowerCase().includes(street) ||
+                  (p?.label || '').toLowerCase().includes(street)
+              )) ||
+            candidates.find(p => /rental\s*comp/i.test(p?.label || p?.title || '')) ||
+            candidates[0];
+          return preferred ? pickPhotoSrc(preferred) : null;
         };
 
         return (
@@ -2483,30 +2925,137 @@ const Version1 = ({
               </Typography>
             </Box>
 
-            <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 1, color: 'text.secondary' }}>
-              Subject Property Rental Information
-            </Typography>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 24px', marginBottom: '24px' }}>
-              {subjSummaryFields.map(f => {
-                const fieldKey = f.keys.find(k => subjRent[k] !== undefined) || f.keys[0];
-                return (
-                  <div key={f.label} style={{ display: 'flex', alignItems: 'center', gap: '12px', borderBottom: '1px solid #e0e0e0', paddingBottom: '4px' }}>
-                    <span style={{ fontSize: '0.8rem', fontWeight: 'bold', color: '#333', minWidth: '170px' }}>{f.label}</span>
-                    <Box sx={{ flexGrow: 1 }}>
-                      <EditableField
-                        fieldPath={['SUBJECT_RENT_SCHEDULE', fieldKey]}
-                        value={pickVal(subjRent, f.keys)}
-                        onDataChange={handleDataChange}
-                        editingField={editingField}
-                        setEditingField={setEditingField}
-                        isEditable={true}
-                        allData={allData}
-                      />
-                    </Box>
-                  </div>
-                );
-              })}
-            </div>
+            {subjScheduleCols.length > 0 && (
+              <Box sx={{ mb: 2.5 }}>
+                <Box sx={{ bgcolor: '#e2e8f0', px: 1.5, py: 0.6, borderRadius: '4px 4px 0 0', mb: 1 }}>
+                  <Typography variant="subtitle2" fontWeight="bold" sx={{ color: '#0f172a', fontSize: '0.85rem' }}>
+                    Rent Schedule
+                  </Typography>
+                </Box>
+                <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 0.75, color: '#1e293b', fontSize: '0.82rem', borderBottom: '2px solid #334155', pb: 0.4 }}>
+                  Subject Property Rental Information
+                </Typography>
+                <TableContainer component={Paper} variant="outlined" sx={{ mb: 1.5, borderColor: '#cbd5e1' }}>
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow sx={{ bgcolor: '#f8fafc' }}>
+                        {subjScheduleCols.map(c => (
+                          <TableCell key={c.label} sx={{ fontWeight: 'bold', fontSize: '0.78rem', color: '#0f172a', borderRight: '1px solid #e2e8f0', py: 0.75, whiteSpace: 'nowrap' }}>
+                            {c.label}
+                          </TableCell>
+                        ))}
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      <TableRow>
+                        {subjScheduleCols.map(c => {
+                          const fieldKey = c.keys.find(k => subjRent[k] !== undefined) || c.keys[0];
+                          return (
+                            <TableCell key={c.label} sx={{ fontSize: '0.8rem', borderRight: '1px solid #e2e8f0', py: 0.6 }}>
+                              <EditableField
+                                fieldPath={['SUBJECT_RENT_SCHEDULE', fieldKey]}
+                                value={pickVal(subjRent, c.keys)}
+                                onDataChange={handleDataChange}
+                                editingField={editingField}
+                                setEditingField={setEditingField}
+                                isEditable={true}
+                                allData={allData}
+                              />
+                            </TableCell>
+                          );
+                        })}
+                      </TableRow>
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+
+                {String(rentControlDesc || '').trim() !== '' && (
+                  <Box sx={{ mb: 2, p: 1.25, bgcolor: '#f8fafc', borderRadius: 1, border: '1px solid #e2e8f0' }}>
+                    <Typography variant="caption" fontWeight="bold" sx={{ display: 'block', color: '#0f172a', fontSize: '0.78rem', mb: 0.4 }}>
+                      Description of Rent Control and Impact to Value/Marketability
+                    </Typography>
+                    <EditableField
+                      fieldPath={['SUBJECT_RENT_SCHEDULE', 'Description of Rent Control and Impact to Value/Marketability']}
+                      value={rentControlDesc}
+                      onDataChange={handleDataChange}
+                      editingField={editingField}
+                      setEditingField={setEditingField}
+                      isEditable={true}
+                      allData={allData}
+                      multiline={true}
+                    />
+                  </Box>
+                )}
+
+                {(actualRentVal || marketRentVal) && (
+                  <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 3, mt: 1.5 }}>
+                    {actualRentVal && (
+                      <Box>
+                        <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 0.75, color: '#0f172a', fontSize: '0.82rem', borderBottom: '2px solid #334155', pb: 0.3, fontStyle: 'italic' }}>
+                          Actual Income (Monthly)
+                        </Typography>
+                        <TableContainer component={Paper} variant="outlined" sx={{ borderColor: '#cbd5e1' }}>
+                          <Table size="small">
+                            <TableBody>
+                              <TableRow>
+                                <TableCell sx={{ fontWeight: 'bold', fontSize: '0.78rem', color: '#334155', width: '55%' }}>Rent</TableCell>
+                                <TableCell align="right" sx={{ fontSize: '0.8rem', fontWeight: 500 }}>{actualRentVal}</TableCell>
+                              </TableRow>
+                              <TableRow sx={{ bgcolor: '#f8fafc' }}>
+                                <TableCell sx={{ fontWeight: 'bold', fontSize: '0.78rem', color: '#0f172a' }}>Subtotal</TableCell>
+                                <TableCell align="right" sx={{ fontSize: '0.8rem', fontWeight: 'bold' }}>{actualRentSub}</TableCell>
+                              </TableRow>
+                              {otherActualInc && (
+                                <TableRow>
+                                  <TableCell sx={{ fontWeight: 'bold', fontSize: '0.78rem', color: '#334155' }}>Other Real Property Rental Income</TableCell>
+                                  <TableCell align="right" sx={{ fontSize: '0.8rem' }}>{otherActualInc}</TableCell>
+                                </TableRow>
+                              )}
+                              <TableRow sx={{ bgcolor: '#cbd5e1' }}>
+                                <TableCell sx={{ fontWeight: 'bold', fontSize: '0.8rem', color: '#0f172a' }}>Total</TableCell>
+                                <TableCell align="right" sx={{ fontSize: '0.82rem', fontWeight: 'bold', color: '#0f172a' }}>{totalActualInc}</TableCell>
+                              </TableRow>
+                            </TableBody>
+                          </Table>
+                        </TableContainer>
+                      </Box>
+                    )}
+
+                    {marketRentVal && (
+                      <Box>
+                        <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 0.75, color: '#0f172a', fontSize: '0.82rem', borderBottom: '2px solid #334155', pb: 0.3, fontStyle: 'italic' }}>
+                          Opinion of Market Income (Monthly)
+                        </Typography>
+                        <TableContainer component={Paper} variant="outlined" sx={{ borderColor: '#cbd5e1' }}>
+                          <Table size="small">
+                            <TableBody>
+                              <TableRow>
+                                <TableCell sx={{ fontWeight: 'bold', fontSize: '0.78rem', color: '#334155', width: '55%' }}>Rent</TableCell>
+                                <TableCell align="right" sx={{ fontSize: '0.8rem', fontWeight: 500 }}>{marketRentVal}</TableCell>
+                              </TableRow>
+                              <TableRow sx={{ bgcolor: '#f8fafc' }}>
+                                <TableCell sx={{ fontWeight: 'bold', fontSize: '0.78rem', color: '#0f172a' }}>Subtotal</TableCell>
+                                <TableCell align="right" sx={{ fontSize: '0.8rem', fontWeight: 'bold' }}>{marketRentSub}</TableCell>
+                              </TableRow>
+                              {otherMarketInc && (
+                                <TableRow>
+                                  <TableCell sx={{ fontWeight: 'bold', fontSize: '0.78rem', color: '#334155' }}>Other Real Property Rental Income</TableCell>
+                                  <TableCell align="right" sx={{ fontSize: '0.8rem' }}>{otherMarketInc}</TableCell>
+                                </TableRow>
+                              )}
+                              <TableRow sx={{ bgcolor: '#cbd5e1' }}>
+                                <TableCell sx={{ fontWeight: 'bold', fontSize: '0.8rem', color: '#0f172a' }}>Total</TableCell>
+                                <TableCell align="right" sx={{ fontSize: '0.82rem', fontWeight: 'bold', color: '#0f172a' }}>{totalMarketInc}</TableCell>
+                              </TableRow>
+                            </TableBody>
+                          </Table>
+                        </TableContainer>
+                      </Box>
+                    )}
+                  </Box>
+                )}
+              </Box>
+            )}
 
             {compRentKeys.length > 0 && (
               <>
@@ -2527,38 +3076,112 @@ const Version1 = ({
                       </TableRow>
                     </TableHead>
                     <TableBody>
-                      {compRows.map(row => (
-                        <TableRow key={row.label} hover>
-                          <TableCell sx={{ fontWeight: 'bold', fontSize: '0.78rem', color: '#334155' }}>{row.label}</TableCell>
-                          <TableCell sx={{ fontSize: '0.78rem', py: 0.5 }}>
-                            {pickVal(subjRent, row.keys) || '—'}
-                          </TableCell>
-                          {compRentKeys.map(ck => {
-                            const cObj = compRentGrid[ck] || {};
-                            const fieldKey = row.keys.find(k => cObj[k] !== undefined) || row.keys[0];
-                            return (
-                              <TableCell key={`${ck}-${row.label}`} sx={{ fontSize: '0.78rem', py: 0.5 }}>
-                                <EditableField
-                                  fieldPath={['COMPARABLE_RENT_SCHEDULE', ck, fieldKey]}
-                                  value={pickVal(cObj, row.keys)}
-                                  onDataChange={handleDataChange}
-                                  editingField={editingField}
-                                  setEditingField={setEditingField}
-                                  isEditable={true}
-                                  allData={allData}
-                                  disableValidation={Boolean(row.disableValidation)}
-                                  customValidation={row.customValidation}
-                                />
+                      {compRows.map(row => {
+                        if (row.isPhotoRow) {
+                          const subjPhoto = getRentalGridPhoto('subject');
+                          return (
+                            <TableRow key="Photo">
+                              <TableCell sx={{ fontWeight: 'bold', fontSize: '0.78rem', color: '#334155' }}>Photo</TableCell>
+                              <TableCell sx={{ fontSize: '0.78rem', py: 0.75 }}>
+                                {subjPhoto ? (
+                                  <img
+                                    src={subjPhoto}
+                                    alt="Subject Front"
+                                    onClick={() => setRentalPreviewPhoto({ src: subjPhoto, title: 'Subject Front Photo' })}
+                                    style={{ width: 120, height: 85, objectFit: 'cover', borderRadius: 4, border: '1px solid #cbd5e1', cursor: 'pointer', display: 'block' }}
+                                  />
+                                ) : (
+                                  <Typography variant="caption" color="text.secondary">Image not present</Typography>
+                                )}
                               </TableCell>
-                            );
-                          })}
-                        </TableRow>
-                      ))}
+                              {compRentKeys.map((ck, idx) => {
+                                const cObj = compRentGrid[ck] || {};
+                                const compNum = (ck.match(/(\d+)/) || [])[1] || idx + 1;
+                                const compPhoto = getRentalGridPhoto('comp', ck, cObj);
+                                return (
+                                  <TableCell key={`${ck}-Photo`} sx={{ fontSize: '0.78rem', py: 0.75 }}>
+                                    {compPhoto ? (
+                                      <img
+                                        src={compPhoto}
+                                        alt={`Comparable #${compNum}`}
+                                        onClick={() => setRentalPreviewPhoto({ src: compPhoto, title: `Rental Comparable #${compNum}` })}
+                                        style={{ width: 120, height: 85, objectFit: 'cover', borderRadius: 4, border: '1px solid #cbd5e1', cursor: 'pointer', display: 'block' }}
+                                      />
+                                    ) : (
+                                      <Typography variant="caption" color="text.secondary">Image not present</Typography>
+                                    )}
+                                  </TableCell>
+                                );
+                              })}
+                            </TableRow>
+                          );
+                        }
+                        return (
+                          <TableRow key={row.label} hover>
+                            <TableCell sx={{ fontWeight: 'bold', fontSize: '0.78rem', color: '#334155' }}>{row.label}</TableCell>
+                            <TableCell sx={{ fontSize: '0.78rem', py: 0.5 }}>
+                              {pickVal(subjRent, row.keys) || '—'}
+                            </TableCell>
+                            {compRentKeys.map(ck => {
+                              const cObj = compRentGrid[ck] || {};
+                              const fieldKey = row.keys.find(k => cObj[k] !== undefined) || row.keys[0];
+                              return (
+                                <TableCell key={`${ck}-${row.label}`} sx={{ fontSize: '0.78rem', py: 0.5 }}>
+                                  <EditableField
+                                    fieldPath={['COMPARABLE_RENT_SCHEDULE', ck, fieldKey]}
+                                    value={pickVal(cObj, row.keys)}
+                                    onDataChange={handleDataChange}
+                                    editingField={editingField}
+                                    setEditingField={setEditingField}
+                                    isEditable={true}
+                                    allData={allData}
+                                    disableValidation={Boolean(row.disableValidation)}
+                                    customValidation={row.customValidation}
+                                  />
+                                </TableCell>
+                              );
+                            })}
+                          </TableRow>
+                        );
+                      })}
                     </TableBody>
                   </Table>
                 </TableContainer>
               </>
             )}
+
+            {String(subjRent['Rental Analysis Commentary'] || '').trim() !== '' && (
+              <Box sx={{ mt: 2, p: 1.5, bgcolor: '#f8fafc', borderRadius: 1, border: '1px solid #e2e8f0' }}>
+                <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 0.5, color: '#334155', fontSize: '0.8rem' }}>
+                  Rental Analysis Commentary
+                </Typography>
+                <EditableField
+                  fieldPath={['SUBJECT_RENT_SCHEDULE', 'Rental Analysis Commentary']}
+                  value={subjRent['Rental Analysis Commentary']}
+                  onDataChange={handleDataChange}
+                  editingField={editingField}
+                  setEditingField={setEditingField}
+                  isEditable={true}
+                  allData={allData}
+                  multiline={true}
+                  disableValidation={true}
+                />
+              </Box>
+            )}
+
+            <Dialog open={Boolean(rentalPreviewPhoto)} onClose={() => setRentalPreviewPhoto(null)} maxWidth="md" fullWidth>
+              <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', py: 1.5 }}>
+                <Typography variant="subtitle1" fontWeight="bold">{rentalPreviewPhoto?.title || 'Photo Preview'}</Typography>
+                <IconButton size="small" onClick={() => setRentalPreviewPhoto(null)}>
+                  <CloseIcon />
+                </IconButton>
+              </DialogTitle>
+              <DialogContent sx={{ display: 'flex', justifyContent: 'center', p: 2, bgcolor: '#f8fafc' }}>
+                {rentalPreviewPhoto?.src && (
+                  <img src={rentalPreviewPhoto.src} alt={rentalPreviewPhoto.title} style={{ maxWidth: '100%', maxHeight: '75vh', objectFit: 'contain', borderRadius: 4 }} />
+                )}
+              </DialogContent>
+            </Dialog>
           </Paper>
         );
       })()}

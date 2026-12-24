@@ -4584,29 +4584,35 @@ export const MapAndSketchExhibitsSection = ({
                   <Card variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
                     <Box sx={{ position: 'relative' }}>
                       {(() => {
-                        const fallbackMap = generateVectorMapPreview(mapItem.map_type || 'Location Map', mapItem.subject?.address || '', mapItem.comparables || []);
-                        const activeMapSrc = mapItem.image_preview || fallbackMap;
+                        const rawSrc = mapItem.image_preview || '';
+                        const hasRealImg = Boolean(rawSrc && !String(rawSrc).startsWith('data:image/svg+xml'));
+                        if (!hasRealImg) {
+                          return (
+                            <Box sx={{ height: 320, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', bgcolor: '#f8fafc', color: '#64748b', gap: 1 }}>
+                              <MapIcon sx={{ fontSize: 40, color: '#94a3b8' }} />
+                              <Typography variant="body2" sx={{ fontWeight: 600 }}>Image not present</Typography>
+                            </Box>
+                          );
+                        }
                         return (
-                          <CardMedia
-                            component="img"
-                            height="320"
-                            image={activeMapSrc}
-                            alt="Location Map Preview"
-                            onError={(e) => {
-                              e.currentTarget.onerror = null;
-                              e.currentTarget.src = fallbackMap;
-                            }}
-                            sx={{ objectFit: 'contain', bgcolor: '#0f172a', cursor: 'pointer' }}
-                            onClick={() => {
-                              setPreviewImage(activeMapSrc);
-                              setRotation(0);
-                            }}
-                          />
+                          <>
+                            <CardMedia
+                              component="img"
+                              height="320"
+                              image={rawSrc}
+                              alt="Location Map Preview"
+                              sx={{ objectFit: 'contain', bgcolor: '#0f172a', cursor: 'pointer' }}
+                              onClick={() => {
+                                setPreviewImage(rawSrc);
+                                setRotation(0);
+                              }}
+                            />
+                            <Box sx={{ position: 'absolute', top: 8, right: 8, bgcolor: 'rgba(0,0,0,0.6)', borderRadius: 1, px: 1, py: 0.5, color: '#fff', fontSize: '0.75rem' }}>
+                              Click to Zoom
+                            </Box>
+                          </>
                         );
                       })()}
-                      <Box sx={{ position: 'absolute', top: 8, right: 8, bgcolor: 'rgba(0,0,0,0.6)', borderRadius: 1, px: 1, py: 0.5, color: '#fff', fontSize: '0.75rem' }}>
-                        Click to Zoom
-                      </Box>
                     </Box>
                     <CardContent sx={{ py: 1.5 }}>
                       <Typography variant="body2" sx={{ fontWeight: 600, color: '#334155' }}>
@@ -4796,21 +4802,25 @@ export const MapAndSketchExhibitsSection = ({
                 <Grid size={{ xs: 12, md: 6 }}>
                   <Card variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
                     {(() => {
-                      const fallbackAer = generateVectorMapPreview(mapItem.map_type || 'Aerial Map', mapItem.subject?.address || '', []);
-                      const activeAerSrc = mapItem.image_preview || fallbackAer;
+                      const rawAer = mapItem.image_preview || '';
+                      const hasRealAer = Boolean(rawAer && !String(rawAer).startsWith('data:image/svg+xml'));
+                      if (!hasRealAer) {
+                        return (
+                          <Box sx={{ height: 300, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', bgcolor: '#f8fafc', color: '#64748b', gap: 1 }}>
+                            <MapIcon sx={{ fontSize: 40, color: '#94a3b8' }} />
+                            <Typography variant="body2" sx={{ fontWeight: 600 }}>Image not present</Typography>
+                          </Box>
+                        );
+                      }
                       return (
                         <CardMedia
                           component="img"
                           height="300"
-                          image={activeAerSrc}
+                          image={rawAer}
                           alt="Aerial Map Preview"
-                          onError={(e) => {
-                            e.currentTarget.onerror = null;
-                            e.currentTarget.src = fallbackAer;
-                          }}
                           sx={{ objectFit: 'contain', bgcolor: '#0f172a', cursor: 'pointer' }}
                           onClick={() => {
-                            setPreviewImage(activeAerSrc);
+                            setPreviewImage(rawAer);
                             setRotation(0);
                           }}
                         />
@@ -5817,6 +5827,366 @@ export const MapAndSketchExhibitsSection = ({
                             );
                           })()}
 
+                          {/* Form 1025 Multi-Unit Breakdown (Unit #1 .. Unit #4) */}
+                          {(() => {
+                            const impSec = data?.IMPROVEMENTS || allData?.IMPROVEMENTS || data?.Improvements || allData?.Improvements || {};
+                            const sgSubj = data?.SALES_GRID?.Subject || data?.SALES_GRID?.SUBJECT || allData?.SALES_GRID?.Subject || allData?.SALES_GRID?.SUBJECT || {};
+                            const rentSec = data?.SUBJECT_RENT_SCHEDULE || data?.['Single Family Rent Schedule'] || data?.SINGLE_FAMILY_RENT_SCHEDULE || data?.RENT_SCHEDULE_GRID?.Subject || data?.['Comparable Rental Data']?.Subject || allData?.SUBJECT_RENT_SCHEDULE || allData?.['Single Family Rent Schedule'] || {};
+
+                            const getUVal = (obj, keys) => {
+                              if (!obj || typeof obj !== 'object') return '';
+                              for (const k of keys) {
+                                const v = obj[k];
+                                if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();
+                              }
+                              return '';
+                            };
+
+                            const units = [];
+                            for (let u = 1; u <= 4; u++) {
+                              const impRooms = getUVal(impSec, [`Unit # ${u} Rooms`, `Unit #${u} Rooms`, `Unit ${u} Rooms`, `Unit ${u} Total Rooms`]) || getUVal(data, [`Unit # ${u} Rooms`, `Unit #${u} Rooms`]);
+                              const impBeds = getUVal(impSec, [`Unit # ${u} Bedroom(s)`, `Unit #${u} Bedroom(s)`, `Unit # ${u} Bedrooms`, `Unit ${u} Bedrooms`]) || getUVal(data, [`Unit # ${u} Bedroom(s)`, `Unit #${u} Bedroom(s)`]);
+                              const impBaths = getUVal(impSec, [`Unit # ${u} Bath(s)`, `Unit #${u} Bath(s)`, `Unit # ${u} Baths`, `Unit ${u} Baths`]) || getUVal(data, [`Unit # ${u} Bath(s)`, `Unit #${u} Bath(s)`]);
+                              const impGla = getUVal(impSec, [`Unit # ${u} GLA`, `Unit #${u} GLA`, `Unit ${u} GLA`]) || getUVal(data, [`Unit # ${u} GLA`, `Unit #${u} GLA`]);
+
+                              const sgRooms = getUVal(sgSubj, [`Unit Breakdown Tot Unit # ${u}`, `Unit Breakdown Tot Unit #${u}`, `Unit ${u} Total Rooms`]);
+                              const sgBeds = getUVal(sgSubj, [`Unit Breakdown Br Unit # ${u}`, `Unit Breakdown Br Unit #${u}`, `Unit ${u} Bedrooms`]);
+                              const sgBaths = getUVal(sgSubj, [`Unit Breakdown Ba Unit # ${u}`, `Unit Breakdown Ba Unit #${u}`, `Unit ${u} Baths`]);
+
+                              const rentRooms = getUVal(rentSec, [`Unit Breakdown Rm Count Tot Unit # ${u}`, `Unit Breakdown Tot Unit # ${u}`]) || getUVal(data, [`Unit Breakdown Rm Count Tot Unit # ${u}`]);
+                              const rentBeds = getUVal(rentSec, [`Unit Breakdown Rm Count Br Unit # ${u}`, `Unit Breakdown Br Unit # ${u}`]) || getUVal(data, [`Unit Breakdown Rm Count Br Unit # ${u}`]);
+                              const rentBaths = getUVal(rentSec, [`Unit Breakdown Rm Count Ba Unit # ${u}`, `Unit Breakdown Ba Unit # ${u}`]) || getUVal(data, [`Unit Breakdown Rm Count Ba Unit # ${u}`]);
+                              const rentGla = getUVal(rentSec, [`Unit Breakdown Size Unit # ${u}`]) || getUVal(data, [`Unit Breakdown Size Unit # ${u}`]);
+                              const rentAmt = getUVal(rentSec, [`Unit Breakdown Monthly Rent Unit # ${u}`]) || getUVal(data, [`Unit Breakdown Monthly Rent Unit # ${u}`]);
+
+                              const hasAny = impRooms || impBeds || impBaths || impGla || sgRooms || sgBeds || sgBaths || rentRooms || rentBeds || rentBaths || rentGla || rentAmt;
+                              if (!hasAny) continue;
+
+                              // Match any sketch level labeled with "Unit #u" or "Unit u"
+                              const unitTagRegex = new RegExp(`\\bunit\\s*#?\\s*${u}\\b`, 'i');
+                              const matchedLevels = Object.entries(roomLevels || {})
+                                .filter(([, items]) => Array.isArray(items) && items.some(it => unitTagRegex.test(String(it?.label || ''))))
+                                .map(([lvl]) => lvl);
+
+                              // Compute Building Sketch metrics for this unit from matchedLevels & effectiveAreaList
+                              const computeUnitSketchMetrics = (lvls) => {
+                                const unitSketchItems = lvls.flatMap(lvl => Array.isArray(roomLevels?.[lvl]) ? roomLevels[lvl] : []);
+                                const sBeds = unitSketchItems.filter(it => it?.category === 'bedrooms').length;
+                                const sBathItems = unitSketchItems.filter(it => it?.category === 'bathrooms');
+                                const sFullBaths = sBathItems.filter(it => it?.standard_name !== 'Half Bath' && !/half|1\/2|0\.5/i.test(it?.label || '')).length;
+                                const sHalfBaths = sBathItems.filter(it => it?.standard_name === 'Half Bath' || /half|1\/2|0\.5/i.test(it?.label || '')).length;
+                                const sBaths = sHalfBaths > 0 ? `${sFullBaths}.${sHalfBaths}` : (sFullBaths > 0 ? `${sFullBaths}` : '');
+
+                                const nonTotalAreas = (effectiveAreaList || []).filter(ar => !ar?.isTotalGLA && !/^total\b/i.test((ar?.name || '').trim()));
+                                let sketchAreaSum = 0;
+                                let hasSketchArea = false;
+                                lvls.forEach((lvl) => {
+                                  const lvlLower = String(lvl || '').trim().toLowerCase();
+                                  const matchedAreaObj =
+                                    nonTotalAreas.find(ar => (ar?.name || '').trim().toLowerCase() === lvlLower) ||
+                                    nonTotalAreas.find(ar => normalizeLevelKey(ar?.name) === normalizeLevelKey(lvl));
+                                  const areaVal = matchedAreaObj ? (parseNumericValue(matchedAreaObj.sqft) ?? parseNumericValue(matchedAreaObj.area)) : null;
+                                  if (areaVal !== null && !isNaN(areaVal)) {
+                                    sketchAreaSum += areaVal;
+                                    hasSketchArea = true;
+                                  }
+                                });
+                                return {
+                                  sketchBeds: sBeds > 0 ? String(sBeds) : '',
+                                  sketchBaths: sBaths,
+                                  sketchGla: hasSketchArea ? String(Math.round(sketchAreaSum)) : ''
+                                };
+                              };
+                              const { sketchBeds, sketchBaths, sketchGla } = computeUnitSketchMetrics(matchedLevels);
+
+                              // Match extracted subject photos labeled for this unit (e.g., "Unit #1", "Unit 1", "U1")
+                              const allUnitSourcePhotos =
+                                allData?.EXTRACTED_PHOTOS || data?.EXTRACTED_PHOTOS ||
+                                allData?.extracted_photos || data?.extracted_photos ||
+                                allData?.clean_data?.EXTRACTED_PHOTOS || data?.clean_data?.EXTRACTED_PHOTOS || [];
+                              const unitPhotoRegex = new RegExp(`(?:\\bunit\\s*#?\\s*${u}\\b|\\bU${u}\\b)`, 'i');
+                              const unitPhotos = Array.isArray(allUnitSourcePhotos)
+                                ? allUnitSourcePhotos.filter((p) => {
+                                    if (!p || typeof p !== 'object') return false;
+                                    const cat = String(p.category || '').toLowerCase();
+                                    if (cat.includes('comparable') || cat.includes('rental') || cat.includes('map') || cat.includes('sketch')) {
+                                      return false;
+                                    }
+                                    const txt = [p.caption, p.label, p.room_type, p.title].filter(Boolean).join(' ');
+                                    return unitPhotoRegex.test(txt);
+                                  })
+                                : [];
+
+                              const checkMatch = (a, b) => !a || !b || parseFloat(String(a).replace(/,/g, '')) === parseFloat(String(b).replace(/,/g, ''));
+                              const isConsistent =
+                                checkMatch(impRooms, sgRooms) &&
+                                checkMatch(impRooms, rentRooms) &&
+                                checkMatch(impBeds, sgBeds) &&
+                                checkMatch(impBeds, rentBeds) &&
+                                checkMatch(impBaths, sgBaths) &&
+                                checkMatch(impBaths, rentBaths) &&
+                                checkMatch(impGla, rentGla);
+
+                              units.push({
+                                u,
+                                impRooms, impBeds, impBaths, impGla,
+                                sgRooms, sgBeds, sgBaths,
+                                rentRooms, rentBeds, rentBaths, rentGla, rentAmt,
+                                matchedLevels,
+                                sketchBeds,
+                                sketchBaths,
+                                sketchGla,
+                                unitPhotos,
+                                isConsistent,
+                                _recomputeSketch: computeUnitSketchMetrics
+                              });
+                            }
+
+                            if (units.length === 0) return null;
+
+                            // Assign unclaimed above-grade sketch levels (e.g. Level 2 in a 2nd+3rd Floor Duplex unit)
+                            const claimedLevels = new Set(units.flatMap(un => un.matchedLevels));
+                            const unclaimedAboveGradeLevels = Object.keys(roomLevels || {}).filter(lvl => {
+                              if (claimedLevels.has(lvl)) return false;
+                              return !/(basement|lower\s*level|below\s*grade|garage|exterior|outdoor|porch|deck|patio|attic)/i.test(lvl);
+                            });
+                            if (unclaimedAboveGradeLevels.length > 0) {
+                              const nonTotalAreas = (effectiveAreaList || []).filter(ar => !ar?.isTotalGLA && !/^total\b/i.test((ar?.name || '').trim()));
+                              const getLvlArea = (lvl) => {
+                                const lvlLower = String(lvl || '').trim().toLowerCase();
+                                const m =
+                                  nonTotalAreas.find(ar => (ar?.name || '').trim().toLowerCase() === lvlLower) ||
+                                  nonTotalAreas.find(ar => normalizeLevelKey(ar?.name) === normalizeLevelKey(lvl));
+                                return m ? (parseNumericValue(m.sqft) ?? parseNumericValue(m.area) ?? 0) : 0;
+                              };
+                              units.forEach(un => {
+                                const targetGla = parseNumericValue(un.impGla) ?? parseNumericValue(un.rentGla) ?? 0;
+                                let curSketchGla = parseNumericValue(un.sketchGla) ?? 0;
+                                if (targetGla > curSketchGla + 10) {
+                                  const toAdd = [];
+                                  for (let i = 0; i < unclaimedAboveGradeLevels.length; i++) {
+                                    const cand = unclaimedAboveGradeLevels[i];
+                                    const candArea = getLvlArea(cand);
+                                    if (candArea > 0 && curSketchGla + candArea <= targetGla + 25) {
+                                      toAdd.push(cand);
+                                      curSketchGla += candArea;
+                                    }
+                                  }
+                                  if (toAdd.length > 0) {
+                                    un.matchedLevels = [...un.matchedLevels, ...toAdd];
+                                    toAdd.forEach(c => {
+                                      const idx = unclaimedAboveGradeLevels.indexOf(c);
+                                      if (idx !== -1) unclaimedAboveGradeLevels.splice(idx, 1);
+                                    });
+                                    const updated = un._recomputeSketch(un.matchedLevels);
+                                    un.sketchBeds = updated.sketchBeds;
+                                    un.sketchBaths = updated.sketchBaths;
+                                    un.sketchGla = updated.sketchGla;
+                                  }
+                                }
+                              });
+                            }
+
+                            const sumMetric = (key) => units.reduce((acc, it) => {
+                              const n = parseFloat(String(it[key] || '').replace(/,/g, ''));
+                              return acc + (isNaN(n) ? 0 : n);
+                            }, 0);
+
+                            const totalImpRooms = sumMetric('impRooms');
+                            const totalImpBeds = sumMetric('impBeds');
+                            const totalImpBaths = sumMetric('impBaths');
+                            const totalImpGla = sumMetric('impGla');
+                            const totalSketchBeds = sumMetric('sketchBeds');
+                            const totalSketchBaths = sumMetric('sketchBaths');
+                            const totalSketchGla = sumMetric('sketchGla');
+
+                            const fmtUnitSummary = (r, br, ba, gla, rent) => {
+                              const parts = [];
+                              if (r) parts.push(`${r} Rooms`);
+                              if (br) parts.push(`${br} Bed`);
+                              if (ba) parts.push(`${ba} Bath`);
+                              if (gla) parts.push(`${Number(String(gla).replace(/,/g, '')).toLocaleString()} Sq Ft`);
+                              if (rent) parts.push(`$${String(rent).replace(/^\$/, '')}/mo`);
+                              return parts.length > 0 ? parts.join(' · ') : '—';
+                            };
+
+                            return (
+                              <Paper
+                                variant="outlined"
+                                sx={{
+                                  p: 2,
+                                  mb: 2.5,
+                                  borderRadius: 2,
+                                  bgcolor: '#ffffff',
+                                  borderColor: '#e2e8f0',
+                                  boxShadow: '0 1px 3px rgba(0,0,0,0.04)'
+                                }}
+                              >
+                                <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.25 }} flexWrap="wrap" gap={1}>
+                                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                    <LayersIcon fontSize="small" sx={{ color: '#0284c7' }} />
+                                    <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#0f172a' }}>
+                                      Form 1025 Unit-by-Unit Breakdown ({units.length} Unit{units.length > 1 ? 's' : ''})
+                                    </Typography>
+                                  </Box>
+                                  <Chip
+                                    label={units.every(x => x.isConsistent) ? 'All Units Consistent' : 'Unit Mismatch Detected'}
+                                    size="small"
+                                    sx={{
+                                      fontWeight: 700,
+                                      fontSize: '0.72rem',
+                                      bgcolor: units.every(x => x.isConsistent) ? '#dcfce7' : '#fef3c7',
+                                      color: units.every(x => x.isConsistent) ? '#15803d' : '#b45309',
+                                      border: units.every(x => x.isConsistent) ? '1px solid #bbf7d0' : '1px solid #fde68a'
+                                    }}
+                                  />
+                                </Stack>
+
+                                <TableContainer>
+                                  <Table size="small">
+                                    <TableHead sx={{ bgcolor: '#f8fafc' }}>
+                                      <TableRow>
+                                        <TableCell sx={{ fontWeight: 700, width: '12%' }}>Unit</TableCell>
+                                        <TableCell sx={{ fontWeight: 700, width: '20%' }}>Improvements Section</TableCell>
+                                        <TableCell sx={{ fontWeight: 700, width: '16%' }}>Sales Grid (Subject)</TableCell>
+                                        <TableCell sx={{ fontWeight: 700, width: '16%' }}>Rent Schedule</TableCell>
+                                        <TableCell sx={{ fontWeight: 700, width: '16%', color: '#0284c7' }}>Building Sketch</TableCell>
+                                        <TableCell sx={{ fontWeight: 700, width: '12%' }}>Photo Addendum (Labels)</TableCell>
+                                        <TableCell sx={{ fontWeight: 700, width: '8%' }}>Status</TableCell>
+                                      </TableRow>
+                                    </TableHead>
+                                    <TableBody>
+                                      {units.map((un) => (
+                                        <TableRow key={un.u} hover>
+                                          <TableCell sx={{ verticalAlign: 'middle' }}>
+                                            <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a' }}>
+                                              Unit #{un.u}
+                                            </Typography>
+                                            {un.matchedLevels.length > 0 && (
+                                              <Typography variant="caption" sx={{ color: '#0284c7', fontWeight: 600, display: 'block' }}>
+                                                Sketch: {un.matchedLevels.join(', ')}
+                                              </Typography>
+                                            )}
+                                          </TableCell>
+                                          <TableCell sx={{ verticalAlign: 'middle' }}>
+                                            <Typography variant="body2" sx={{ fontWeight: 600, color: '#1e293b' }}>
+                                              {fmtUnitSummary(un.impRooms, un.impBeds, un.impBaths, un.impGla, '')}
+                                            </Typography>
+                                          </TableCell>
+                                          <TableCell sx={{ verticalAlign: 'middle' }}>
+                                            <Typography variant="body2" sx={{ fontWeight: 600, color: '#334155' }}>
+                                              {fmtUnitSummary(un.sgRooms, un.sgBeds, un.sgBaths, '', '')}
+                                            </Typography>
+                                          </TableCell>
+                                          <TableCell sx={{ verticalAlign: 'middle' }}>
+                                            <Typography variant="body2" sx={{ fontWeight: 600, color: '#334155' }}>
+                                              {fmtUnitSummary(un.rentRooms, un.rentBeds, un.rentBaths, un.rentGla, un.rentAmt)}
+                                            </Typography>
+                                          </TableCell>
+                                          <TableCell sx={{ verticalAlign: 'middle' }}>
+                                            <Typography variant="body2" sx={{ fontWeight: 600, color: '#0369a1' }}>
+                                              {fmtUnitSummary('', un.sketchBeds, un.sketchBaths, un.sketchGla, '')}
+                                            </Typography>
+                                            {un.matchedLevels.length > 0 && (
+                                              <Typography variant="caption" sx={{ color: '#64748b', display: 'block' }}>
+                                                {un.matchedLevels.join(', ')}
+                                              </Typography>
+                                            )}
+                                          </TableCell>
+                                          <TableCell sx={{ verticalAlign: 'middle' }}>
+                                            {un.unitPhotos.length > 0 ? (
+                                              <Tooltip title={`Click to view ${un.unitPhotos.length} photo(s) for Unit #${un.u}`} arrow>
+                                                <Box
+                                                  role="button"
+                                                  tabIndex={0}
+                                                  onClick={() => setSelectedRoomPhotosModal({
+                                                    title: `Unit #${un.u} — Photo Addendum`,
+                                                    subtitle: `${un.unitPhotos.length} Photo${un.unitPhotos.length === 1 ? '' : 's'}`,
+                                                    photos: un.unitPhotos
+                                                  })}
+                                                  onKeyDown={(e) => {
+                                                    if (e.key === 'Enter' || e.key === ' ') {
+                                                      e.preventDefault();
+                                                      setSelectedRoomPhotosModal({
+                                                        title: `Unit #${un.u} — Photo Addendum`,
+                                                        subtitle: `${un.unitPhotos.length} Photo${un.unitPhotos.length === 1 ? '' : 's'}`,
+                                                        photos: un.unitPhotos
+                                                      });
+                                                    }
+                                                  }}
+                                                  sx={{
+                                                    display: 'inline-flex',
+                                                    alignItems: 'center',
+                                                    gap: 0.6,
+                                                    cursor: 'pointer',
+                                                    px: 1,
+                                                    py: 0.4,
+                                                    ml: -1,
+                                                    borderRadius: 1.5,
+                                                    transition: 'all 0.15s ease',
+                                                    '&:hover': {
+                                                      bgcolor: '#eef2ff',
+                                                      boxShadow: 'inset 0 0 0 1px #c7d2fe'
+                                                    }
+                                                  }}
+                                                >
+                                                  <Typography variant="body2" sx={{ fontWeight: 700, color: '#4338ca', textDecoration: 'underline', textDecorationStyle: 'dotted', textUnderlineOffset: '3px' }}>
+                                                    {un.unitPhotos.length} Photo{un.unitPhotos.length === 1 ? '' : 's'}
+                                                  </Typography>
+                                                  <PhotoLibraryIcon sx={{ fontSize: 14, color: '#6366f1' }} />
+                                                </Box>
+                                              </Tooltip>
+                                            ) : (
+                                              <Typography variant="body2" sx={{ color: '#94a3b8' }}>—</Typography>
+                                            )}
+                                          </TableCell>
+                                          <TableCell sx={{ verticalAlign: 'middle' }}>
+                                            <Chip
+                                              label={un.isConsistent ? 'Match' : 'Check'}
+                                              size="small"
+                                              sx={{
+                                                fontWeight: 700,
+                                                fontSize: '0.7rem',
+                                                bgcolor: un.isConsistent ? '#dcfce7' : '#fee2e2',
+                                                color: un.isConsistent ? '#15803d' : '#b91c1c',
+                                                border: un.isConsistent ? '1px solid #bbf7d0' : '1px solid #fecaca'
+                                              }}
+                                            />
+                                          </TableCell>
+                                        </TableRow>
+                                      ))}
+                                      {units.length > 1 && (totalImpRooms > 0 || totalImpGla > 0) && (
+                                        <TableRow sx={{ bgcolor: '#f8fafc' }}>
+                                          <TableCell sx={{ fontWeight: 700, color: '#0f172a' }}>Total ({units.length} Units)</TableCell>
+                                          <TableCell sx={{ fontWeight: 700, color: '#0f172a' }}>
+                                            {fmtUnitSummary(
+                                              totalImpRooms || '',
+                                              totalImpBeds || '',
+                                              totalImpBaths || '',
+                                              totalImpGla || '',
+                                              ''
+                                            )}
+                                          </TableCell>
+                                          <TableCell colSpan={2} />
+                                          <TableCell sx={{ fontWeight: 700, color: '#0369a1' }}>
+                                            {fmtUnitSummary(
+                                              '',
+                                              totalSketchBeds || '',
+                                              totalSketchBaths || '',
+                                              totalSketchGla || '',
+                                              ''
+                                            )}
+                                          </TableCell>
+                                          <TableCell colSpan={2} />
+                                        </TableRow>
+                                      )}
+                                    </TableBody>
+                                  </Table>
+                                </TableContainer>
+                              </Paper>
+                            );
+                          })()}
+
                           {/* Detected Room & Feature Labels AND GLA Section */}
                           <Box sx={{ mt: 2.5, pt: 2, borderTop: '1px solid #e2e8f0' }}>
                             {/* SECTION A: DETECTED ROOM & FEATURE LABELS */}
@@ -6039,29 +6409,35 @@ export const MapAndSketchExhibitsSection = ({
                     <Card variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
                       <Box sx={{ position: 'relative' }}>
                         {(() => {
-                          const fallbackSketch = generateVectorSketchPreview(sketchItem.sketch_type || 'Building Sketch', sketchItem.gla, sketchItem.areas, sketchItem.room_summary);
-                          const activeSketchSrc = sketchItem.image_preview || fallbackSketch;
+                          const rawSk = sketchItem.image_preview || '';
+                          const hasRealSk = Boolean(rawSk && !String(rawSk).startsWith('data:image/svg+xml'));
+                          if (!hasRealSk) {
+                            return (
+                              <Box sx={{ height: 420, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', bgcolor: '#f8fafc', color: '#64748b', gap: 1 }}>
+                                <ArchitectureIcon sx={{ fontSize: 40, color: '#94a3b8' }} />
+                                <Typography variant="body2" sx={{ fontWeight: 600 }}>Image not present</Typography>
+                              </Box>
+                            );
+                          }
                           return (
-                            <CardMedia
-                              component="img"
-                              height="420"
-                              image={activeSketchSrc}
-                              alt="Building Sketch Canvas"
-                              onError={(e) => {
-                                e.currentTarget.onerror = null;
-                                e.currentTarget.src = fallbackSketch;
-                              }}
-                              sx={{ objectFit: 'contain', bgcolor: '#ffffff', cursor: 'pointer' }}
-                              onClick={() => {
-                                setPreviewImage(activeSketchSrc);
-                                setRotation(0);
-                              }}
-                            />
+                            <>
+                              <CardMedia
+                                component="img"
+                                height="420"
+                                image={rawSk}
+                                alt="Building Sketch Canvas"
+                                sx={{ objectFit: 'contain', bgcolor: '#ffffff', cursor: 'pointer' }}
+                                onClick={() => {
+                                  setPreviewImage(rawSk);
+                                  setRotation(0);
+                                }}
+                              />
+                              <Box sx={{ position: 'absolute', top: 8, right: 8, bgcolor: 'rgba(0,0,0,0.6)', borderRadius: 1, px: 1, py: 0.5, color: '#fff', fontSize: '0.75rem' }}>
+                                Click to Enlarge
+                              </Box>
+                            </>
                           );
                         })()}
-                        <Box sx={{ position: 'absolute', top: 8, right: 8, bgcolor: 'rgba(0,0,0,0.6)', borderRadius: 1, px: 1, py: 0.5, color: '#fff', fontSize: '0.75rem' }}>
-                          Click to Enlarge
-                        </Box>
                       </Box>
                       <CardContent sx={{ py: 1.5 }}>
                         <Typography variant="body2" sx={{ fontWeight: 600, color: '#334155' }}>
@@ -6514,21 +6890,25 @@ export const MapAndSketchExhibitsSection = ({
                     <Card variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
                       <Box sx={{ position: 'relative' }}>
                         {(() => {
-                          const fallbackRent = generateVectorMapPreview(mapItem.map_type || 'Rentals Map', mapItem.subject?.address || '', mapItem.rentals || []);
-                          const activeRentSrc = mapItem.image_preview || fallbackRent;
+                          const rawRent = mapItem.image_preview || '';
+                          const hasRealRent = Boolean(rawRent && !String(rawRent).startsWith('data:image/svg+xml'));
+                          if (!hasRealRent) {
+                            return (
+                              <Box sx={{ height: 320, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', bgcolor: '#f8fafc', color: '#64748b', gap: 1 }}>
+                                <MapIcon sx={{ fontSize: 40, color: '#94a3b8' }} />
+                                <Typography variant="body2" sx={{ fontWeight: 600 }}>Image not present</Typography>
+                              </Box>
+                            );
+                          }
                           return (
                             <CardMedia
                               component="img"
                               height="320"
-                              image={activeRentSrc}
+                              image={rawRent}
                               alt="Rentals Map Preview"
-                              onError={(e) => {
-                                e.currentTarget.onerror = null;
-                                e.currentTarget.src = fallbackRent;
-                              }}
                               sx={{ objectFit: 'contain', bgcolor: '#0f172a', cursor: 'pointer' }}
                               onClick={() => {
-                                setPreviewImage(activeRentSrc);
+                                setPreviewImage(rawRent);
                                 setRotation(0);
                               }}
                             />
