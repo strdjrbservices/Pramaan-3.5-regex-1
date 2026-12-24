@@ -7105,7 +7105,8 @@ function Subject({ defaultFormType }) {
     );
     if (anyProcessRunning) return;
 
-    const delayMs = autoSaveCountRef.current === 0 ? 3000 : 5000;
+    // 1st auto-save: 3 minutes after completion; 2nd auto-save: 5 minutes (updates same record)
+    const delayMs = autoSaveCountRef.current === 0 ? 3 * 60 * 1000 : 5 * 60 * 1000;
     const timer = setTimeout(() => {
       handleSaveToDB(true);
     }, delayMs);
