@@ -4037,30 +4037,73 @@ def build_map_exhibits_analysis_from_uad36(
         "status": "Verified Subject Property"
     }
 
-    comp_pins: List[Dict[str, Any]] = []
-    for sc in sales_comps:
-        c_num = sc["comp_num"]
-        matched_p = next((p for p in comp_photos if p["comp_num"] == c_num and p.get("item_type") != "Rental"), None)
-        pin = {
-            "item_type": "Comparable",
-            "label": f"Comparable #{c_num}",
-            "street": sc["street"],
-            "city": sc["city"],
-            "state": sc["state"],
-            "zipcode": sc["zipcode"],
-            "address": sc["address"],
-            "proximity": sc["proximity"],
-            "price": sc["sale_price"],
-            "map_type": "Location Map",
-            "page_number": loc_page,
-            "source_file": file_name,
-            "grid_data": sc["grid_data"],
-            "photo_data": matched_p,
-            "status": "Verified from UAD 3.6 Sales Grid"
-        }
-        comp_pins.append(pin)
-
     loc_b64 = loc_photo.get("base64_preview") or loc_photo.get("image_base64") if loc_photo else ""
+    comp_pins: List[Dict[str, Any]] = []
+    ocr_map_used = False
+    if process_location and loc_b64 and isinstance(loc_b64, str) and "svg+xml" not in loc_b64.lower():
+        try:
+            import cv2 as _cv2
+            import numpy as _np
+            b64_payload = loc_b64.split(",", 1)[1] if "," in loc_b64 else loc_b64
+            img_bytes = base64.b64decode(b64_payload)
+            arr = _np.frombuffer(img_bytes, dtype=_np.uint8)
+            img_bgr = _cv2.imdecode(arr, _cv2.IMREAD_COLOR)
+            if img_bgr is not None:
+                from map_extractor_cli import MapExtractor
+                class _MemPix:
+                    def __init__(self, im):
+                        self.height, self.width, self.n = im.shape
+                        self.samples = _cv2.cvtColor(im, _cv2.COLOR_BGR2RGB).tobytes()
+                class _MemPage:
+                    def __init__(self, im): self.im = im
+                    def get_pixmap(self, dpi=150): return _MemPix(self.im)
+                    def get_text(self, mode='text'): return [] if mode == 'blocks' else ''
+                _mext = MapExtractor()
+                detected_pins = _mext.process_map_page(_MemPage(img_bgr), loc_page, "Location Map", file_name)
+                valid_detected = [
+                    p for p in detected_pins
+                    if p.get("item_type") == "Subject"
+                    or re.search(r'\d+', p.get("label", ""))
+                    or p.get("distance")
+                    or p.get("price")
+                ]
+                if valid_detected:
+                    ocr_map_used = True
+                    det_sub = next((p for p in valid_detected if p.get("item_type") == "Subject"), None)
+                    if det_sub:
+                        sub_pin = det_sub
+                    for p in valid_detected:
+                        if p.get("item_type") == "Subject":
+                            continue
+                        if p.get("item_type") == "Rental":
+                            continue
+                        comp_pins.append(p)
+        except Exception as _map_err:
+            print(f"[uad36_extractor] Location Map OCR notice: {_map_err}")
+
+    if not ocr_map_used:
+        for sc in sales_comps:
+            c_num = sc["comp_num"]
+            matched_p = next((p for p in comp_photos if p["comp_num"] == c_num and p.get("item_type") != "Rental"), None)
+            pin = {
+                "item_type": "Comparable",
+                "label": f"Comparable #{c_num}",
+                "street": sc["street"],
+                "city": sc["city"],
+                "state": sc["state"],
+                "zipcode": sc["zipcode"],
+                "address": sc["address"],
+                "proximity": sc["proximity"],
+                "price": sc["sale_price"],
+                "map_type": "Location Map",
+                "page_number": loc_page,
+                "source_file": file_name,
+                "grid_data": sc["grid_data"],
+                "photo_data": matched_p,
+                "status": "Verified from UAD 3.6 Sales Grid"
+            }
+            comp_pins.append(pin)
+
     if not loc_b64:
         loc_b64 = _generate_map_svg_preview(
             title="Location Map & Comparables",
@@ -4280,6 +4323,45 @@ def build_map_exhibits_analysis_from_uad36(
 
         sketch_page = sketch_photo.get("page", 1) if sketch_photo else 1
         sketch_b64 = sketch_photo.get("base64_preview") or sketch_photo.get("image_base64") if sketch_photo else ""
+        if sketch_b64 and isinstance(sketch_b64, str) and "svg+xml" not in sketch_b64.lower():
+            try:
+                import cv2 as _cv2
+                import numpy as _np
+                b64_payload = sketch_b64.split(",", 1)[1] if "," in sketch_b64 else sketch_b64
+                sk_bytes = base64.b64decode(b64_payload)
+                sk_arr = _np.frombuffer(sk_bytes, dtype=_np.uint8)
+                sk_img = _cv2.imdecode(sk_arr, _cv2.IMREAD_COLOR)
+                if sk_img is not None:
+                    from map_extractor_cli import MapExtractor
+                    _sk_ext = MapExtractor()
+                    sk_ocr = _sk_ext.run_ocr(sk_img)
+                    sk_tokens = [t.strip() for t, _ in sk_ocr if t and t.strip()]
+                    for idx_t, tok in enumerate(sk_tokens):
+                        if re.search(r'\b(?:garage|carport)\b', tok, re.I):
+                            lbl_name = "Carport" if re.search(r'\bcarport\b', tok, re.I) else "Garage"
+                            rooms_by_cat.setdefault("garage_parking", [])
+                            if lbl_name not in rooms_by_cat["garage_parking"]:
+                                rooms_by_cat["garage_parking"].append(lbl_name)
+                            if lbl_name not in all_room_labels:
+                                all_room_labels.append(lbl_name)
+                            sf_val = 0
+                            m_inline = re.search(r'(\d+(?:\.\d+)?)\s*(?:sq\s*ft|sqft|sf)\b', tok, re.I)
+                            if m_inline:
+                                sf_val = int(round(float(m_inline.group(1))))
+                            elif idx_t + 1 < len(sk_tokens):
+                                m_next = re.search(r'^(\d+(?:\.\d+)?)\s*(?:sq\s*ft|sqft|sf)\b', sk_tokens[idx_t + 1], re.I)
+                                if m_next:
+                                    sf_val = int(round(float(m_next.group(1))))
+                            if not any(re.search(r'\b(?:garage|carport)\b', str(a.get("name", "")), re.I) for a in areas):
+                                areas.append({
+                                    "label": f"{lbl_name} ({sf_val} sqft)" if sf_val > 0 else lbl_name,
+                                    "name": lbl_name,
+                                    "sqft": sf_val,
+                                    "is_non_living": True,
+                                })
+            except Exception as _sk_err:
+                print(f"[uad36_extractor] Sketch OCR notice: {_sk_err}")
+
         if not sketch_b64:
             sketch_b64 = _generate_sketch_svg_preview(
                 title="Building Sketch & Floor Plan",

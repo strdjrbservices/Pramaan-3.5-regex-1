@@ -2493,11 +2493,36 @@ const renderMapPinCell = (compInfo, displayStreet, gridComp) => {
       <Typography variant="caption" sx={{ color: '#64748b', display: 'block' }}>
         {compInfo.city ? `${compInfo.city}, ${compInfo.state} ${compInfo.zipcode}` : (gridComp?.city ? `${gridComp.city}, ${gridComp.state} ${gridComp.zipcode}` : '—')}
       </Typography>
+      {(() => {
+        const mapPinNum = extractCompNumberFromLabel(compInfo?.label);
+        const gridNum = gridComp?.gridCompNum;
+        if (!compInfo?.isSynthesized && mapPinNum && gridNum && mapPinNum !== gridNum) {
+          return (
+            <Typography variant="caption" sx={{ color: '#b91c1c', fontWeight: 700, display: 'block', mt: 0.25 }}>
+              Map Pin labeled #{mapPinNum} (Grid is #{gridNum})
+            </Typography>
+          );
+        }
+        return null;
+      })()}
     </TableCell>
   );
 };
 
 const renderCompMatchChip = (compInfo, safeGridComp, mapMatchesGrid, photoMatchesGrid, mapMatchesPhoto) => {
+  const mapPinNum = extractCompNumberFromLabel(compInfo?.label);
+  const gridNum = safeGridComp?.gridCompNum;
+  if (!compInfo?.isSynthesized && mapPinNum && gridNum && mapPinNum !== gridNum && mapMatchesGrid) {
+    return (
+      <Tooltip title={`Address matches Grid Comp #${gridNum}, but the map pin is labeled Comparable #${mapPinNum}. Please correct the map pin label/address.`} arrow>
+        <Chip
+          label={`Map #${mapPinNum} ≠ Grid #${gridNum}`}
+          size="small"
+          sx={{ bgcolor: '#fee2e2', color: '#b91c1c', fontWeight: 700, border: '1px solid #fecaca', fontSize: '0.72rem' }}
+        />
+      </Tooltip>
+    );
+  }
   if (compInfo?.isSynthesized && safeGridComp.address !== '—') {
     if (photoMatchesGrid) {
       return (
@@ -4153,7 +4178,7 @@ export const MapAndSketchExhibitsSection = ({
                                     </Typography>
                                     {safeGridComp.gridCompLabel !== '—' && (
                                       <Typography variant="caption" sx={{ color: isRental ? '#166534' : '#047857', fontWeight: 600 }}>
-                                        {isRental ? `Rental Schedule ${safeGridComp.gridCompLabel}` : `Sales Grid ${safeGridComp.gridCompLabel}`} {safeGridComp.sale_price && safeGridComp.sale_price !== '—' ? `• $${safeGridComp.sale_price}` : ''}
+                                        {isRental ? `Rental Schedule ${safeGridComp.gridCompLabel}` : `Sales Grid ${safeGridComp.gridCompLabel}`} {safeGridComp.sale_price && safeGridComp.sale_price !== '—' ? `• ${String(safeGridComp.sale_price).trim().startsWith('$') ? safeGridComp.sale_price : `$${safeGridComp.sale_price}`}` : ''}
                                       </Typography>
                                     )}
                                   </TableCell>
@@ -4195,7 +4220,7 @@ export const MapAndSketchExhibitsSection = ({
                                             {photoComp.address || photoComp.title}
                                           </Typography>
                                           <Typography variant="caption" sx={{ color: '#4338ca', fontWeight: 600, display: 'block' }}>
-                                            Page {photoComp.page} {photoComp.sale_price ? `• $${photoComp.sale_price}` : ''} {photoComp.gla ? `• ${photoComp.gla} sf` : ''} {photoComp.bedrooms ? `• ${photoComp.bedrooms}B/${photoComp.bathrooms || '1'}Ba` : ''}
+                                            Page {photoComp.page} {photoComp.sale_price ? `• ${String(photoComp.sale_price).trim().startsWith('$') ? photoComp.sale_price : `$${photoComp.sale_price}`}` : ''} {photoComp.gla ? `• ${photoComp.gla} sf` : ''} {photoComp.bedrooms ? `• ${photoComp.bedrooms}B/${photoComp.bathrooms || '1'}Ba` : ''}
                                           </Typography>
                                           {photoComp.proximity && (
                                             <Typography variant="caption" sx={{ color: '#64748b', display: 'block' }}>
