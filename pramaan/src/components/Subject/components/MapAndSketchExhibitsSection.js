@@ -1007,12 +1007,50 @@ const getImprovementsRoomCounts = (data, allData, isV1 = false) => {
   const rawPartialBasement = getVal(['Partial Basement']);
   const rawFoundation = getVal(['Foundation Type', 'Foundation']);
 
-  const rawCarStorage = getVal(['Car Storage']);
-  const rawDrivewayCars = getVal(['Driveway # of Cars', 'Driveway Cars']);
-  const rawDrivewaySurface = getVal(['Driveway Surface']);
-  const rawGarageCars = getVal(['Garage # of Cars', 'Garage Cars']);
-  const rawCarportCars = getVal(['Carport # of Cars', 'Carport Cars']);
-  const rawGarageAttDet = getVal(['Att./Det./Built-in', 'Garage Att./Det./Built-in', 'Car Storage Att/Det', 'Garage Type']);
+  let rawCarStorage = getVal(['Car Storage', 'Vehicle Storage']);
+  let rawDrivewayCars = getVal(['Driveway # of Cars', 'Driveway Cars']);
+  let rawDrivewaySurface = getVal(['Driveway Surface']);
+  let rawGarageCars = getVal(['Garage # of Cars', 'Garage Cars']);
+  let rawCarportCars = getVal(['Carport # of Cars', 'Carport Cars']);
+  let rawGarageAttDet = getVal(['Att./Det./Built-in', 'Garage Att./Det./Built-in', 'Car Storage Att/Det', 'Garage Type']);
+
+  // UAD 3.6 Vehicle Storage List support (e.g. [{ Storage: 'Garage', Spaces: '1', Detail: 'Attached' }, ...])
+  const vehList =
+    imp?.['Vehicle Storage List'] ||
+    fields?.['Vehicle Storage List'] ||
+    clean?.['Vehicle Storage List'] ||
+    root?.['Vehicle Storage List'];
+  if (Array.isArray(vehList) && vehList.length > 0) {
+    const storageTypes = [];
+    let gSum = 0;
+    let cpSum = 0;
+    let dwSum = 0;
+    const gDetails = [];
+    const dwDetails = [];
+    vehList.forEach((item) => {
+      if (!item || typeof item !== 'object') return;
+      const st = String(item.Storage || item.Type || '').trim();
+      const sp = parseNumericValue(item.Spaces ?? item['Number of Parking Spaces']);
+      const det = String(item.Detail || '').trim();
+      if (st) storageTypes.push(st);
+      if (/garage/i.test(st)) {
+        gSum += (sp !== null ? sp : 1);
+        if (det) gDetails.push(det);
+      } else if (/carport/i.test(st)) {
+        cpSum += (sp !== null ? sp : 1);
+        if (det) gDetails.push(det);
+      } else if (/driveway/i.test(st)) {
+        dwSum += (sp !== null ? sp : 1);
+        if (det) dwDetails.push(det);
+      }
+    });
+    if (!rawCarStorage && storageTypes.length > 0) rawCarStorage = storageTypes.join(', ');
+    if (!rawGarageCars && gSum > 0) rawGarageCars = String(gSum);
+    if (!rawCarportCars && cpSum > 0) rawCarportCars = String(cpSum);
+    if (!rawDrivewayCars && dwSum > 0) rawDrivewayCars = String(dwSum);
+    if (!rawGarageAttDet && gDetails.length > 0) rawGarageAttDet = gDetails.join(', ');
+    if (!rawDrivewaySurface && dwDetails.length > 0) rawDrivewaySurface = dwDetails.join(', ');
+  }
 
   return {
     totalRooms: rawRooms,
@@ -1169,7 +1207,7 @@ const getSalesGridSubjectRoomCounts = (data, allData, isV1 = false) => {
     'Subject Basement Finished Rooms'
   ]);
 
-  const rawGarageCarport = getVal([
+  let rawGarageCarport = getVal([
     'Garage/Carport',
     'Garage/Carport ',
     'Subject Garage/Carport',
@@ -1177,6 +1215,14 @@ const getSalesGridSubjectRoomCounts = (data, allData, isV1 = false) => {
     'Car Storage',
     'Parking'
   ]);
+  if (!rawGarageCarport) {
+    const vType = getVal(['Vehicle Storage Type', 'Subject Vehicle Storage Type'], true);
+    const vSpaces = getVal(['Vehicle Storage Spaces', 'Subject Vehicle Storage Spaces'], true);
+    const vDetail = getVal(['Vehicle Storage Detail', 'Subject Vehicle Storage Detail'], true);
+    if (vType || vSpaces || vDetail) {
+      rawGarageCarport = [vSpaces, vType, vDetail ? `(${vDetail})` : ''].filter(Boolean).join(' ').trim();
+    }
+  }
 
   return {
     totalRooms: rawRooms,
@@ -5290,7 +5336,9 @@ export const MapAndSketchExhibitsSection = ({
                                 // Car Storage (Driveway, Garage, Carport) reconciliation
                                 const sketchGarAreas = effectiveAreaList.filter(ar => /garage|carport|car\s*storage/i.test(ar.name || ''));
                                 const sketchGarSqft = sketchGarAreas.reduce((sum, ar) => sum + (Number(ar.sqft) || 0), 0);
-                                const sketchGarLabels = roomCats?.garage || [];
+                                const sketchGarLabels = (roomCats?.garage_parking || roomCats?.garage || [])
+                                  .map(x => (typeof x === 'string' ? x : x?.label || x?.standard_name || ''))
+                                  .filter(Boolean);
                                 const sketchGarText = roomSum.garage || (sketchGarLabels.length > 0 ? sketchGarLabels.join(', ') : '');
                                 const sketchGarMatch = String(sketchGarText).match(/(\d+)/);
                                 const sketchGarVal = sketchGarMatch
@@ -5345,7 +5393,11 @@ export const MapAndSketchExhibitsSection = ({
                                       gridCarDisplay = gParts.join(' · ');
                                     } else {
                                       const numM = rawGridCar.match(/(\d+)/);
-                                      if (numM) gridCoveredVal = parseInt(numM[1], 10);
+                                      if (numM) {
+                                        gridCoveredVal = parseInt(numM[1], 10);
+                                      } else if (/\b(?:garage|carport)\b/i.test(rawGridCar)) {
+                                        gridCoveredVal = 1;
+                                      }
                                       gridCarDisplay = rawGridCar;
                                     }
                                   }

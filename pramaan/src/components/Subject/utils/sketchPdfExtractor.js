@@ -517,12 +517,19 @@ export const parseSketchRooms = (sketchItem, data = null, allData = null) => {
 
   // 2. Populate from sketchItem.rooms_by_category if present
   if (sketchItem?.rooms_by_category && typeof sketchItem.rooms_by_category === 'object') {
+    const hasLevelsFromStep1 = Object.keys(byLevel).length > 0;
     Object.entries(sketchItem.rooms_by_category).forEach(([catKey, items]) => {
       if (Array.isArray(items)) {
         items.forEach(itm => {
           const rawLbl = typeof itm === 'string' ? itm : itm?.label || '';
           const normLbl = normalizeRoomLabelString(rawLbl);
-          if (normLbl && !directLabels.includes(normLbl)) directLabels.push(normLbl);
+          if (!normLbl) return;
+          // If Step 1 already populated rooms_by_level (e.g. "Level 1", "Level B1") and this category item
+          // has no explicit level, avoid duplicating it under a synthetic "1st Floor" level.
+          if (!itm?.level && hasLevelsFromStep1 && directLabels.includes(normLbl)) {
+            return;
+          }
+          if (!directLabels.includes(normLbl)) directLabels.push(normLbl);
           const lvl = itm?.level || '1st Floor';
           const fullItem = { label: normLbl, standard_name: itm?.standard_name || normLbl, category: catKey, level: lvl };
           if (byCategory[catKey] && !byCategory[catKey].some(x => x.label === normLbl && x.level === lvl)) {

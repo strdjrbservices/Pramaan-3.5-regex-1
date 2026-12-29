@@ -1977,6 +1977,7 @@ class MapExtractor:
         )
         t = re.sub(r'\b(\d{1,6})(?!(?:st|nd|rd|th)\b)([A-Z])\s*(St|Ave|Rd|Dr|Ln|Ct|Pl|Blvd|Way|Pkwy|Tr|Cir)\b', r'\1 \2 \3', t)
         t = re.sub(r'\b(\d{1,6})(?!(?:st|nd|rd|th)\b)([A-Za-z]{2,})', r'\1 \2', t, flags=re.I)
+        t = re.sub(r'\b([A-Za-z]{4,}?)(AVE|BLVD|PKWY|CIR)(?=\s|$|,)', r'\1 \2', t, flags=re.I)
         return t
 
     def parse_pin_text(self, lines: List[str], pin_color: str, subject_csz: Optional[Dict[str, str]] = None, map_type: str = "") -> List[Dict[str, Any]]:
@@ -2013,13 +2014,13 @@ class MapExtractor:
             if is_rental_map:
                 is_rental = not is_sub
             else:
-                is_rental = bool(re.search(r'\b(?:RENTAL|RENTALS|RENT)\b', combined, re.I)) and not bool(re.search(r'\b(?:SALE|SALES)\b', combined, re.I))
-            is_listing = bool(re.search(r'\bLISTING\b', combined, re.I)) or (
-                pin_color == "teal" and bool(re.search(r'\bLISTING\b|[\$sS5]\d{1,3}(?:,\d{3})+', combined, re.I))
+                is_rental = bool(re.search(r'\b(?:RENTAL|RENTALS|RENT)(?=\b|\d)', combined, re.I)) and not bool(re.search(r'\b(?:SALE|SALES)\b', combined, re.I))
+            is_listing = bool(re.search(r'\bLISTING(?=\b|\d)', combined, re.I)) or (
+                pin_color == "teal" and bool(re.search(r'\bLISTING(?=\b|\d)|[\$sS5]\d{1,3}(?:,\d{3})+', combined, re.I))
             )
 
             m_comp_digit = re.search(
-                r'\b(?:COMPARABLE|COMP|CMP|RENTAL|LISTING|SALE)\b[^\d\n]*?([1-9]|1[0-2])\b',
+                r'\b(?:COMPARABLE|COMP|CMP|RENTAL|LISTING|SALE)[^\d\n]{0,12}?([1-9]|1[0-2])\b',
                 combined,
                 re.I
             )
@@ -2391,8 +2392,8 @@ class MapExtractor:
                         "x0": bx0, "y0": by0, "x1": bx1, "y1": by1,
                         "w": max(1.0, bx1 - bx0), "h": max(1.0, by1 - by0),
                         "text": txt.strip(), "norm": norm_t,
-                        "is_hdr": bool(re.search(r'\b(?:SUBJECT|COMPARABLE|COMP|CMP|RENTAL|LISTING)\b', norm_t, re.I)),
-                        "is_csz": bool(re.search(r'\b[A-Z]{2}\s+\d{5}\b', norm_t)),
+                        "is_hdr": bool(re.search(r'\b(?:SUBJECT|COMPARABLE|COMP|CMP|RENTAL|LISTING)(?=\b|\d)', norm_t, re.I)),
+                        "is_csz": bool(re.search(r'\b[A-Z]{2}\s*\d{5}\b', norm_t)),
                         "is_dist": bool(re.search(r'\b\d+(?:\.\d+)?\s*(?:miles?|mi)\b', norm_t, re.I)),
                     })
 
@@ -3341,7 +3342,7 @@ class MapExtractor:
 
         def _is_form_header_noise(b_item) -> bool:
             t_low = (b_item[4] or "").lower()
-            return bool(re.search(r'\b(?:borrower|lender/?client|file\s*no\.?|loan\s*no\.?|case\s*no\.?|subject\s+property\s+address|appraiser)\b', t_low))
+            return bool(re.search(r'\b(?:borrower|lender/?client|file\s*no\.?|loan\s*no\.?|case\s*no\.?|subject\s+property\s+address|property\s+address|appraiser|comparable\s+(?:property\s+)?photo\s+addendum|rental\s+photo\s+addendum)\b', t_low))
 
         right_blocks = [
             b for b in body_blocks
@@ -3354,9 +3355,10 @@ class MapExtractor:
                 and b[2] >= frame.x0 - 30 and b[0] <= frame.x1 + 30
                 and not _is_form_header_noise(b)
             ]
+        min_above_y = 95.0 if frame.y0 >= 100.0 else 25.0
         above_blocks = [
             b for b in body_blocks
-            if b[3] >= max(25.0, frame.y0 - 42) and b[1] <= frame.y0 + 10
+            if b[1] >= min_above_y and b[3] >= max(25.0, frame.y0 - 42) and b[1] <= frame.y0 + 10
             and b[2] >= frame.x0 - 20 and b[0] <= frame.x1 + 20
             and not _is_form_header_noise(b)
         ]
@@ -4419,6 +4421,8 @@ class MapExtractor:
                 hn = m_hn.group(1) if m_hn else ""
                 rest = low[m_hn.end():] if m_hn else low
                 toks = [w for w in re.findall(r"[a-z0-9]+", rest) if w not in _GRID_STOP]
+                if len(toks) == 1 and len(toks[0]) >= 6:
+                    toks[0] = re.sub(r'(?:ave|blvd|pkwy|cir|way|rd|st|dr|ln|ct|pl)$', '', toks[0]) or toks[0]
                 return hn, toks
 
             def _match_grid_list(pin_obj: Dict[str, Any], candidates: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
