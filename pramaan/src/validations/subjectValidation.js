@@ -91,7 +91,7 @@ export const checkAssignmentTypeConsistency = (field, text, data) => {
             (isAssistanceYes && (!contractData["If Yes, report the total dollar amount and describe the items to be paid"] || String(contractData["If Yes, report the total dollar amount and describe the items to be paid"]).trim() === ''));
 
         if (isContractIncomplete) {
-            return { isError: true, message: `Assignment Type is 'Purchase Transaction' then contract fields must be filled.` };
+            return { isError: true, message: `When Assignment Type is 'Purchase Transaction', all required contract fields must be completed.` };
         }
         return { isMatch: true };
     }
@@ -113,13 +113,13 @@ export const checkAssignmentTypeConsistency = (field, text, data) => {
         });
 
         if (invalidFieldsExist) {
-            return { isError: true, message: `Assignment Type is 'Refinance Transaction' then all contract fields must be blank, 'No', 'N/A', or 'Did not'.` };
+            return { isError: true, message: `When Assignment Type is 'Refinance Transaction', all contract fields must be blank, 'No', 'N/A', or 'Did not'.` };
         }
         return { isMatch: true };
     }
 
     if (assignmentType.includes('other')) {
-        return { isError: true, message: `need to find the comment` };
+        return { isError: true, message: `An explanatory comment is required when Assignment Type is 'Other'.` };
     }
 
     return { isError: true, message: `Assignment Type / Assignment Reason is required or invalid.` };
@@ -168,7 +168,7 @@ export const checkSpecialAssessments = (field, text) => {
 
     // Explicit affirmative indicates special assessment exists (> 0)
     if (lowerStr === 'yes' || lowerStr === 'true') {
-        return { isError: true, message: `${fieldLabel} must not be more than 0.` };
+        return { isError: true, message: `${fieldLabel} cannot exceed $0.` };
     }
 
     const cleanNumber = rawStr.replace(/[^0-9.-]+/g, "");
@@ -186,7 +186,7 @@ export const checkSpecialAssessments = (field, text) => {
     }
 
     if (value > 0) {
-        return { isError: true, message: `${fieldLabel} must not be more than 0.` };
+        return { isError: true, message: `${fieldLabel} cannot exceed $0.` };
     }
 
     return { isMatch: true };
@@ -209,7 +209,7 @@ export const checkHOA = (field, text, data) => {
     if (pudValue.startsWith('yes')) {
         const hoaValue = parseFloat(String(text || '').replace(/[^0-9.-]+/g, ""));
         if (isNaN(hoaValue) || hoaValue <= 0) {
-            return { isError: true, message: 'HOA $ must be greater than 0 if PUD is Yes.' };
+            return { isError: true, message: "'HOA $' must be greater than 0 when PUD is 'Yes'." };
         }
         const hasPerYear = data?.['HOA(per year)'] || data?.['HOA (per year)'] || data?.['PUD Fees (per year)'];
         const hasPerMonth = data?.['HOA(per month)'] || data?.['HOA (per month)'] || data?.['PUD Fees (per month)'];
@@ -235,7 +235,7 @@ export const checkOfferedForSale = (field, text, data) => {
         if (value === 'yes') {
             const detailsField = data['Report data source(s) used, offering price(s), and date(s)'];
             if (!detailsField) {
-                return { isError: true, message: "If 'Yes', details must be provided in the data source field below." };
+                return { isError: true, message: "When answered 'Yes', details must be provided in the data source field below." };
             }
             const detailsValue = String(detailsField || '').toLowerCase();
             const keywords = ['dom', 'listed', 'listing', 'mls', 'multiple listing service'];
@@ -331,7 +331,7 @@ export const checkReportDataSourceOfferingPriceDate = (field, text, data) => {
         if (missing.length > 0) {
             return {
                 isError: true,
-                message: `Listed for sale missing required items: ${missing.join(', ')}.`
+                message: `Property is listed for sale, but the following required details are missing: ${missing.join(', ')}.`
             };
         }
 
@@ -344,7 +344,7 @@ export const checkReportDataSourceOfferingPriceDate = (field, text, data) => {
     // Neither listed nor not listed
     return {
         isError: true,
-        message: "Must state whether the property is offered/listed for sale (with data source, offering price, and date) or 'NOT CURRENTLY LISTED FOR SALE'."
+        message: "Please state whether the property is currently offered/listed for sale (including data source, offering price, and date) or 'NOT CURRENTLY LISTED FOR SALE'."
     };
 };
 
@@ -409,18 +409,18 @@ export const checkFullAddressConsistency = (field, text) => {
     if (field !== 'Full Address') return null;
     const value = String(text || '').trim();
     if (value.includes('Inconsistent')) {
-        return { isError: true, message: "Full Address is inconsistent." };
+        return { isError: true, message: "Full Address does not match the Property Address, City, State, and Zip Code." };
     }
     return { isMatch: true };
 };
 
 export const checkPresence = (field, text) => {
     const value = String(text || '').trim();
-    if (!value) return { isError: true, message: `${field} is empty.` };
+    if (!value) return { isError: true, message: `'${field}' cannot be empty.` };
 
     const lowerValue = value.toLowerCase();
     if (lowerValue.includes('not present')) {
-        return { isError: true, message: `${field} is marked as not present.` };
+        return { isError: true, message: `'${field}' is marked as 'Not Present'. Please verify or provide the actual value.` };
     }
     return { isMatch: true };
 };
@@ -432,7 +432,7 @@ export const checkAduFileCheck = (field, text, data = {}) => {
     if (!aduValue) {
         return {
             isError: true,
-            message: "ADU File Check is empty."
+            message: "'ADU File Check' cannot be empty."
         };
     }
 
@@ -542,7 +542,7 @@ export const checkPriorServicesDisclosure = (field, text) => {
     if (isPositive) {
         return {
             isError: true,
-            message: "Prior services were performed on subject within 3 years ('I HAVE performed services') - verify supporting explanation in report comments."
+            message: "Prior services were performed on the subject property within the past 3 years. Please verify that a supporting explanation is included in the report comments."
         };
     }
 
@@ -663,7 +663,7 @@ export const checkOccupancy = (field, text, allData) => {
                 return {
                     isError: true,
                     skipBlankFilter: true,
-                    message: `Occupant is 'Tenant', but in Rental Grid 'Date Lease Expires' (${leaseExpires}) cannot be expired / previous to current date.`
+                    message: `Occupant is 'Tenant', but in Rental Grid 'Date Lease Expires' (${leaseExpires}) cannot be in the past (expired).`
                 };
             }
         }

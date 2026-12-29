@@ -4,7 +4,7 @@ export const checkZoning = (field, text, data) => {
     const validValues = ['Legal', 'Legal Nonconforming (Grandfathered Use)', 'No Zoning'];
 
     if (value.startsWith('Illegal')) {
-        return { isError: true, message: "STOP REVIEW AND ESCALATE TO MANAGER/ CLIENT" };
+        return { isError: true, message: "Illegal zoning compliance detected. Stop review and escalate to your manager or client." };
     }
 
     if (value.toLowerCase().includes('nonconforming') || value.toLowerCase().includes('grandfathered')) {
@@ -18,7 +18,7 @@ export const checkZoning = (field, text, data) => {
             ?? data?.['Zoning Compliance comment'];
         const comment = typeof commentData === 'object' && commentData !== null ? (commentData.value !== undefined ? commentData.value : commentData.comment) : commentData;
         if (!comment || String(comment).trim() === '') {
-            return { isError: true, message: "A comment is required for 'Legal Nonconforming (Grandfathered Use)' (rebuilt/rebuild/destroy/remould)." };
+            return { isError: true, message: "A comment is required for 'Legal Nonconforming (Grandfathered Use)' (e.g., whether the improvements can be rebuilt if destroyed)." };
         }
         return { isMatch: true, message: `Nonconforming comment found: ${String(comment).trim().slice(0, 100)}` };
     } else if (value === 'Legal') {
@@ -207,17 +207,17 @@ export const checkArea = (field, text) => {
 
     if (areaInSqFt > 43500) {
         if (!hasAcres) {
-            return { isError: true, message: 'Area is greater than 43,500, unit should be in Acres (AC).' };
+            return { isError: true, message: 'Area exceeds 43,500; the unit should be Acres (AC).' };
         }
         if (hasSqFt) {
-            return { isError: true, message: 'Area is greater than 43,500, unit should be in Acres (AC), not Square Feet.' };
+            return { isError: true, message: 'Area exceeds 43,500; the unit should be Acres (AC), not Square Feet.' };
         }
     } else {
         if (!hasSqFt) {
-            return { isError: true, message: 'Area is 43,500 or less, unit should be in Square Feet (SF).' };
+            return { isError: true, message: 'Area is 43,500 or less; the unit should be Square Feet (SF).' };
         }
         if (hasAcres) {
-            return { isError: true, message: 'Area is 43,500 or less, unit should be in Square Feet (SF), not Acres.' };
+            return { isError: true, message: 'Area is 43,500 or less; the unit should be Square Feet (SF), not Acres.' };
         }
     }
     return { isMatch: true };

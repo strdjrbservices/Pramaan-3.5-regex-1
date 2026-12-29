@@ -90,7 +90,7 @@ export const checkAppraiserLicenseGroup = (field, text, allData, fieldPath) => {
     return {
         isError: true,
         skipBlankFilter: true,
-        message: "At least one of 'State Certification #', 'or State License #', 'or Other (describe)', or 'State #' must be filled."
+        message: "At least one of 'State Certification #', 'State License #', 'Other (describe)', or 'State #' must be completed."
     };
 };
 
@@ -374,7 +374,7 @@ export const checkSignatureDateVsEffectiveDate = (field, text, allData) => {
     if (sigTime < effTime) {
         return {
             isError: true,
-            message: `The signature date (${sigDateStr}) should be greater than or equal to the effective date (${effDateStr}) in the certification section.`
+            message: `Signature Date (${sigDateStr}) must be on or after the Effective Date (${effDateStr}) in the Certification section.`
         };
     }
 
@@ -437,7 +437,7 @@ export const checkReasonableExposureTime = (field, text) => {
         return { isError: true, skipBlankFilter: true, message: "Reasonable Exposure Time must not be blank." };
     }
     if (/^(\[?USPAP\s+defines\b|estimated\s+length\s+of\s+time)/i.test(rawVal)) {
-        return { isError: true, message: "Error: Definition boilerplate captured instead of actual exposure time." };
+        return { isError: true, message: "Actual exposure time is required; definition boilerplate text was captured instead." };
     }
     return { isMatch: true, message: `Reasonable Exposure Time verified ('${rawVal}').` };
 };
@@ -446,7 +446,7 @@ export const checkAppraiserInspection = (field, text, allData) => {
     const val = String(text || '').trim().toLowerCase();
     if (field.includes('Did not inspect')) {
         if (val === 'yes' || val === 'true') {
-            return { isError: true, message: "Warning: Appraiser marked 'Did not inspect subject property'." };
+            return { isError: true, message: "Appraiser marked 'Did not inspect subject property'. Please verify whether an inspection is required." };
         }
         return { isMatch: true };
     }
@@ -506,7 +506,7 @@ export const checkUnpaidLender = (field, text, data) => {
     if (match) {
         return {
             isMatch: true,
-            message: `Unpaid lender in the list found :- ${match.lenderName || match.configName}`
+            message: `Unpaid lender alert: '${match.lenderName || match.configName}' is on the unpaid lenders list.`
         };
     }
     return null;
@@ -542,7 +542,7 @@ export const checkUspapReportingOption = (field, text, allData) => {
         } else {
             return {
                 isError: true,
-                message: "Restricted Appraisal Report is selected: Explanation comment is required under Comments on Appraisal and Report Identification."
+                message: "When 'Restricted Appraisal Report' is selected, an explanatory comment is required under 'Comments on Appraisal and Report Identification'."
             };
         }
     } else if (isAppraisalReport) {
@@ -777,7 +777,7 @@ export const checkUadAndCertificationAddenda = (field, text, data) => {
             isError: true,
             section: 'Certification & Addenda',
             field: 'UAD & Certification Addenda',
-            message: `UAD & Certification Addenda error: Missing compulsory pages: ${errors.join('; ')}.`
+            message: `UAD & Certification Addenda is missing required pages: ${errors.join('; ')}.`
         };
     }
 

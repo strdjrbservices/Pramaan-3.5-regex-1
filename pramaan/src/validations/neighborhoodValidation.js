@@ -125,7 +125,7 @@ export const checkNeighborhoodBoundaries = (field, text) => {
     const missingWords = requiredWords.filter(word => !value.includes(word));
 
     if (missingWords.length > 0) {
-        return { isError: true, message: `Neighborhood Boundaries is missing required directions: ${missingWords.join(', ').toUpperCase()}.` };
+        return { isError: true, message: `Neighborhood Boundaries are missing required directions: ${missingWords.join(', ').toUpperCase()}.` };
     }
     return { isMatch: true };
 };
@@ -559,7 +559,7 @@ export const checkOtherLandUse = (field, text, allData) => {
     ).trim();
 
     if (otherValue > 0 && (!presentLandUseValue || presentLandUseValue.toLowerCase() === 'other')) {
-        return { isError: true, message: "'Present Land Use for other' cannot be blank or 'Other' when 'Other' is greater than 0%." };
+        return { isError: true, message: "'Present Land Use for Other' cannot be blank or 'Other' when 'Other' land use is greater than 0%." };
     }
 
     if (otherValue > 0 && presentLandUseValue) {

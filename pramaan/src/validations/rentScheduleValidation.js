@@ -376,7 +376,7 @@ export const checkRentProximityToSubject = (field, text, allData, path, saleName
         return {
             isError: true,
             skipBlankFilter: true,
-            message: `The miles of rental should be not more than 10 miles (current: ${proximityText}).`
+            message: `Rental comparable proximity should not exceed 10 miles (currently ${proximityText}).`
         };
     }
 
@@ -519,7 +519,7 @@ export const checkLeaseDates = (field, text, allData, path, saleName) => {
                     return {
                         isError: true,
                         skipBlankFilter: true,
-                        message: `For Subject, 'Date Lease Expires' (${thisDateStr}) cannot be expired / previous to current date.`
+                        message: `For Subject, 'Date Lease Expires' (${thisDateStr}) cannot be in the past (expired).`
                     };
                 }
             }
@@ -537,7 +537,7 @@ export const checkLeaseDates = (field, text, allData, path, saleName) => {
                         return {
                             isError: true,
                             skipBlankFilter: true,
-                            message: `For Subject, 'Date Lease Expires' (${leaseExpiresStr}) must be greater than 'Date Lease Begins' (${leaseBeginsStr}).`
+                            message: `For Subject, 'Date Lease Expires' (${leaseExpiresStr}) must be after 'Date Lease Begins' (${leaseBeginsStr}).`
                         };
                     }
                 }
@@ -590,7 +590,7 @@ export const checkLeaseDates = (field, text, allData, path, saleName) => {
                     return {
                         isError: true,
                         skipBlankFilter: true,
-                        message: `For ${activeName}, 'Date Lease Expires' (${currentVal}) cannot be expired / previous to current date.`
+                        message: `For ${activeName}, 'Date Lease Expires' (${currentVal}) cannot be in the past (expired).`
                     };
                 }
             }
@@ -636,7 +636,7 @@ export const checkLeaseDates = (field, text, allData, path, saleName) => {
             return {
                 isError: true,
                 skipBlankFilter: true,
-                message: `For ${activeName}, 'Date Lease Expires' (${leaseExpiresStr}) cannot be expired / previous to current date.`
+                message: `For ${activeName}, 'Date Lease Expires' (${leaseExpiresStr}) cannot be in the past (expired).`
             };
         }
     }
@@ -1735,7 +1735,7 @@ export const checkRentSubjectRoomCountConsistency = (field, text, allData, field
             return {
                 isError: true,
                 skipBlankFilter: true,
-                message: `bath count mismatch: Sales Grid/Improvements indicates '${targetVal}', but Rental Grid indicates '${valStr}'. Please reconcile and revise.`
+                message: `Bath count mismatch: Sales Grid/Improvements indicates '${targetVal}', but Rental Grid indicates '${valStr}'. Please reconcile and revise.`
             };
         }
         if (!isNaN(rentNum)) return { isMatch: true, message: "validated" };
@@ -1822,20 +1822,20 @@ export const checkRentRoomCountAdjustment = (field, text, allData, fieldPath, re
             if (compBaths > subjBaths && adjVal > 0) {
                 return {
                     isError: true,
-                    message: `Warning: Comp has more bath (${compBaths}) than Subject (${subjBaths}), so a negative adjustment is expected.`
+                    message: `Warning: Comp has more baths (${compBaths}) than Subject (${subjBaths}), so a negative adjustment is expected.`
                 };
             }
             if (compBaths < subjBaths && adjVal < 0) {
                 return {
                     isError: true,
-                    message: `Warning: Comp has fewer barth (${compBaths}) than Subject (${subjBaths}), so a positive adjustment is expected.`
+                    message: `Warning: Comp has fewer baths (${compBaths}) than Subject (${subjBaths}), so a positive adjustment is expected.`
                 };
             }
         } else {
             if (adjStr !== '' && adjStr !== '0' && adjStr !== '$0' && parseAdjustmentValue(adjStr) !== 0) {
                 return {
                     isError: true,
-                    message: `count is the same, but adjustment is not $0.`
+                    message: `Bath count is the same, but the adjustment is not $0.`
                 };
             }
         }
@@ -2501,7 +2501,7 @@ export const checkMinimumRentalComparables = (field, text, allData, fieldPath, s
         if (compNum !== null && compNum <= 3) {
             return {
                 isError: true,
-                message: `Minimum 3 rental comparables are required in the report. Found only ${presentCount}. Please verify in report.`,
+                message: `At least 3 rental comparables are required (found ${presentCount}). Please verify in the report.`,
                 skipBlankFilter: true
             };
         }

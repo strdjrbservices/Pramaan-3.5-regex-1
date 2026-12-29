@@ -54,7 +54,7 @@ export const checkContractFieldsMandatory = (field, text, data, fieldPath, saleN
         }
         return { isMatch: true };
     } else if (assignmentType.includes('other')) {
-        return { isError: true, message: `need to find the comment` };
+        return { isError: true, message: `An explanatory comment is required when Assignment Type is 'Other'.` };
     }
 
     return { isError: true, message: `Assignment Type / Assignment Reason is required or invalid.` };
@@ -76,7 +76,7 @@ export const checkContractAnalysisConsistency = (field, text, data, fieldPath, s
     if (!analysisValue) return null;
 
     if (!analysisValue.includes('did') && !analysisValue.includes('did not')) {
-        if (field === analysisField) return { isError: true, message: "This field must include 'did' or 'did not'." };
+        if (field === analysisField) return { isError: true, message: "Please indicate whether you 'did' or 'did not' analyze the contract for sale." };
     }
 
     return null;
@@ -296,7 +296,7 @@ export const checkContractPriceVsFinalValue = (field, text, data) => {
         const percentLower = ((diff / finalValue) * 100).toFixed(1);
         return {
             isError: true,
-            message: `Contract Price ($${contractPrice.toLocaleString()}) is more than 10% lower (${percentLower}% lower) than final appraised value ($${finalValue.toLocaleString()}). Contract price should be within 10% lower than final value (minimum $${Math.round(lowerBound).toLocaleString()}).`
+            message: `Contract Price ($${contractPrice.toLocaleString()}) is more than 10% below the Final Appraised Value ($${finalValue.toLocaleString()}) (${percentLower}% lower). To fall within 10%, it must be at least $${Math.round(lowerBound).toLocaleString()}.`
         };
     }
 
@@ -422,7 +422,7 @@ export const checkContractDateVsAsOfDate = (field, text, data, fieldPath, saleNa
             isError: true,
             section: 'Contract',
             field: field || 'Date of Contract',
-            message: `Date of Contract (${contractDateStr}) must be less than or equal to the "as of" date (${asOfDateStr}) in the reconciliation section.`
+            message: `Date of Contract (${contractDateStr}) must be on or before the 'as of' date (${asOfDateStr}) in the Reconciliation section.`
         };
     }
 

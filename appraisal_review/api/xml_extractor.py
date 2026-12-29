@@ -9951,6 +9951,9 @@ def extract_fields_from_xml(xml_path_or_bytes: Any, extract_images: bool = True,
                                 certification_section[k] = eo_info[k]
                         if eo_info.get("E&O Insurance"):
                             certification_section["E/O Insurance"] = eo_info["E&O Insurance"]
+                        if eo_info.get("eo_copies"):
+                            certification_section["eo_copies"] = eo_info["eo_copies"]
+                            certification_section["eo_count"] = eo_info.get("eo_count", len(eo_info["eo_copies"]))
         except Exception as e:
             print(f"[xml_extractor] Embedded document decode notice: {e}")
 

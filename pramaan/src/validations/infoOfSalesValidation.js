@@ -50,7 +50,7 @@ export const checkInfoOfSalesFieldsNotBlank = (field, text) => {
             return {
                 isError: true,
                 skipBlankFilter: true,
-                message: "For 'comparable properties currently offered for sale', three values (count, low price, and high price) are compulsory and must be in number format."
+                message: "For 'comparable properties currently offered for sale', three numeric values (count, low price, and high price) are required."
             };
         }
         let match = rawStr.match(/(?:There are\s*)?(\S+?)\s*comparable properties[\s\S]*?ranging in price from\s*\$?\s*(\S+?)\s*to\s*\$?\s*(\S+)/i);
@@ -72,7 +72,7 @@ export const checkInfoOfSalesFieldsNotBlank = (field, text) => {
                 return {
                     isError: true,
                     skipBlankFilter: true,
-                    message: "For 'comparable properties currently offered for sale', three values (count, low price, and high price) are compulsory and must be in number format."
+                    message: "For 'comparable properties currently offered for sale', three numeric values (count, low price, and high price) are required."
                 };
             }
         }
@@ -80,7 +80,7 @@ export const checkInfoOfSalesFieldsNotBlank = (field, text) => {
             return {
                 isError: true,
                 skipBlankFilter: true,
-                message: "For 'comparable properties currently offered for sale', three values (count, low price, and high price) are compulsory and must be in number format."
+                message: "For 'comparable properties currently offered for sale', three numeric values (count, low price, and high price) are required."
             };
         }
         const num2 = getNumericValue(val2);
@@ -89,7 +89,7 @@ export const checkInfoOfSalesFieldsNotBlank = (field, text) => {
             return {
                 isError: true,
                 skipBlankFilter: true,
-                message: "For 'comparable properties currently offered for sale', the price range should be low to high (the second value should be less than or equal to the third value)."
+                message: "For 'comparable properties currently offered for sale', the price range must be ordered from low to high (the low price cannot exceed the high price)."
             };
         }
         return { isMatch: true, message: "Validation successful!" };
@@ -100,7 +100,7 @@ export const checkInfoOfSalesFieldsNotBlank = (field, text) => {
             return {
                 isError: true,
                 skipBlankFilter: true,
-                message: "For 'comparable sales in the subject neighborhood within the past twelve months', three values (count, low price, and high price) are compulsory and must be in number format."
+                message: "For 'comparable sales in the subject neighborhood within the past twelve months', three numeric values (count, low price, and high price) are required."
             };
         }
         let match = rawStr.match(/(?:There are\s*)?(\S+?)\s*comparable sales[\s\S]*?ranging in sale price from\s*\$?\s*(\S+?)\s*to\s*\$?\s*(\S+)/i);
@@ -125,7 +125,7 @@ export const checkInfoOfSalesFieldsNotBlank = (field, text) => {
                 return {
                     isError: true,
                     skipBlankFilter: true,
-                    message: "For 'comparable sales in the subject neighborhood within the past twelve months', three values (count, low price, and high price) are compulsory and must be in number format."
+                    message: "For 'comparable sales in the subject neighborhood within the past twelve months', three numeric values (count, low price, and high price) are required."
                 };
             }
         }
@@ -133,7 +133,7 @@ export const checkInfoOfSalesFieldsNotBlank = (field, text) => {
             return {
                 isError: true,
                 skipBlankFilter: true,
-                message: "For 'comparable sales in the subject neighborhood within the past twelve months', three values (count, low price, and high price) are compulsory and must be in number format."
+                message: "For 'comparable sales in the subject neighborhood within the past twelve months', three numeric values (count, low price, and high price) are required."
             };
         }
         const num2 = getNumericValue(val2);
@@ -142,7 +142,7 @@ export const checkInfoOfSalesFieldsNotBlank = (field, text) => {
             return {
                 isError: true,
                 skipBlankFilter: true,
-                message: "For 'comparable sales in the subject neighborhood within the past twelve months', the sale price range should be low to high (the second value should be less than or equal to the third value)."
+                message: "For 'comparable sales in the subject neighborhood within the past twelve months', the sale price range must be ordered from low to high (the low price cannot exceed the high price)."
             };
         }
         return { isMatch: true, message: "Validation successful!" };

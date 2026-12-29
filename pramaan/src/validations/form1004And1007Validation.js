@@ -263,6 +263,25 @@ export const checkRentScheduleToBeAmountConsistency = (field, text, allData, pat
     const numToBe = parseCurrencyOrNumber(rawToBe);
     const numIncomeRent = parseCurrencyOrNumber(rawIncomeRent);
 
+    // If Income Approach is not developed (Estimated Monthly Market Rent $, GRM, and Indicated Value are all blank/0/N/A),
+    // do not flag 'TO BE $' as a mismatch against a missing Income Approach rent.
+    const rawGrm = getSectionFieldValue(allData, incomeSections, ["X Gross Rent Multiplier = $", "X Gross Rent Multiplier", "Gross Rent Multiplier"]);
+    const rawIndicatedIncome = getSectionFieldValue(allData, incomeSections, ["Indicated Value by Income Approach", "Indicated Value by Income Approach $"]);
+    const numGrm = parseCurrencyOrNumber(rawGrm);
+    const numIndicatedIncome = parseCurrencyOrNumber(rawIndicatedIncome);
+    const isIncomeApproachOmitted = (
+        numIncomeRent === null &&
+        (numGrm === null || numGrm === 0) &&
+        (numIndicatedIncome === null || numIndicatedIncome === 0)
+    );
+
+    if (isToBe && numToBe !== null && isIncomeApproachOmitted) {
+        return {
+            isMatch: true,
+            message: `'TO BE $' ($${numToBe.toLocaleString()}) is valid (Income Approach is not developed).`
+        };
+    }
+
     if (numToBe === null && numIncomeRent === null) {
         return {
             isError: true,

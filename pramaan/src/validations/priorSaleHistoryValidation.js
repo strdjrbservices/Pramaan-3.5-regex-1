@@ -562,7 +562,7 @@ export const checkSubjectPriorSaleValueIncrease = (field, text, data, fieldPath,
         return {
             isError: true,
             skipBlankFilter: true,
-            message: `If the subject has "Price of Prior Sale/Transfer" and the year is same as of current year then the "OPINION OF THE MARKET VALUE, AS DEFINED, OF THE REAL PROPERTY THAT IS THE SUBJECT OF THIS REPORT IS $" should not be more than 15%. Please add comment to check increase in value.`
+            message: `Subject's appraised value increased by more than 15% over its prior sale price in the same year (${currentYear}). Please add an explanatory comment.`
         };
     }
 

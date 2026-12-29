@@ -65,7 +65,7 @@ export const checkAssignmentTypeConsistency = (field, text, data) => {
         (isAssistanceYes && (!contractData["If Yes, report the total dollar amount and describe the items to be paid"] || String(contractData["If Yes, report the total dollar amount and describe the items to be paid"]).trim() === ''));
 
         if (isContractIncomplete) {
-            return { isError: true, message: `Assignment Type is 'Purchase Transaction' then contract fields must be filled.` };
+            return { isError: true, message: `When Assignment Type is 'Purchase Transaction', all required contract fields must be completed.` };
         }
         return { isMatch: true };
     }
@@ -83,13 +83,13 @@ export const checkAssignmentTypeConsistency = (field, text, data) => {
         ];
         const hasValueInContract = contractFields.some(f => contractData[f] && String(contractData[f]).trim() !== '');
         if (hasValueInContract) {
-            return { isError: true, message: `Assignment Type is 'Refinance Transaction' then all contract fields must be blank.` };
+            return { isError: true, message: `When Assignment Type is 'Refinance Transaction', all contract fields must be blank.` };
         }
         return { isMatch: true };
     }
 
     if (assignmentType.includes('other')) {
-        return { isError: true, message: `need to find the comment` };
+        return { isError: true, message: `An explanatory comment is required when Assignment Type is 'Other'.` };
     }
 
     return { isError: true, message: `Assignment Type / Assignment Reason is required or invalid.` };
@@ -137,6 +137,9 @@ export const checkDisallowedPhrases = (field, text) => {
         if (str.includes('see attached')) {
             return 'SEE ATTACHED';
         }
+        if (str.includes('see comment')) {
+            return 'SEE COMMENT';
+        }
         if (str.includes('not attached') || str.includes('not-attached')) {
             return 'NOT ATTACHED';
         }
@@ -158,7 +161,7 @@ export const checkDisallowedPhrases = (field, text) => {
         return {
             isError: true,
             skipBlankFilter: true,
-            message: `'${field || 'Field'}' cannot contain '${matched}'. Specific details must be provided.`
+            message: `'${field || 'This field'}' cannot contain placeholder text ('${matched}'). Please provide specific details.`
         };
     }
     return null;

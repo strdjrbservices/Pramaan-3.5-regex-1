@@ -2130,8 +2130,16 @@ APPRAISER_FEE_PATTERNS = [
         r'[^0-9$\n]{0,35}\$?\s*(\d[\d,]*(?:\.\d{2})?)',
         re.IGNORECASE
     ),
+    re.compile(
+        r'(?:the\s+)?appraiser\b[^.\n]{0,180}?\bcompensated\b[^0-9$\n]{0,35}\$\s*(\d[\d,]*(?:\.\d{2})?)',
+        re.IGNORECASE
+    ),
+    re.compile(
+        r'\b(?:was|is|were|and)\s+compensated\s+(?:a\s+fee\s+of\s+|in\s+the\s+amount\s+of\s+)?\$\s*(\d[\d,]*(?:\.\d{2})?)',
+        re.IGNORECASE
+    ),
     re.compile(r'(?:Fee\s+disclosures?(?:\s+are|\s+is|\s+was)?|Appraisal\s+Fee\s+disclosure)[^0-9$\n]{0,35}\$?\s*(\d[\d,]*(?:\.\d{2})?)', re.IGNORECASE),
-    re.compile(r'Fee\s+paid\s+to\s+(?:the\s+)?appraiser[^0-9$\n]{0,35}\$?\s*(\d[\d,]*(?:\.\d{2})?)', re.IGNORECASE),
+    re.compile(r'Fee\s+(?:being\s+|is\s+)?paid\s+to\s+(?:the\s+)?appraiser[^0-9$\n]{0,50}\$?\s*(\d[\d,]*(?:\.\d{2})?)', re.IGNORECASE),
     re.compile(r'(?:Total\s+|Actual\s+|Agreed\s+)?(?:Appraiser(?:\'s)?\s*Fee|Appraisal\s*Fee)[^0-9$\n]{0,35}\$?\s*(\d[\d,]*(?:\.\d{2})?)', re.IGNORECASE),
     re.compile(r'(?:Appraisal\s*Service\s*Fee|Professional\s*Fee|Agreed\s*Fee|Fee\s*Charged|Fee\s*Amount)[^0-9$\n]{0,35}\$?\s*(\d[\d,]*(?:\.\d{2})?)', re.IGNORECASE),
     re.compile(r'\bSERVICE\s+FEE[^0-9$\n]{0,20}\$?\s*(\d[\d,]*(?:\.\d{2})?)', re.IGNORECASE),
@@ -2226,6 +2234,7 @@ def extract_amc_license_from_text(txt: str) -> str:
     }
     amc_patterns = [
         re.compile(r'\bAMC(?:\s+(?:Registration|License|Reg|Lic)(?:\s*/\s*(?:Registration|License|Reg|Lic))?)?\.?\s*(?:Number\b|Num\b|No\.?|#)?\s*[:=\-#]\s*([A-Za-z0-9\.\-]+)', re.IGNORECASE),
+        re.compile(r"\bAMC(?:'s)?\s+(?:[A-Za-z]+\s+){0,2}(?:Registration|License|Reg|Lic)(?:\s*/\s*(?:Registration|License|Reg|Lic))?\.?\s*(?:Number\b|Num\b|No\.?|#)?\s*(?:is(?:\s+reported\s+to\s+be)?\b)?\s*[:=\-#]?\s*([A-Za-z0-9\.\-]*\d[A-Za-z0-9\.\-]*)", re.IGNORECASE),
         re.compile(r'\b(?:AMC\s+)?(?:(?:Registration|License)(?:\s*/\s*(?:Registration|License))?)\s*(?:Number\b|Num\b|No\.?|#)\s*[:=\-#]?\s*([A-Za-z0-9\.\-]*\d[A-Za-z0-9\.\-]*)', re.IGNORECASE),
         re.compile(r'\bAMC(?:\s+(?:Registration|License|Reg|Lic)(?:\s*/\s*(?:Registration|License|Reg|Lic))?)?\.?\s*(?:Number\b|Num\b|No\.?|#)?\s*(?:is\b)?\s*([A-Za-z0-9\.\-]*\d[A-Za-z0-9\.\-]*)', re.IGNORECASE),
         re.compile(r'\bAMC\b[^\n;]{0,35}?(?:\b[A-Z]{2}\b\s*)?#\s*([A-Za-z0-9\.\-]*\d[A-Za-z0-9\.\-]*)', re.IGNORECASE),
@@ -5142,6 +5151,9 @@ def extract_certification_section(pdf_path, full_doc_text="", doc=None, pdf=None
             cert["E&O Limit"] = eo_details["E&O Limit"]
         if eo_details.get("E&O Deductible"):
             cert["E&O Deductible"] = eo_details["E&O Deductible"]
+        if eo_details.get("eo_copies"):
+            cert["eo_copies"] = eo_details["eo_copies"]
+            cert["eo_count"] = eo_details.get("eo_count", len(eo_details["eo_copies"]))
     except Exception as e:
         print(f"[pdf_extractor_offline] E&O extraction notice: {e}")
 

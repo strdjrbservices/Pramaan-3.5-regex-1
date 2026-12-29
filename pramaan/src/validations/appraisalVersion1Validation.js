@@ -125,7 +125,7 @@ export const checkZoningClassificationDescription = (field, text) => {
     if (/\b(agriculture|agricultural|agribusiness|agri|agr)\b/i.test(value)) {
         return {
             isError: true,
-            message: "Critical Field: 'agriculture' or 'agricultural' or 'agribusiness' or 'agri' or 'agr'. Please review."
+            message: "Restricted agricultural keyword detected ('agriculture', 'agricultural', 'agribusiness', 'agri', or 'agr'). Please review."
         };
     }
 
@@ -825,7 +825,7 @@ export const checkVersion1ContractVsSaleDate = (field, text, data, fieldPath, sa
         return {
             isError: true,
             skipBlankFilter: true,
-            message: `${labelPrefix}: Contract Date (${contractDateStr}) must be less than Sale Date (${saleDateStr}) when Listing Status is SettledSale.`
+            message: `${labelPrefix}: Contract Date (${contractDateStr}) must be earlier than Sale Date (${saleDateStr}) when Listing Status is SettledSale.`
         };
     }
 
@@ -846,7 +846,7 @@ export const checkVersion1ContractVsSaleDate = (field, text, data, fieldPath, sa
             return {
                 isError: true,
                 skipBlankFilter: true,
-                message: `${labelPrefix}: Contract Date (${contractDateStr}) must be less than Sale Date (${saleDateStr}).`
+                message: `${labelPrefix}: Contract Date (${contractDateStr}) must be earlier than Sale Date (${saleDateStr}).`
             };
         }
         return { isMatch: true };

@@ -2,7 +2,7 @@ export const checkResearchHistory = (field, text) => {
   if (field !== "I did did not research the sale or transfer history of the subject property and comparable sales. If not, explain") return null;
   const value = String(text || '').trim().toLowerCase();
   if (value.includes('did not')) {
-    return { isError: true, message: "Critical Error: Research on sale/transfer history must be performed. 'did not' is not acceptable." };
+    return { isError: true, message: "Research on the subject's sale/transfer history must be performed ('did not' is not acceptable)." };
   }
   if (!value.includes('did')) {
     return { isError: true, message: "This field must state whether research 'did' or 'did not' occur." };
@@ -109,7 +109,7 @@ export const checkSubjectPriorSales = (field, text, data) => {
 
     if (hasDate || hasPrice) {
       if (!hasDate || !hasPrice) {
-        return { isError: true, message: "If prior sales were revealed, 'Date of Prior Sale/Transfer' and 'Price of Prior Sale/Transfer' for the Subject must blank or three years prior " };
+        return { isError: true, message: "Since no prior sales were revealed, 'Date of Prior Sale/Transfer' and 'Price of Prior Sale/Transfer' for the Subject must both be blank or more than 3 years prior to the effective date." };
       }
       if (asOfDateStr) {
         const priorSaleDate = new Date(priorSaleDateStr);
@@ -117,7 +117,7 @@ export const checkSubjectPriorSales = (field, text, data) => {
         if (!isNaN(priorSaleDate.getTime()) && !isNaN(asOfDate.getTime())) {
           const threeYears = 3 * 365 * 24 * 60 * 60 * 1000;
           if (asOfDate - priorSaleDate <= threeYears || priorSaleDate > asOfDate) {
-            return { isError: true, message: "If prior sales were revealed, 'Date of Prior Sale/Transfer' and 'Price of Prior Sale/Transfer' for the Subject must blank or three years prior " };
+            return { isError: true, message: "Since no prior sales were revealed, 'Date of Prior Sale/Transfer' and 'Price of Prior Sale/Transfer' for the Subject must both be blank or more than 3 years prior to the effective date." };
           }
         }
       }
@@ -127,7 +127,7 @@ export const checkSubjectPriorSales = (field, text, data) => {
     const hasPrice = priorSalePriceStr !== '';
 
     if (!hasDate || !hasPrice) {
-      return { isError: true, message: "If prior sales were revealed, 'Date of Prior Sale/Transfer' and 'Price of Prior Sale/Transfer' for the Subject must greater than or less than  three years prior " };
+      return { isError: true, message: "Since prior sales were revealed, 'Date of Prior Sale/Transfer' and 'Price of Prior Sale/Transfer' for the Subject are required." };
     }
 
     const cleanNum = priorSalePriceStr.replace(/[$,\s]/g, '');
@@ -143,7 +143,7 @@ export const checkSubjectPriorSales = (field, text, data) => {
       if (!isNaN(priorSaleDate.getTime()) && !isNaN(asOfDate.getTime())) {
         const threeYears = 3 * 365 * 24 * 60 * 60 * 1000;
         if (asOfDate - priorSaleDate > threeYears || priorSaleDate > asOfDate) {
-          return { isError: true, message: "If prior sales were revealed, 'Date of Prior Sale/Transfer' and 'Price of Prior Sale/Transfer' for the Subject must greater than or less than  three years prior " };
+          return { isError: true, message: "Since prior sales were revealed, the Subject's 'Date of Prior Sale/Transfer' must be within 3 years prior to the effective date." };
         }
       }
     }
@@ -252,7 +252,7 @@ export const checkComparablePriorSales = (field, text, data) => {
 
       if (hasDate || hasPrice) {
         if (!hasDate || !hasPrice) {
-          return { isError: true, message: "If prior sales for comparables were revealed, at least one comparable must have 'Date of Prior Sale/Transfer' and 'Price of Prior Sale/Transfer' must blank ." };
+          return { isError: true, message: "Since no prior sales were revealed for comparables, both 'Date of Prior Sale/Transfer' and 'Price of Prior Sale/Transfer' must be blank or more than 1 year prior to the comparable's sale date." };
         }
         if (saleDateStr) {
           const priorSaleDate = parseAppraisalDate(priorSaleDateStr);
@@ -260,7 +260,7 @@ export const checkComparablePriorSales = (field, text, data) => {
           if (priorSaleDate && saleDate) {
             const oneYear = 365 * 24 * 60 * 60 * 1000;
             if (saleDate - priorSaleDate <= oneYear && priorSaleDate <= saleDate) {
-              return { isError: true, message: "If prior sales for comparables were revealed, at least one comparable must have 'Date of Prior Sale/Transfer' and 'Price of Prior Sale/Transfer' must blank ." };
+              return { isError: true, message: "Since no prior sales were revealed for comparables, both 'Date of Prior Sale/Transfer' and 'Price of Prior Sale/Transfer' must be blank or more than 1 year prior to the comparable's sale date." };
             }
           }
         }
@@ -298,7 +298,7 @@ export const checkComparablePriorSales = (field, text, data) => {
       }
     }
     if (!atLeastOneValid) {
-      return { isError: true, message: "If prior sales for comparables were revealed, at least one comparable must have 'Date of Prior Sale/Transfer' and 'Price of Prior Sale/Transfer' comparable sales for the year prior ." };
+      return { isError: true, message: "Since prior sales were revealed for comparables, at least one comparable must have a valid 'Date of Prior Sale/Transfer' and 'Price of Prior Sale/Transfer' within 1 year prior to its sale date." };
     }
   }
 
@@ -351,7 +351,7 @@ export const checkSubjectPriorSaleDate = (field, text, data, fieldPath, saleName
       if (priorSaleDate && asOfDate) {
         const threeYears = 3 * 365 * 24 * 60 * 60 * 1000;
         if (asOfDate - priorSaleDate <= threeYears || priorSaleDate > asOfDate) {
-          return { isError: true, message: "If prior sales were revealed, 'Date of Prior Sale/Transfer' and 'Price of Prior Sale/Transfer' for the Subject must blank or three years prior " };
+          return { isError: true, message: "Since no prior sales were revealed, 'Date of Prior Sale/Transfer' and 'Price of Prior Sale/Transfer' for the Subject must both be blank or more than 3 years prior to the effective date." };
         }
       }
     }
@@ -362,7 +362,7 @@ export const checkSubjectPriorSaleDate = (field, text, data, fieldPath, saleName
       if (priorSaleDate && asOfDate) {
         const threeYears = 3 * 365 * 24 * 60 * 60 * 1000;
         if (asOfDate - priorSaleDate > threeYears || priorSaleDate > asOfDate) {
-          return { isError: true, message: "If prior sales were revealed, 'Date of Prior Sale/Transfer' and 'Price of Prior Sale/Transfer' for the Subject must greater than or less than  three years prior " };
+          return { isError: true, message: "Since prior sales were revealed, the Subject's 'Date of Prior Sale/Transfer' must be within 3 years prior to the effective date." };
         }
       }
     }
@@ -423,7 +423,7 @@ export const checkCompPriorSaleDate = (field, text, data, fieldPath, saleName) =
     if (priorSaleDate && saleDate) {
       const oneYear = (365 * 24 * 60 * 60 * 1000) + (31 * 24 * 60 * 60 * 1000);
       if (priorSaleDate > saleDate || (saleDate - priorSaleDate) > oneYear) {
-        return { isError: true, message: "If prior sales for comparables were revealed, at least one comparable must have 'Date of Prior Sale/Transfer' and 'Price of Prior Sale/Transfer' comparable sales for the year prior ." };
+        return { isError: true, message: "Since prior sales were revealed for comparables, this comparable's 'Date of Prior Sale/Transfer' must be within 1 year prior to its sale date." };
       }
     }
   } else if (isDidNot) {

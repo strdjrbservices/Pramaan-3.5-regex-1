@@ -1030,18 +1030,54 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
     legal_desc = _get_t(subj, ".//{*}ParcelsLegalDescription") or _get_t(subj, ".//{*}LegalDescriptionText")
     apn = _get_t(subj, ".//{*}ParcelIdentifier") or _get_t(subj, ".//{*}AssessorParcelNumberIdentifier") or _get_t(subj, ".//{*}AssessorParcelNumberText")
     apn_desc = _get_t(subj, ".//{*}ParcelDescriptionClassificationType") or _get_t(subj, ".//{*}ParcelDescriptionText")
-    site_size = (
-        _get_t(subj, ".//{*}LotSizeAreaMeasure") or
-        _get_t(subj, ".//{*}SiteAreaSquareFeetNumber") or
-        _get_t(subj, ".//{*}SiteAreaMeasure") or
-        _get_t(subj, ".//{*}SiteAreaAcresNumber")
-    )
-    if site_size and "sq" not in site_size.lower() and "ac" not in site_size.lower():
+    def _extract_site_size_with_unit(el, alt_el=None) -> str:
+        """Extract site/lot size and preserve Acres vs Sq. Ft. unit from XML tag/attributes."""
+        candidates = [
+            (".//{*}LotSizeAreaMeasure", None),
+            (".//{*}SiteAreaSquareFeetNumber", "Sq. Ft."),
+            (".//{*}SiteAreaMeasure", None),
+            (".//{*}SiteAreaAcresNumber", "Acres"),
+        ]
+        found_el = None
+        default_unit = None
+        for xpath, d_unit in candidates:
+            for root_cand in ([el] + ([alt_el] if alt_el is not None else [])):
+                if root_cand is None:
+                    continue
+                node = root_cand.find(xpath)
+                if node is not None and (node.text or "").strip():
+                    found_el = node
+                    default_unit = d_unit
+                    break
+            if found_el is not None:
+                break
+        if found_el is None:
+            return ""
+        raw_val = (found_el.text or "").strip()
+        if "sq" in raw_val.lower() or "ac" in raw_val.lower():
+            return raw_val
+        unit_attr = (
+            found_el.attrib.get("AreaUnitOfMeasureType")
+            or found_el.attrib.get("UnitOfMeasureType")
+            or ""
+        ).strip()
+        unit_l = unit_attr.lower()
+        if "acre" in unit_l or default_unit == "Acres":
+            unit_label = "Acres"
+        elif "square" in unit_l or "sqft" in unit_l or "sq" in unit_l or default_unit == "Sq. Ft.":
+            unit_label = "Sq. Ft."
+        elif unit_attr:
+            unit_label = unit_attr
+        else:
+            unit_label = "Sq. Ft."
         try:
-            val_float = float(re.sub(r"[^\d.]", "", site_size))
-            site_size = f"{val_float:,.0f} Sq. Ft." if val_float.is_integer() else f"{val_float} Sq. Ft."
+            val_float = float(re.sub(r"[^\d.]", "", raw_val))
+            num_str = f"{val_float:,.0f}" if val_float.is_integer() else f"{val_float:g}"
+            return f"{num_str} {unit_label}".strip()
         except Exception:
-            site_size = f"{site_size} Sq. Ft."
+            return f"{raw_val} {unit_label}".strip()
+
+    site_size = _extract_site_size_with_unit(subj)
     site_value = _fmt_curr(_get_t(subj, ".//{*}SiteEstimatedValueAmount"))
     site_method = _get_t(subj, ".//{*}SiteValuationMethodType")
     site_reconcile = _get_t(subj, ".//{*}SiteEstimatedValueCommentDescription")
@@ -2477,16 +2513,7 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
         if c_prop_estate == "FeeSimple": c_prop_estate = "Fee Simple"
 
         c_site = p.find(".//{*}SITE")
-        c_site_size_raw = _get_t(p, ".//{*}LotSizeAreaMeasure") or _get_t(c_site, ".//{*}LotSizeAreaMeasure") or _get_t(p, ".//{*}SiteAreaSquareFeetNumber") or _get_t(p, ".//{*}SiteAreaMeasure")
-        c_site_size = ""
-        if c_site_size_raw:
-            try:
-                c_sf = float(re.sub(r"[^\d.]", "", str(c_site_size_raw)))
-                c_site_size = f"{c_sf:,.0f} Sq. Ft." if c_sf.is_integer() else f"{c_sf} Sq. Ft."
-            except Exception:
-                c_site_size = f"{c_site_size_raw} Sq. Ft."
-        else:
-            c_site_size = ""
+        c_site_size = _extract_site_size_with_unit(p, c_site)
 
         c_site_inf = _get_t(p, ".//{*}SiteInfluenceType") or _get_t(c_site, ".//{*}SiteInfluenceType")
         c_view = _get_t(p, ".//{*}ViewType")

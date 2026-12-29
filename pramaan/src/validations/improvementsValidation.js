@@ -344,7 +344,7 @@ export const checkUnits = (field, text, data = {}) => {
         return {
             isError: true,
             skipBlankFilter: true,
-            message: "'# of Units' cannot be blank. One of the fields must be selected."
+            message: "'# of Units' cannot be blank. Please select one of the options."
         };
     }
 
@@ -973,7 +973,7 @@ export const checkCarStorage = (field, text, data = {}) => {
                 return {
                     isError: true,
                     field,
-                    message: "Driveway is checked; '# of Cars' must be greater than 0 (entered 0 or blank is not allowed)."
+                    message: "Driveway is checked; '# of Cars' must be greater than 0 (cannot be 0 or blank)."
                 };
             }
             return { isMatch: true, field, message: `Valid: Driveway '# of Cars' is ${drivewayCars}.` };
@@ -1011,7 +1011,7 @@ export const checkCarStorage = (field, text, data = {}) => {
                 return {
                     isError: true,
                     field,
-                    message: "Garage is checked; '# of Cars' must be greater than 0 (entered 0 or blank is not allowed)."
+                    message: "Garage is checked; '# of Cars' must be greater than 0 (cannot be 0 or blank)."
                 };
             }
             return { isMatch: true, field, message: `Valid: Garage '# of Cars' is ${garageCars}.` };
@@ -1034,7 +1034,7 @@ export const checkCarStorage = (field, text, data = {}) => {
                 return {
                     isError: true,
                     field,
-                    message: "Carport is checked; '# of Cars' must be greater than 0 (entered 0 or blank is not allowed)."
+                    message: "Carport is checked; '# of Cars' must be greater than 0 (cannot be 0 or blank)."
                 };
             }
             return { isMatch: true, field, message: `Valid: Carport '# of Cars' is ${carportCars}.` };
@@ -1095,7 +1095,7 @@ export const checkCarStorage = (field, text, data = {}) => {
             return {
                 isError: true,
                 field,
-                message: "Driveway is checked; '# of Cars' must be greater than 0 (entered 0 or blank is not allowed)."
+                message: "Driveway is checked; '# of Cars' must be greater than 0 (cannot be 0 or blank)."
             };
         }
         if (!drivewaySurface || drivewaySurface.trim() === '' || drivewaySurface.toLowerCase() === 'none') {
@@ -1112,7 +1112,7 @@ export const checkCarStorage = (field, text, data = {}) => {
             return {
                 isError: true,
                 field,
-                message: "Garage is checked; '# of Cars' must be greater than 0 (entered 0 or blank is not allowed)."
+                message: "Garage is checked; '# of Cars' must be greater than 0 (cannot be 0 or blank)."
             };
         }
         if (!attachmentType) {
@@ -1129,7 +1129,7 @@ export const checkCarStorage = (field, text, data = {}) => {
             return {
                 isError: true,
                 field,
-                message: "Carport is checked; '# of Cars' must be greater than 0 (entered 0 or blank is not allowed)."
+                message: "Carport is checked; '# of Cars' must be greater than 0 (cannot be 0 or blank)."
             };
         }
         if (!attachmentType) {

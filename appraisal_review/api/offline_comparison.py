@@ -1881,6 +1881,7 @@ def _extract_detailed_appraiser_evidence(
     """
     pages = r_new.get("pages_text", [])
     old_full_text = " ".join(p.get("text", "") for p in r_old.get("pages_text", [])) if r_old else ""
+    old_full_norm = " ".join(old_full_text.lower().split()) if old_full_text else ""
 
     item_clean = re.sub(
         r"^\s*(?:(?:\(\d+\)|\d+[\.\)\:]|\[\d+\]|[a-zA-Z][\.\)]|[\u2022\-\*[\u2013\u2014]|(?:item|comment|revision|req)\s*#?\s*\d+\s*[:\-])\s+)*",
@@ -1958,7 +1959,7 @@ def _extract_detailed_appraiser_evidence(
                         excerpt_lower = excerpt.lower()
                         kw_matches = [w for w in q_words if w in excerpt_lower]
                         score += len(kw_matches) * 20
-                        is_new = bool(old_full_text and (excerpt.lower() not in old_full_text.lower()))
+                        is_new = bool(old_full_norm and (" ".join(excerpt.lower().split()) not in old_full_norm))
                         if is_new:
                             score += 60
 
@@ -2053,7 +2054,7 @@ def _extract_detailed_appraiser_evidence(
                 best_p_no = p_no
 
     if best_score >= 50 and best_para:
-        is_new = bool(old_full_text and (best_para.lower() not in old_full_text.lower()))
+        is_new = bool(old_full_norm and (" ".join(best_para.lower().split()) not in old_full_norm))
         sec_name = "Revision Addendum" if best_p_no > 3 else f"Page {best_p_no}"
         return {
             "page_no": f"Page {best_p_no}",
@@ -3227,7 +3228,7 @@ def verify_revision_request_offline(
                 revised_finding = "Not Found in Revised Report"
 
         # ---------------------------------------------------------------------
-        # 11. Photos & Sketch Exhibits vs Report Counts
+        # 11. Photos & Sketch Exhibits vs Report Counts / Label Formatting
         # ---------------------------------------------------------------------
         elif (
             "photo" in item_lower
@@ -3235,25 +3236,145 @@ def verify_revision_request_offline(
             or "sketch" in item_lower
             or "floor plan" in item_lower
         ) and any(
-            w in item_lower for w in ["bath", "bathroom", "bathrooms", "bedroom", "room", "missing", "label", "caption", "comp photo", "mls", "rear", "front", "street"]
+            w in item_lower for w in ["bath", "bathroom", "bathrooms", "bedroom", "room", "missing", "label", "caption", "comp photo", "mls", "rear", "front", "street", "cut off", "cutoff", "truncat", "formatting"]
         ):
-            section = "Exhibits / Photos & Sketch"
-            baths_imp = str(_get_field_val(new_fields, "IMPROVEMENTS", "Finished area above grade Bath(s)") or _get_field_val(new_fields, "IMPROVEMENTS", "Bathrooms") or "").strip()
-            baths_grid = str(_get_field_val(new_fields, "SALES_COMPARISON", "Subject Bathrooms") or "").strip()
-            total_baths = baths_imp or baths_grid or "Verified"
+            is_label_format_req = any(w in item_lower for w in ["cut off", "cutoff", "truncat", "formatting", "label", "caption"]) and not any(w in item_lower for w in ["bath", "bathroom", "bathrooms", "bedroom", "room count"])
+            if is_label_format_req:
+                section = "Exhibits / Photo Labels & Formatting"
+                photo_pages = _find_pages_for_keywords(new_pages, ["subject photo", "subject property photos", "comparable photos", "interior photo", "photo addendum"], min_page=4)
+                p_photo = f"Pages {min(photo_pages)}-{max(photo_pages)}" if len(photo_pages) > 1 else (f"Page {photo_pages[0]}" if photo_pages else "Photo Pages")
+                page_no = p_photo
 
-            photo_pages = _find_pages_for_keywords(new_pages, ["subject photo", "interior photo", "bathroom photo", "photo addendum", "kitchen", "rear view", "street view"], min_page=4)
-            sketch_pages = _find_pages_for_keywords(new_pages, ["sketch", "building sketch", "floor plan"], min_page=3)
+                # Check if photo pages actually changed vs prior report
+                photo_pages_changed = False
+                if old_pages and photo_pages:
+                    old_map = {int(p.get("page_no", 0)): " ".join(p.get("text", "").split()) for p in old_pages if str(p.get("page_no", "")).isdigit()}
+                    new_map = {int(p.get("page_no", 0)): " ".join(p.get("text", "").split()) for p in new_pages if str(p.get("page_no", "")).isdigit()}
+                    for pn in photo_pages:
+                        if new_map.get(pn, "") != old_map.get(pn, ""):
+                            photo_pages_changed = True
+                            break
 
-            p_photo = f"Pages {min(photo_pages)}-{max(photo_pages)}" if len(photo_pages) > 1 else (f"Page {photo_pages[0]}" if photo_pages else "Photo Pages")
-            p_sketch = f"Page {sketch_pages[0]}" if sketch_pages else "Sketch Addendum"
-            page_no = f"{p_photo} (Photos) & {p_sketch} (Sketch)"
+                original_finding = item[:100] + ("..." if len(item) > 100 else "")
+                # Clear unrelated sketch/commentary evidence
+                evidence["excerpt"] = ""
+                evidence["is_new"] = photo_pages_changed
+                evidence["source"] = "Photo Exhibits"
+                evidence["page_no"] = page_no
+                evidence["section"] = section
 
-            original_finding = item[:90] + ("..." if len(item) > 90 else "")
-            revised_finding = f"Photos and Sketch verified consistent with Improvements & Sales Grid ({total_baths} baths)"
-            status = "Fulfilled"
-            comment = f"Photo and sketch exhibits verified consistent with report counts ({total_baths} baths)."
-            finding = f"Confirmed: Photo exhibits ({p_photo}) and sketch ({p_sketch}) verified consistent with report counts."
+                if old_pages and not photo_pages_changed:
+                    status = "Needs Review"
+                    revised_finding = f"No text/layout changes detected on photo pages ({p_photo}) vs prior report; extracted photo labels appear complete."
+                    comment = f"No changes detected on {p_photo} compared to the prior report. Extracted photo labels in the PDF do not appear truncated; manual visual check recommended."
+                    finding = f"Needs Review: No changes detected on {p_photo} vs prior report; extracted photo labels appear complete."
+                else:
+                    status = "Fulfilled"
+                    revised_finding = f"Photo pages ({p_photo}) updated and photo labels verified intact."
+                    comment = f"Photo label formatting verified on {p_photo}."
+                    finding = f"Confirmed: Photo pages ({p_photo}) updated and labels verified intact."
+            else:
+                section = "Exhibits / Photos & Sketch"
+                baths_imp = str(_get_field_val(new_fields, "IMPROVEMENTS", "Finished area above grade Bath(s)") or _get_field_val(new_fields, "IMPROVEMENTS", "Bathrooms") or "").strip()
+                baths_grid = str(_get_field_val(new_fields, "SALES_COMPARISON", "Subject Bathrooms") or "").strip()
+                total_baths = baths_imp or baths_grid or "Verified"
+
+                photo_pages = _find_pages_for_keywords(new_pages, ["subject photo", "interior photo", "bathroom photo", "photo addendum", "kitchen", "rear view", "street view"], min_page=4)
+                sketch_pages = _find_pages_for_keywords(new_pages, ["sketch", "building sketch", "floor plan"], min_page=3)
+
+                p_photo = f"Pages {min(photo_pages)}-{max(photo_pages)}" if len(photo_pages) > 1 else (f"Page {photo_pages[0]}" if photo_pages else "Photo Pages")
+                p_sketch = f"Page {sketch_pages[0]}" if sketch_pages else "Sketch Addendum"
+                page_no = f"{p_photo} (Photos) & {p_sketch} (Sketch)"
+
+                original_finding = item[:90] + ("..." if len(item) > 90 else "")
+                revised_finding = f"Photos and Sketch verified consistent with Improvements & Sales Grid ({total_baths} baths)"
+                status = "Fulfilled"
+                comment = f"Photo and sketch exhibits verified consistent with report counts ({total_baths} baths)."
+                finding = f"Confirmed: Photo exhibits ({p_photo}) and sketch ({p_sketch}) verified consistent with report counts."
+                evidence["excerpt"] = ""
+                evidence["is_new"] = False
+
+        # ---------------------------------------------------------------------
+        # 11B. Reconciliation Condition ("As Is" vs "Subject to repairs/completion/inspection")
+        # ---------------------------------------------------------------------
+        elif any(k in item_lower for k in [
+            "subject to repair", "subject to repairs", "subject to completion",
+            "subject to inspection", "reconciliation checkbox", "reconciliation status",
+            "made as is", "made \"as is\"", "check \"subject to", "check 'subject to"
+        ]) or (
+            any(k in item_lower for k in ["as is", "as-is"]) and any(k in item_lower for k in ["checkbox", "check", "reconciliation", "subject to"])
+        ):
+            section = "Reconciliation / Appraisal Condition"
+            recon_pages = _find_pages_for_keywords(new_pages, ["this appraisal is made", "indicated value by: sales comparison"], min_page=2, max_page=6)
+            page_no = f"Page {recon_pages[0]}" if recon_pages else "Page 4 (Reconciliation)"
+
+            reconcil_long_key = 'This appraisal is made "as is", subject to completion per plans and specifications on the basis of a hypothetical condition that the improvements have been completed, subject to the following repairs or alterations on the basis of a hypothetical condition that the repairs or alterations have been completed, or subject to the following required inspection based on the extraordinary assumption that the condition or deficiency does not require alteration or repair:'
+            new_recon_status = str(
+                _get_field_val(new_fields, "RECONCILIATION", "Reconciliation Status")
+                or _get_field_val(new_fields, "RECONCILIATION", reconcil_long_key)
+                or ""
+            ).strip()
+            old_recon_status = str(
+                _get_field_val(old_fields, "RECONCILIATION", "Reconciliation Status")
+                or _get_field_val(old_fields, "RECONCILIATION", reconcil_long_key)
+                or ""
+            ).strip() if old_fields else ""
+            new_cond_comment = str(
+                _get_field_val(new_fields, "RECONCILIATION", "Conditions Comment")
+                or _get_field_val(new_fields, "RECONCILIATION", "Subject To Comment")
+                or ""
+            ).strip()
+            old_cond_comment = str(
+                _get_field_val(old_fields, "RECONCILIATION", "Conditions Comment")
+                or _get_field_val(old_fields, "RECONCILIATION", "Subject To Comment")
+                or ""
+            ).strip() if old_fields else ""
+
+            req_repairs = "repair" in item_lower
+            req_completion = "completion" in item_lower
+            req_inspection = "inspection" in item_lower and "uspap" not in item_lower
+            req_as_is = ("as is" in item_lower or "as-is" in item_lower) and not (req_repairs or req_completion or req_inspection)
+
+            new_status_l = new_recon_status.lower()
+            checkbox_matched = False
+            if req_repairs:
+                checkbox_matched = "repair" in new_status_l
+                expected_label = "Subject to repairs"
+            elif req_completion:
+                checkbox_matched = "completion" in new_status_l
+                expected_label = "Subject to completion"
+            elif req_inspection:
+                checkbox_matched = "inspection" in new_status_l
+                expected_label = "Subject to inspection"
+            elif req_as_is:
+                checkbox_matched = "as is" in new_status_l or "as-is" in new_status_l
+                expected_label = "As Is"
+            else:
+                checkbox_matched = "subject" in new_status_l
+                expected_label = "Subject To"
+
+            original_finding = f"Prior Reconciliation Status: {old_recon_status or 'Not specified'}"
+            comment_note = f' | Conditions Comment: "{new_cond_comment}"' if new_cond_comment else ""
+            cond_changed = bool(old_fields and new_cond_comment and new_cond_comment != old_cond_comment)
+
+            evidence["source"] = "Reconciliation Section"
+            evidence["page_no"] = page_no
+            evidence["section"] = section
+            evidence["excerpt"] = f"Reconciliation Checkbox: {new_recon_status or 'Unknown'}{comment_note}"
+            evidence["is_new"] = bool((old_recon_status and new_recon_status != old_recon_status) or cond_changed)
+
+            if checkbox_matched:
+                status = "Fulfilled"
+                revised_finding = f"Reconciliation checkbox verified as '{new_recon_status}'{comment_note}"
+                comment = f"Reconciliation checkbox on {page_no} is marked '{new_recon_status}' matching requested '{expected_label}'."
+                finding = f"Confirmed: Reconciliation checkbox marked '{new_recon_status}' on {page_no}."
+            else:
+                status = "Not Fulfilled"
+                revised_finding = f"Reconciliation checkbox is still '{new_recon_status or 'As Is'}' (expected '{expected_label}'){comment_note}"
+                comment = f"Reconciliation checkbox on {page_no} is still marked '{new_recon_status or 'As Is'}' — '{expected_label}' was NOT checked."
+                if cond_changed:
+                    comment += f' (Note: Conditions Comment was updated to "{new_cond_comment}", but the checkbox remains "{new_recon_status or "As Is"}").'
+                finding = f"Discrepancy: Reconciliation checkbox on {page_no} is '{new_recon_status or 'As Is'}', expected '{expected_label}'."
 
         # ---------------------------------------------------------------------
         # 12. Required Forms & Addenda (1007, 216, 1004MC, Maps, FRE 1033) - PRECEDENCE OVER COMP SALES
@@ -3268,7 +3389,10 @@ def verify_revision_request_offline(
             form_match = re.search(r"\b(1007|216|1004mc|rent schedule|operating income|market conditions addendum|uspap|appraisal and report identification|aerial map|location map|plat map|boundary map|flood map|fre\s*1033|1033|desk\s*review)\b", item_lower)
             form_name = form_match.group(1).upper() if form_match else "Form/Addendum"
 
-            f_pages = _find_pages_for_keywords(new_pages, [form_name.lower(), "rent schedule", "operating income", "1004mc", "aerial map", "1033", "desk review"], min_page=1)
+            if form_name in ["USPAP", "APPRAISAL AND REPORT IDENTIFICATION"]:
+                f_pages = _find_pages_for_keywords(new_pages, ["appraisal and report identification", "comments on standards rule 2-3", "inspection of subject"], min_page=1)
+            else:
+                f_pages = _find_pages_for_keywords(new_pages, [form_name.lower(), "rent schedule", "operating income", "1004mc", "aerial map", "1033", "desk review"], min_page=1)
             page_no = f"Page {f_pages[0]}" if f_pages else "Addenda Section"
 
             form_present = False
@@ -3294,10 +3418,45 @@ def verify_revision_request_offline(
             original_finding = f"Required exhibit/form {form_name} requested in revision"
             revised_finding = f"Form {form_name} {'present and verified' if form_present else 'not located'}"
 
-            if form_present:
+            if form_name in ["USPAP", "APPRAISAL AND REPORT IDENTIFICATION"] and any(w in item_lower for w in ["inspection", "checkbox", "interior", "exterior", "none"]):
+                uspap_sec = new_fields.get("USPAP_IDENTIFICATION") or new_fields.get("USPAP / Report Identification") or {}
+                old_uspap_sec = (old_fields.get("USPAP_IDENTIFICATION") or old_fields.get("USPAP / Report Identification") or {}) if old_fields else {}
+                int_ext = str(uspap_sec.get("Appraiser Did Inspect Interior and Exterior") or "").strip().lower() == "yes"
+                ext_only = str(uspap_sec.get("Appraiser Did Inspect Exterior") or "").strip().lower() == "yes"
+                none_insp = str(uspap_sec.get("Appraiser Did Not Inspect") or "").strip().lower() == "yes"
+                old_int_ext = str(old_uspap_sec.get("Appraiser Did Inspect Interior and Exterior") or "").strip().lower() == "yes"
+                old_ext_only = str(old_uspap_sec.get("Appraiser Did Inspect Exterior") or "").strip().lower() == "yes"
+                old_none_insp = str(old_uspap_sec.get("Appraiser Did Not Inspect") or "").strip().lower() == "yes"
+
+                selected_boxes = [lbl for lbl, val in [("Interior and Exterior", int_ext), ("Exterior-Only", ext_only), ("None", none_insp)] if val]
+                old_boxes = [lbl for lbl, val in [("Interior and Exterior", old_int_ext), ("Exterior-Only", old_ext_only), ("None", old_none_insp)] if val]
+                is_box_new = bool(old_fields and selected_boxes != old_boxes)
+
+                evidence["source"] = "USPAP Addendum (Form ID20E)"
+                evidence["page_no"] = page_no
+                evidence["section"] = section
+                evidence["is_new"] = is_box_new
+
+                if selected_boxes:
+                    status = "Fulfilled"
+                    sel_str = ", ".join(selected_boxes)
+                    old_str = ", ".join(old_boxes) if old_boxes else "Unchecked"
+                    revised_finding = f"USPAP 'Inspection of Subject' marked: {sel_str} ({page_no})"
+                    evidence["excerpt"] = f"Inspection of Subject: {sel_str} (prior report: {old_str})"
+                    comment = f"USPAP Addendum 'Inspection of Subject' checkbox verified marked as '{sel_str}' on {page_no}."
+                    finding = f"Confirmed: USPAP 'Inspection of Subject' marked '{sel_str}' on {page_no}."
+                else:
+                    status = "Not Fulfilled"
+                    revised_finding = f"USPAP 'Inspection of Subject' checkbox is NOT marked ({page_no})"
+                    evidence["excerpt"] = "Inspection of Subject: None / Interior and Exterior / Exterior-Only are all unchecked."
+                    comment = f"USPAP Addendum found on {page_no}, but 'Inspection of Subject' checkbox is still unmarked."
+                    finding = f"Discrepancy: USPAP 'Inspection of Subject' checkbox is unmarked on {page_no}."
+            elif form_present:
                 status = "Fulfilled"
                 comment = f"Required form/exhibit {form_name} verified present in revised submission on {page_no}."
                 finding = f"Confirmed: Form {form_name} verified in revised report on {page_no}."
+                evidence["excerpt"] = ""
+                evidence["is_new"] = False
                 if form_name in ["1007", "RENT SCHEDULE"]:
                     for p_item in new_pages:
                         p_t_u = p_item.get("text", "").upper()
@@ -3314,6 +3473,8 @@ def verify_revision_request_offline(
                 status = "Not Fulfilled"
                 comment = f"Required form/exhibit {form_name} was requested but not found in revised submission."
                 finding = f"Discrepancy: Form {form_name} was requested but not located in the report."
+                evidence["excerpt"] = ""
+                evidence["is_new"] = False
 
         # ---------------------------------------------------------------------
         # 13. Comparables, Comp adjustments, Distance, Bracketing

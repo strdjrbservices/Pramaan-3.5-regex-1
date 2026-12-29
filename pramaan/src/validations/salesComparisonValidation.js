@@ -1018,7 +1018,7 @@ export const checkLocationConsistency = (field, arg2, arg3, arg4, arg5) => {
         }
     } else {
         if (!adjustmentText) {
-            return { isError: true, message: `Warning: Location differs (Subject: '${subjectLocation}', Comp: '${compLocation}'), but no adjustment is made. An adjustment is required, even if 0.` };
+            return { isError: true, message: `Warning: Location differs (Subject: '${subjectLocation}', Comp: '${compLocation}'), but no adjustment is entered. An adjustment is required (even if $0).` };
         }
     }
     return { isMatch: true };

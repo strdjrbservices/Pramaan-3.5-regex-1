@@ -280,10 +280,10 @@ def normalize_date_str(raw: str) -> str:
     m_mmdd = re.match(r'^([0-1]\d)([0-3]\d)[/.,-](\d{4})$', clean)
     if m_mmdd:
         return f"{int(m_mmdd.group(1)):02d}/{int(m_mmdd.group(2)):02d}/{m_mmdd.group(3)}"
-    m_slash1 = re.match(r'^([0-1]?\d)[/.-]([0-3]\d)[1l|](\d{4})$', clean)
+    m_slash1 = re.match(r'^([0-1]?\d)[/.-]([0-3]\d)[1l|7](\d{4})$', clean)
     if m_slash1:
         return f"{int(m_slash1.group(1)):02d}/{int(m_slash1.group(2)):02d}/{m_slash1.group(3)}"
-    m_9dig = re.match(r'^([0-1]\d)([0-3]\d)[1l|](20\d{2})$', clean)
+    m_9dig = re.match(r'^([0-1]\d)([0-3]\d)[1l|7](20\d{2})$', clean)
     if m_9dig:
         return f"{int(m_9dig.group(1)):02d}/{int(m_9dig.group(2)):02d}/{m_9dig.group(3)}"
     m_8dig = re.match(r'^([0-1]\d)([0-3]\d)(20\d{2})$', clean)
@@ -549,8 +549,8 @@ def parse_eo_text(text: str, appraiser_hint: str = "") -> Dict[str, str]:
             for l in cand_lines:
                 if re.search(r'POLICY\s*PERIOD|ERRORS\s*(?:AND|&)\s*OMISSIONS|LIMIT\s*(?:OF|0)\s*LIABILITY|DEDUCTIBLE', l, re.I):
                     break
-                if not re.search(r'NAMED|INSURED|NOTICE|NQTICE|The\s+Errors|Errors|Omissions|Liability|Entors|Omis|cororege|afforded|allardud|basis|policy|carefully|carafully|discuss|agent|broker|brokor|Inception|Item\s*2|MAILING\s*ADDRESS', l, re.I):
-                    if re.match(r'^[A-Z][A-Za-z0-9\s.,:\'&\-/]{3,70}$', l) and not re.search(r'^\d+\s+[A-Za-z]', l):
+                if not re.search(r'NAMED|INSURED|NOTICE|NQTICE|The\s+Errors|Errors|Omissions|Liability|Entors|Omis|cororege|afforded|allardud|basis|policy|carefully|carafully|discuss|agent|broker|brokor|assurtrak|agsuntrak|producer|insurer|coverage|coverag|coyerges|affording|arforing|Inception|Item\s*2|MAILING\s*ADDRESS|@|\(\d{3}\)', l, re.I):
+                    if re.match(r'^[A-Z][A-Za-z0-9\s.,:\'&\-/]{3,70}$', l) and not re.search(r'^\d+\s+[A-Za-z]', l) and not re.search(r'\b\d{5}(?:[-.]\d{4})?\s*$', l):
                         res['E&O Insured'] = l
                         break
 
@@ -663,33 +663,127 @@ def parse_eo_text(text: str, appraiser_hint: str = "") -> Dict[str, str]:
     return res
 
 
-def extract_eo_insurance_from_doc(
+def _parse_eo_date_obj(date_str: str) -> Optional[datetime.date]:
+    """Parses a normalized E&O date string into a datetime.date, or None."""
+    if not date_str:
+        return None
+    clean = normalize_date_str(str(date_str))
+    for fmt in ("%m/%d/%Y", "%Y-%m-%d", "%m-%d-%Y"):
+        try:
+            return datetime.datetime.strptime(clean, fmt).date()
+        except ValueError:
+            pass
+    return None
+
+
+def _score_eo_candidate(cand: Dict[str, Any], raw_text: str = "") -> tuple:
+    """
+    Scores an extracted E&O copy so that when multiple E&O copies exist in a PDF,
+    an active (non-expired) and more complete Certificate/Declarations copy is preferred
+    over an expired or less complete copy.
+    """
+    today = datetime.date.today()
+    exp_date = _parse_eo_date_obj(cand.get("Policy Period To", ""))
+    is_active = 1 if (exp_date is not None and exp_date >= today) else 0
+
+    years = [int(y) for y in re.findall(r'\b(20\d{2})\b', raw_text or '')]
+    max_year = max(years) if years else 0
+    is_recent_year = 1 if (is_active or max_year >= today.year) else 0
+
+    if exp_date is not None:
+        exp_ordinal = exp_date.toordinal()
+    elif max_year:
+        exp_ordinal = datetime.date(max_year, 1, 1).toordinal()
+    else:
+        exp_ordinal = 0
+
+    completeness = sum(
+        1 for k in (
+            'E&O Insurance',
+            'Policy Period From',
+            'Policy Period To',
+            'E&O Carrier',
+            'E&O Insured',
+            'E&O Limit',
+            'E&O Deductible',
+        )
+        if cand.get(k)
+    )
+    is_cert_bonus = 1 if re.search(
+        r'CERTIFICATE\s+OF\s+(?:LIABILITY\s+)?INSURANCE|DECLARATIONS',
+        raw_text or '',
+        re.I,
+    ) else 0
+
+    return (is_active, is_recent_year, exp_ordinal, completeness, is_cert_bonus)
+
+
+def _run_windows_ocr(page, dpi: int = 300) -> str:
+    """
+    Offline, zero-cost fallback using Windows built-in Windows.Media.Ocr (WinRT).
+    Returns extracted text lines or '' on non-Windows / error.
+    """
+    if os.name != 'nt':
+        return ""
+    import tempfile
+    import subprocess
+    tmp_path = None
+    try:
+        pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB)
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
+            tmp_path = tf.name
+        pix.save(tmp_path)
+        ps_script = (
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+            "Add-Type -AssemblyName System.Runtime.WindowsRuntime; "
+            "[Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime] | Out-Null; "
+            "[Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime] | Out-Null; "
+            "[Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime] | Out-Null; "
+            "function Await($WinRtTask, $ResultType) { "
+            "$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0].MakeGenericMethod($ResultType); "
+            "$netTask = $asTask.Invoke($null, @($WinRtTask)); $netTask.Wait(-1) | Out-Null; $netTask.Result }; "
+            f"$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync('{tmp_path}')) ([Windows.Storage.StorageFile]); "
+            "$stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream]); "
+            "$decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder]); "
+            "$bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap]); "
+            "$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages(); "
+            "$result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult]); "
+            "foreach ($line in $result.Lines) { Write-Output $line.Text }"
+        )
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+        )
+        if proc.returncode == 0 and proc.stdout:
+            return proc.stdout.strip()
+    except Exception:
+        pass
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
+    return ""
+
+
+def _extract_eo_from_page(
     doc: pymupdf.Document,
+    eo_page_idx: int,
     use_ocr: bool = True,
     appraiser_hint: str = "",
-    pages_text: Optional[List[str]] = None,
-) -> Dict[str, str]:
-    """
-    Locates the E&O (Errors & Omissions) Insurance page within a PDF Document
-    and extracts:
-      - 'E&O': 'Present' or 'Absent'
-      - 'E&O Present': 'Present' or 'Absent'
-      - 'E&O Insurance': Policy / Certificate Number
-      - 'Policy Period From': Start / Inception / Effective Date
-      - 'Policy Period To': Expiration / End Date
-      - 'E&O Insured': Named Insured
-      - 'E&O Carrier': Insurance Company
-      - 'E&O Limit': Limit of Liability
-      - 'E&O Deductible': Deductible
-    Works seamlessly for both native text pages and scanned image exhibits.
-    Zero hardcoded values.
-    """
-    result = {
-        'E&O': 'Absent',
-        'E&O Present': 'Absent',
-        'E&O Attached': 'No',
-        'has_eo': False,
-        'E&O Page': '',
+) -> Dict[str, Any]:
+    """Extracts E&O fields and preview from a single candidate page index."""
+    result: Dict[str, Any] = {
+        'E&O': 'Present',
+        'E&O Present': 'Present',
+        'E&O Attached': 'Yes',
+        'has_eo': True,
+        'E&O Page': eo_page_idx + 1,
         'E&O Insurance': '',
         'Policy Period From': '',
         'Policy Period To': '',
@@ -697,141 +791,13 @@ def extract_eo_insurance_from_doc(
         'E&O Carrier': '',
         'E&O Limit': '',
         'E&O Deductible': '',
-        'base64_preview': ''
+        'base64_preview': '',
     }
-    if doc is None or len(doc) == 0:
-        return result
-
-    eo_page_idx = None
-    page_texts = (
-        pages_text
-        if (pages_text is not None and len(pages_text) == len(doc))
-        else [p.get_text('text') or '' for p in doc]
-    )
-
-    # Step 1: Find candidate E&O page index from cached page texts
-    for idx, t in enumerate(page_texts):
-        lines = [ln.strip() for ln in t.split('\n') if ln.strip()]
-        header_lines = lines[:10]
-
-        is_eo_page = False
-        for hl in header_lines:
-            hl_upper = hl.upper()
-            if re.search(r'^\s*(?:E\s*[\/&]\s*O|E\s+and\s+O|E-O|ERRORS\s*(?:AND|&)\s*OMISSIONS)(?:\s*(?:INSURANCE|COVERAGE|POLICY))?\s*$', hl, re.I):
-                is_eo_page = True
-                break
-            if re.search(r'\b(?:E\s*[\/&]\s*O|E\s+and\s+O|E-O)(?:\s*(?:INSURANCE|COVERAGE|POLICY))?\b', hl_upper):
-                is_eo_page = True
-                break
-            if 'ERRORS & OMISSIONS' in hl_upper or 'ERRORS AND OMISSIONS' in hl_upper:
-                is_eo_page = True
-                break
-            if 'CERTIFICATE OF' in hl_upper and 'INSURANCE' in hl_upper:
-                is_eo_page = True
-                break
-            if 'APPRAISERS ADVANTAGE' in hl_upper or 'PROFESSIONAL LIABILITY' in hl_upper or 'E&O COVERAGE' in hl_upper:
-                is_eo_page = True
-                break
-
-        if not is_eo_page and re.search(r'\b(?:E\s*[\/&]\s*O|E\s+and\s+O|E-O)(?:\s*(?:Insurance|Coverage|Policy))?\b', t, re.I):
-            is_eo_page = True
-        if not is_eo_page and re.search(r'Errors\s*(?:and|&)\s*Omissions(?:\s*(?:Insurance|Coverage|Policy))?', t, re.I):
-            is_eo_page = True
-        if not is_eo_page and re.search(r'Certificate\s+of\s+(?:Liability\s+)?Insurance', t, re.I):
-            is_eo_page = True
-        if not is_eo_page and re.search(r'Appraisers\s+Advantage|Professional\s+Liability(?:\s+Insurance)?', t, re.I):
-            is_eo_page = True
-
-        if is_eo_page:
-            eo_page_idx = idx
-            break
-
-    # Step 1.5: If still not found and use_ocr is True, check candidate scanned exhibit pages
-    if eo_page_idx is None and use_ocr:
-        _non_eo_re = re.compile(
-            r'\b(?:PHOTO\s+ADDENDUM|SUBJECT\s+(?:PROPERTY\s+)?PHOTO|COMPARABLE\s+(?:PROPERTY\s+|RENTAL\s+)?PHOTO|'
-            r'INTERIOR\s+PHOTO|EXTERIOR\s+PHOTO|LOCATION\s+MAP|AERIAL\s+MAP|FLOOD\s+MAP|PLAT\s+MAP|'
-            r'BUILDING\s+SKETCH|FLOOR\s*PLAN|SKETCH\s+ADDENDUM)\b',
-            re.I,
-        )
-        candidate_indices = []
-        for idx in range(len(doc) - 1, -1, -1):
-            pt_stripped = page_texts[idx].strip()
-            if len(pt_stripped) < 350 and not _non_eo_re.search(pt_stripped) and len(doc[idx].get_images()) > 0:
-                candidate_indices.append(idx)
-            if len(candidate_indices) >= 20:
-                break
-
-        pytess = _get_pytesseract()
-        _eo_hdr_re = re.compile(
-            r'\b(?:E\s*[\/&]\s*O|E\s+and\s+O|E-O)(?:\s*(?:Insurance|Coverage|Policy))?\b|'
-            r'(?:Errors|Entors|Ettors)\s*(?:and|&|Wid)\s*Om[a-z]{3,12}|'
-            r'Certificate\s*of\s*(?:Liability\s*)?Insurance|'
-            r'Professional\s*Liab(?:ility|\.)?|'
-            r'Appraisers\s*Advantage|'
-            r'(?:Policy\s*Period[\s\S]{0,60}(?:Named\s*Insured|Declarations|Continental\s*Casualty|Limits?\s*of\s*Liability))|'
-            r'(?:Named\s*Insured[\s\S]{0,80}Policy\s*Period)',
-            re.I,
-        )
-
-        def _ocr_check_candidate(c_idx: int, img_np: np.ndarray) -> Optional[int]:
-            try:
-                header_ocr_text = ""
-                res_boxes = _run_ocr_boxes(img_np)
-                if res_boxes:
-                    header_ocr_text = clean_ocr_text(" ".join(b[1] for b in res_boxes))
-                elif pytess is not None:
-                    header_ocr_text = clean_ocr_text(pytess.image_to_string(Image.fromarray(img_np)))
-                if header_ocr_text and _eo_hdr_re.search(header_ocr_text):
-                    return c_idx
-            except Exception:
-                pass
-            return None
-
-        # Render clips on main thread (PyMuPDF is not thread-safe) in small batches and OCR in parallel
-        batch_size = 4
-        for start in range(0, len(candidate_indices), batch_size):
-            batch = candidate_indices[start:start + batch_size]
-            rendered = []
-            for c_idx in batch:
-                try:
-                    p = doc[c_idx]
-                    rect = p.rect
-                    clip_rect = pymupdf.Rect(rect.x0, rect.y0, rect.x1, rect.y0 + rect.height * 0.60)
-                    pix = p.get_pixmap(dpi=100, clip=clip_rect, colorspace=pymupdf.csRGB)
-                    rendered.append((c_idx, _pixmap_to_numpy(pix)))
-                except Exception:
-                    pass
-            if not rendered:
-                continue
-            if len(rendered) == 1:
-                hit = _ocr_check_candidate(rendered[0][0], rendered[0][1])
-                if hit is not None:
-                    eo_page_idx = hit
-                    break
-            else:
-                with ThreadPoolExecutor(max_workers=min(4, len(rendered))) as pool:
-                    results = list(pool.map(lambda item: _ocr_check_candidate(item[0], item[1]), rendered))
-                hit = next((r for r in results if r is not None), None)
-                if hit is not None:
-                    eo_page_idx = hit
-                    break
-
-    if eo_page_idx is None:
-        result['E&O'] = 'Absent'
-        result['E&O Present'] = 'Absent'
-        return result
-
-    # An E&O page was found!
-    result['E&O'] = 'Present'
-    result['E&O Present'] = 'Present'
-    result['E&O Attached'] = 'Yes'
-    result['has_eo'] = True
-    result['E&O Page'] = eo_page_idx + 1
 
     page = doc[eo_page_idx]
     native_text = page.get_text('text')
     spatial_text = _get_spatial_page_text(page)
+    combined_raw_text = "\n".join(t for t in (native_text, spatial_text) if t)
 
     # Render high-res preview pixmap
     try:
@@ -855,6 +821,7 @@ def extract_eo_insurance_from_doc(
 
     # If all primary fields found, return
     if result.get('E&O Insurance') and result.get('Policy Period From') and result.get('Policy Period To') and result.get('E&O Carrier') and result.get('E&O Insured') and result.get('E&O Limit'):
+        result['_raw_ocr_text'] = combined_raw_text
         return result
 
     # Step 3: If key fields are incomplete and page has images, run RapidOCR (200 DPI) + OpenCV row-strip fallback
@@ -878,6 +845,8 @@ def extract_eo_insurance_from_doc(
 
                 spatial_ocr_text = _reconstruct_lines_from_ocr_boxes(ocr_boxes)
                 raw_ocr_text = '\n'.join(box_text.strip() for _, box_text, _ in ocr_boxes if box_text.strip())
+                if raw_ocr_text:
+                    combined_raw_text = (combined_raw_text + "\n" + raw_ocr_text).strip()
                 policy_num_box = None
                 prefix_box = None
                 named_box = None
@@ -932,18 +901,19 @@ def extract_eo_insurance_from_doc(
                     if best_val:
                         result['E&O Insurance'] = f"{prefix_val} {best_val}".strip() if prefix_val else best_val
 
-                # Left-column Named Insured lookup below 'NAMED INSURED' header (avoids right-column Notice text)
+                # Named Insured lookup below 'NAMED INSURED' header (handles both left-column Declarations and right-column ACORD 25)
                 if not result.get('E&O Insured') and named_box is not None:
                     n_x0 = named_box[0][0]
-                    n_x1 = named_box[1][0]
                     n_y1 = named_box[2][1]
-                    mid_x = img.width * 0.52
+                    mid_x = img.width * 0.50
+                    is_right_col = n_x0 >= mid_x * 0.88
                     cands = []
                     for bbox, box_text, prob in ocr_boxes:
                         t_val = box_text.strip()
                         b_x0, b_y0 = bbox[0][0], bbox[0][1]
-                        if 5 <= (b_y0 - n_y1) <= 75 and b_x0 < mid_x and abs(b_x0 - n_x0) <= 80:
-                            if t_val and not re.match(r'^\d+\s+[A-Za-z]', t_val) and not re.search(r'NOTICE|POLICY|ERRORS|OMISSIONS|NAMED|INSURED|MAILING|ADDRESS|ADORESS', t_val, re.I):
+                        in_expected_col = (b_x0 >= mid_x * 0.88) if is_right_col else (b_x0 < mid_x and abs(b_x0 - n_x0) <= 80)
+                        if 5 <= (b_y0 - n_y1) <= 75 and in_expected_col:
+                            if t_val and not re.match(r'^\d+\s+[A-Za-z]', t_val) and not re.search(r'NOTICE|POLICY|ERRORS|OMISSIONS|NAMED|INSURED|MAILING|ADDRESS|ADORESS|PRODUCER|ASSURTRAK|AGSUNTRAK|BROKER', t_val, re.I):
                                 cands.append((b_y0, b_x0, t_val))
                     if cands:
                         cands.sort()
@@ -1005,6 +975,8 @@ def extract_eo_insurance_from_doc(
                 pix = page.get_pixmap(dpi=150)
                 img = Image.open(io.BytesIO(pix.tobytes('png')))
                 tess_text = pytess.image_to_string(img)
+                if tess_text:
+                    combined_raw_text = (combined_raw_text + "\n" + tess_text).strip()
                 tess_parsed = parse_eo_text(tess_text, appraiser_hint=appraiser_hint)
                 for k, v in tess_parsed.items():
                     if not result.get(k) and v:
@@ -1012,19 +984,205 @@ def extract_eo_insurance_from_doc(
             except Exception as e:
                 print(f"[eo_extractor] PyTesseract extraction error: {e}")
 
-    # Ensure E&O is marked Present if we found an E&O page or an E&O Insurance policy number
-    if result.get('E&O Insurance') or eo_page_idx is not None:
-        result['E&O'] = 'Present'
-        result['E&O Present'] = 'Present'
-        result['E&O Attached'] = 'Yes'
-        result['has_eo'] = True
-    else:
+        # Offline, free Windows.Media.Ocr fallback if key fields are still missing
+        if os.name == 'nt' and not (
+            result.get('E&O Insurance') and result.get('Policy Period From') and result.get('Policy Period To')
+            and result.get('E&O Carrier') and result.get('E&O Insured') and result.get('E&O Limit')
+        ):
+            win_text = _run_windows_ocr(page, dpi=300)
+            if win_text:
+                combined_raw_text = (combined_raw_text + "\n" + win_text).strip()
+                win_parsed = parse_eo_text(win_text, appraiser_hint=appraiser_hint)
+                for k, v in win_parsed.items():
+                    if not result.get(k) and v:
+                        result[k] = v
+
+    result['_raw_ocr_text'] = combined_raw_text
+    result['E&O'] = 'Present'
+    result['E&O Present'] = 'Present'
+    result['E&O Attached'] = 'Yes'
+    result['has_eo'] = True
+    return result
+
+
+def extract_eo_insurance_from_doc(
+    doc: pymupdf.Document,
+    use_ocr: bool = True,
+    appraiser_hint: str = "",
+    pages_text: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """
+    Locates all E&O (Errors & Omissions) Insurance pages within a PDF Document,
+    extracts each copy, and selects the best/active (non-expired, latest expiration,
+    most complete) E&O copy as the primary result while also returning `eo_copies`.
+    Works seamlessly for both native text pages and scanned image exhibits.
+    Zero hardcoded values.
+    """
+    result: Dict[str, Any] = {
+        'E&O': 'Absent',
+        'E&O Present': 'Absent',
+        'E&O Attached': 'No',
+        'has_eo': False,
+        'E&O Page': '',
+        'E&O Insurance': '',
+        'Policy Period From': '',
+        'Policy Period To': '',
+        'E&O Insured': '',
+        'E&O Carrier': '',
+        'E&O Limit': '',
+        'E&O Deductible': '',
+        'base64_preview': '',
+        'eo_count': 0,
+        'eo_copies': [],
+    }
+    if doc is None or len(doc) == 0:
+        return result
+
+    eo_page_indices: List[int] = []
+    page_texts = (
+        pages_text
+        if (pages_text is not None and len(pages_text) == len(doc))
+        else [p.get_text('text') or '' for p in doc]
+    )
+
+    # Step 1: Find ALL candidate E&O page indices from cached page texts
+    for idx, t in enumerate(page_texts):
+        lines = [ln.strip() for ln in t.split('\n') if ln.strip()]
+        header_lines = lines[:10]
+
+        is_eo_page = False
+        for hl in header_lines:
+            hl_upper = hl.upper()
+            if re.search(r'^\s*(?:E\s*[\/&]\s*O|E\s+and\s+O|E-O|ERRORS\s*(?:AND|&)\s*OMISSIONS)(?:\s*(?:INSURANCE|COVERAGE|POLICY))?\s*$', hl, re.I):
+                is_eo_page = True
+                break
+            if re.search(r'\b(?:E\s*[\/&]\s*O|E\s+and\s+O|E-O)(?:\s*(?:INSURANCE|COVERAGE|POLICY))?\b', hl_upper):
+                is_eo_page = True
+                break
+            if 'ERRORS & OMISSIONS' in hl_upper or 'ERRORS AND OMISSIONS' in hl_upper:
+                is_eo_page = True
+                break
+            if 'CERTIFICATE OF' in hl_upper and 'INSURANCE' in hl_upper:
+                is_eo_page = True
+                break
+            if 'APPRAISERS ADVANTAGE' in hl_upper or 'PROFESSIONAL LIABILITY' in hl_upper or 'E&O COVERAGE' in hl_upper:
+                is_eo_page = True
+                break
+
+        if not is_eo_page and re.search(r'\b(?:E\s*[\/&]\s*O|E\s+and\s+O|E-O)(?:\s*(?:Insurance|Coverage|Policy))?\b', t, re.I):
+            is_eo_page = True
+        if not is_eo_page and re.search(r'Errors\s*(?:and|&)\s*Omissions(?:\s*(?:Insurance|Coverage|Policy))?', t, re.I):
+            is_eo_page = True
+        if not is_eo_page and re.search(r'Certificate\s+of\s+(?:Liability\s+)?Insurance', t, re.I):
+            is_eo_page = True
+        if not is_eo_page and re.search(r'Appraisers\s+Advantage|Professional\s+Liability(?:\s+Insurance)?', t, re.I):
+            is_eo_page = True
+
+        if is_eo_page and idx not in eo_page_indices:
+            eo_page_indices.append(idx)
+
+    # Step 1.5: Check candidate scanned exhibit pages when use_ocr is True (collect ALL E&O copies, don't break on first)
+    if use_ocr:
+        _non_eo_re = re.compile(
+            r'\b(?:PHOTO\s+ADDENDUM|SUBJECT\s+(?:PROPERTY\s+)?PHOTO|COMPARABLE\s+(?:PROPERTY\s+|RENTAL\s+)?PHOTO|'
+            r'INTERIOR\s+PHOTO|EXTERIOR\s+PHOTO|LOCATION\s+MAP|AERIAL\s+MAP|FLOOD\s+MAP|PLAT\s+MAP|'
+            r'BUILDING\s+SKETCH|FLOOR\s*PLAN|SKETCH\s+ADDENDUM)\b',
+            re.I,
+        )
+        candidate_indices = []
+        for idx in range(len(doc) - 1, -1, -1):
+            if idx in eo_page_indices:
+                continue
+            pt_stripped = page_texts[idx].strip()
+            if len(pt_stripped) < 350 and not _non_eo_re.search(pt_stripped) and len(doc[idx].get_images()) > 0:
+                candidate_indices.append(idx)
+            if len(candidate_indices) >= 20:
+                break
+
+        pytess = _get_pytesseract()
+        _eo_hdr_re = re.compile(
+            r'\b(?:E\s*[\/&]\s*O|E\s+and\s+O|E-O)(?:\s*(?:Insurance|Coverage|Policy))?\b|'
+            r'(?:Errors|Entors|Ettors)\s*(?:and|&|Wid)\s*Om[a-z]{3,12}|'
+            r'Certificate\s*of\s*(?:Liability\s*)?Insurance|'
+            r'Professional\s*Liab(?:ility|\.)?|'
+            r'Appraisers\s*Advantage|'
+            r'(?:Policy\s*Period[\s\S]{0,60}(?:Named\s*Insured|Declarations|Continental\s*Casualty|Limits?\s*of\s*Liability))|'
+            r'(?:Named\s*Insured[\s\S]{0,80}Policy\s*Period)',
+            re.I,
+        )
+
+        def _ocr_check_candidate(c_idx: int, img_np: np.ndarray) -> Optional[int]:
+            try:
+                header_ocr_text = ""
+                res_boxes = _run_ocr_boxes(img_np)
+                if res_boxes:
+                    header_ocr_text = clean_ocr_text(" ".join(b[1] for b in res_boxes))
+                elif pytess is not None:
+                    header_ocr_text = clean_ocr_text(pytess.image_to_string(Image.fromarray(img_np)))
+                if header_ocr_text and _eo_hdr_re.search(header_ocr_text):
+                    return c_idx
+            except Exception:
+                pass
+            return None
+
+        # Render clips on main thread (PyMuPDF is not thread-safe) in small batches and OCR in parallel
+        batch_size = 4
+        for start in range(0, len(candidate_indices), batch_size):
+            batch = candidate_indices[start:start + batch_size]
+            rendered = []
+            for c_idx in batch:
+                try:
+                    p = doc[c_idx]
+                    rect = p.rect
+                    clip_rect = pymupdf.Rect(rect.x0, rect.y0, rect.x1, rect.y0 + rect.height * 0.60)
+                    pix = p.get_pixmap(dpi=100, clip=clip_rect, colorspace=pymupdf.csRGB)
+                    rendered.append((c_idx, _pixmap_to_numpy(pix)))
+                except Exception:
+                    pass
+            if not rendered:
+                continue
+            if len(rendered) == 1:
+                hit = _ocr_check_candidate(rendered[0][0], rendered[0][1])
+                if hit is not None and hit not in eo_page_indices:
+                    eo_page_indices.append(hit)
+            else:
+                with ThreadPoolExecutor(max_workers=min(4, len(rendered))) as pool:
+                    results = list(pool.map(lambda item: _ocr_check_candidate(item[0], item[1]), rendered))
+                for hit in results:
+                    if hit is not None and hit not in eo_page_indices:
+                        eo_page_indices.append(hit)
+
+    if not eo_page_indices:
         result['E&O'] = 'Absent'
         result['E&O Present'] = 'Absent'
-        result['E&O Attached'] = 'No'
-        result['has_eo'] = False
+        return result
 
-    return result
+    # Extract each candidate E&O page and pick the best (non-expired, latest expiration, most complete) copy
+    extracted_copies = []
+    for idx in eo_page_indices:
+        cand = _extract_eo_from_page(doc, idx, use_ocr=use_ocr, appraiser_hint=appraiser_hint)
+        raw_ocr_txt = cand.pop('_raw_ocr_text', '')
+        score = _score_eo_candidate(cand, raw_ocr_txt)
+        extracted_copies.append((score, cand))
+
+    extracted_copies.sort(key=lambda item: item[0], reverse=True)
+    best_copy = dict(extracted_copies[0][1])
+    best_copy['eo_count'] = len(extracted_copies)
+    best_copy['eo_copies'] = [c for _, c in extracted_copies]
+
+    # Ensure E&O is marked Present if we found an E&O page or an E&O Insurance policy number
+    if best_copy.get('E&O Insurance') or eo_page_indices:
+        best_copy['E&O'] = 'Present'
+        best_copy['E&O Present'] = 'Present'
+        best_copy['E&O Attached'] = 'Yes'
+        best_copy['has_eo'] = True
+    else:
+        best_copy['E&O'] = 'Absent'
+        best_copy['E&O Present'] = 'Absent'
+        best_copy['E&O Attached'] = 'No'
+        best_copy['has_eo'] = False
+
+    return best_copy
 
 
 def extract_eo_copy_data(page, p_no: int, use_ocr: bool = True, appraiser_hint: str = "") -> Dict[str, Any]:

@@ -339,7 +339,7 @@ export const checkBplCostApproachReplication = (field, text, data) => {
         return {
             isError: true,
             skipBlankFilter: true,
-            message: "the take the advise from the team"
+            message: "Cost Approach is required for this BPL client and cannot be marked as not developed. Please consult the team before proceeding."
         };
     }
 
@@ -348,7 +348,7 @@ export const checkBplCostApproachReplication = (field, text, data) => {
         return {
             isError: true,
             skipBlankFilter: true,
-            message: "Cost Approach section must be full filled for BPL client. All cost approach values must be present."
+            message: "Cost Approach section must be fully completed for this BPL client. All cost approach values are required."
         };
     }
 
@@ -356,14 +356,14 @@ export const checkBplCostApproachReplication = (field, text, data) => {
         return {
             isError: true,
             skipBlankFilter: true,
-            message: "Provide adequate information for the lender/client to replicate the below cost figures and calculations cannot be blank for BPL client."
+            message: "'Provide adequate information for the lender/client to replicate the below cost figures and calculations' cannot be blank for this BPL client."
         };
     }
 
     return {
         isMatch: true,
         skipBlankFilter: true,
-        message: "Cost Approach section is fulfilled for BPL client."
+        message: "Cost Approach section is complete for this BPL client."
     };
 };
 
@@ -399,14 +399,14 @@ export const checkIndicatedValueByCostApproach = (field, text, data, path, saleN
             return {
                 isError: true,
                 skipBlankFilter: true,
-                message: "the take the advise from the team"
+                message: "Cost Approach is required for this BPL client and cannot be marked as not developed. Please consult the team before proceeding."
             };
         }
         if (!value || isNaN(cleanNum) || cleanNum === 0 || !isCostApproachFulfilled(data)) {
             return {
                 isError: true,
                 skipBlankFilter: true,
-                message: "Cost Approach section must be full filled for BPL client. All cost approach values must be present."
+                message: "Cost Approach section must be fully completed for this BPL client. All cost approach values are required."
             };
         }
     }
@@ -569,7 +569,7 @@ export const checkCostApproachFieldsNotBlank = (field, text, data) => {
                 return {
                     isError: true,
                     skipBlankFilter: true,
-                    message: "the take the advise from the team"
+                    message: "Cost Approach is required for this BPL client and cannot be marked as not developed. Please consult the team before proceeding."
                 };
             }
             if (!trimmedText) {
