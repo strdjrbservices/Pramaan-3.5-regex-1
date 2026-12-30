@@ -3315,8 +3315,35 @@ def extract_fields_from_uad36_xml(xml_path_or_bytes: Any, extract_images: bool =
 
     unit_tot_rooms = 0
     try:
-        if bedrooms_cnt or full_baths_cnt or half_baths_cnt:
-            unit_tot_rooms = int(bedrooms_cnt or 0) + int(full_baths_cnt or 0) + int(half_baths_cnt or 0) + 2
+        _non_habitable_re = re.compile(
+            r'bath|toilet|powder|lavatory|laundry|utility|mechanical|garage|carport|'
+            r'hall|foyer|entry|closet|pantry|storage|mudroom|basement|attic|porch|patio|deck|balcony',
+            re.I
+        )
+        _rooms_elems = subj.findall(".//{*}ROOM") if subj is not None else []
+        if _rooms_elems:
+            _above_fin_lvls = set()
+            for _lvl in (subj.findall(".//{*}LEVEL") if subj is not None else []):
+                _lt = _get_t(_lvl, ".//{*}LevelType")
+                _gt = _get_t(_lvl, ".//{*}GradeLevelType")
+                _fm = _get_t(_lvl, ".//{*}LevelFinishedAreaMeasure")
+                if _lt and "BelowGrade" not in _gt and _fm and _fm != "0":
+                    _above_fin_lvls.add(_lt)
+            for _rm in _rooms_elems:
+                _r_lvl = _get_t(_rm, ".//{*}LevelType")
+                if _above_fin_lvls:
+                    if _r_lvl not in _above_fin_lvls:
+                        continue
+                elif "BelowGrade" in _r_lvl:
+                    continue
+                _rt = _get_t(_rm, ".//{*}RoomType")
+                _ro = _get_t(_rm, ".//{*}RoomTypeOtherDescription")
+                _rn = _ro if (_rt == "Other" and _ro) else _rt
+                if _rn and not _non_habitable_re.search(_rn):
+                    unit_tot_rooms += 1
+        elif bedrooms_cnt:
+            # Fallback only when no ROOM elements exist; exclude bathrooms per ANSI/Fannie Mae
+            unit_tot_rooms = int(bedrooms_cnt or 0) + 2
     except Exception:
         unit_tot_rooms = 0
     unit_rooms_str = str(unit_tot_rooms) if unit_tot_rooms > 0 else ""

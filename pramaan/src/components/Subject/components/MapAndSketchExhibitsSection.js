@@ -979,7 +979,7 @@ const getImprovementsRoomCounts = (data, allData, isV1 = false) => {
       const sumBeds = aboveFinLevels.reduce((acc, l) => acc + l.bedrooms, 0);
       if (sumBeds > 0) rawBeds = String(sumBeds);
     }
-    if (!rawRooms && aboveFinLevels.length > 0) {
+    if (aboveFinLevels.length > 0) {
       const sumRooms = aboveFinLevels.reduce((acc, l) => acc + l.habitableRooms, 0);
       if (sumRooms > 0) rawRooms = String(sumRooms);
     }

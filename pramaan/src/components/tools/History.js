@@ -24,7 +24,8 @@ import {
   DialogTitle,
   Select,
   MenuItem,
-  Chip
+  Chip,
+  Checkbox
 } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
@@ -42,6 +43,9 @@ const History = () => {
   const [isAdmin, setIsAdmin] = useState(false);
   const [openDeleteConfirm, setOpenDeleteConfirm] = useState(false);
   const [reportToDelete, setReportToDelete] = useState(null);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [openBulkDeleteConfirm, setOpenBulkDeleteConfirm] = useState(false);
+  const [deletingMultiple, setDeletingMultiple] = useState(false);
   const [processingId, setProcessingId] = useState(null);
   const [filters, setFilters] = useState({
     file_name: '',
@@ -123,12 +127,76 @@ const History = () => {
       }
 
       setReports(prevReports => prevReports.filter(report => report.id !== reportToDelete.id));
+      setSelectedIds(prev => prev.filter(id => id !== reportToDelete.id));
       setError('');
     } catch (err) {
       console.error("Error deleting report:", err);
       setError('Could not delete the report. Please try again.');
     } finally {
       handleCloseDeleteConfirm();
+    }
+  };
+
+  const handleSelectRow = (id) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleSelectAllFiltered = (checked, filteredList) => {
+    const filteredIdSet = new Set(filteredList.map((r) => r.id));
+    if (checked) {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...filteredIdSet])));
+    } else {
+      setSelectedIds((prev) => prev.filter((id) => !filteredIdSet.has(id)));
+    }
+  };
+
+  const handleBulkDeleteConfirm = async () => {
+    if (selectedIds.length === 0) return;
+    setDeletingMultiple(true);
+    try {
+      const token = localStorage.getItem('authToken');
+      const headers = {};
+      if (token && token !== 'undefined' && token !== 'null') {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+
+      const idsToDelete = [...selectedIds];
+      const results = await Promise.allSettled(
+        idsToDelete.map(async (id) => {
+          const response = await fetch(`${API_BASE_URL}/api/delete-report/${id}/`, {
+            method: 'DELETE',
+            headers,
+          });
+          if (!response.ok) {
+            throw new Error(`Failed to delete report ${id}`);
+          }
+          return id;
+        })
+      );
+
+      const deletedIds = new Set(
+        results.filter((r) => r.status === 'fulfilled').map((r) => r.value)
+      );
+      const failedCount = results.filter((r) => r.status === 'rejected').length;
+
+      if (deletedIds.size > 0) {
+        setReports((prev) => prev.filter((r) => !deletedIds.has(r.id)));
+        setSelectedIds((prev) => prev.filter((id) => !deletedIds.has(id)));
+      }
+
+      if (failedCount > 0) {
+        setError(`Deleted ${deletedIds.size} report(s), but ${failedCount} could not be deleted.`);
+      } else {
+        setError('');
+      }
+    } catch (err) {
+      console.error("Error deleting multiple reports:", err);
+      setError('Could not delete selected reports. Please try again.');
+    } finally {
+      setDeletingMultiple(false);
+      setOpenBulkDeleteConfirm(false);
     }
   };
 
@@ -338,9 +406,34 @@ const History = () => {
         </Box>
 
         {!loading && (
-          <Typography variant="subtitle2" sx={{ mb: 2, color: 'text.secondary', textAlign: 'left', display: 'block', textTransform: 'uppercase', fontWeight: 600, }}>
-            Total Files: {filteredReports.length}
-          </Typography>
+          <Box sx={{ mb: 2, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 2 }}>
+            <Typography variant="subtitle2" sx={{ color: 'text.secondary', textAlign: 'left', textTransform: 'uppercase', fontWeight: 600 }}>
+              Total Files: {filteredReports.length}
+              {isAdmin && selectedIds.length > 0 ? ` • Selected: ${selectedIds.length}` : ''}
+            </Typography>
+            {isAdmin && selectedIds.length > 0 && (
+              <Box sx={{ display: 'flex', gap: 1 }}>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  onClick={() => setSelectedIds([])}
+                  disabled={deletingMultiple}
+                >
+                  Clear Selection
+                </Button>
+                <Button
+                  variant="contained"
+                  color="error"
+                  size="small"
+                  startIcon={<DeleteIcon />}
+                  onClick={() => setOpenBulkDeleteConfirm(true)}
+                  disabled={deletingMultiple}
+                >
+                  Delete Selected ({selectedIds.length})
+                </Button>
+              </Box>
+            )}
+          </Box>
         )}
 
         <Paper elevation={3} sx={{ borderRadius: 4, overflow: 'hidden' }}>
@@ -360,6 +453,23 @@ const History = () => {
               <Table sx={{ minWidth: 650 }}>
                 <TableHead sx={{ bgcolor: 'grey.200' }}>
                   <TableRow>
+                    {isAdmin && (
+                      <TableCell padding="checkbox" sx={{ py: 2 }}>
+                        <Checkbox
+                          color="primary"
+                          indeterminate={
+                            filteredReports.some((r) => selectedIds.includes(r.id)) &&
+                            !filteredReports.every((r) => selectedIds.includes(r.id))
+                          }
+                          checked={
+                            filteredReports.length > 0 &&
+                            filteredReports.every((r) => selectedIds.includes(r.id))
+                          }
+                          onChange={(e) => handleSelectAllFiltered(e.target.checked, filteredReports)}
+                          inputProps={{ 'aria-label': 'select all visible reports' }}
+                        />
+                      </TableCell>
+                    )}
                     <TableCell sx={{ fontWeight: 'bold', py: 2 }}>File Name</TableCell>
                     <TableCell sx={{ fontWeight: 'bold', py: 2 }}>User</TableCell>
                     <TableCell sx={{ fontWeight: 'bold', py: 2 }}>Date Processed</TableCell>
@@ -368,6 +478,7 @@ const History = () => {
                     {isAdmin && <TableCell sx={{ fontWeight: 'bold', py: 2 }}>Actions</TableCell>}
                   </TableRow>
                   <TableRow>
+                    {isAdmin && <TableCell sx={{ p: 1 }} />}
                     <TableCell sx={{ p: 1 }}>
                       <TextField
                         size="small"
@@ -407,68 +518,81 @@ const History = () => {
                 </TableHead>
                 <TableBody>
                   {filteredReports.length === 0 && (
-                    <TableRow><TableCell colSpan={isAdmin ? 6 : 5} align="center" sx={{ py: 3 }}>No matching records found</TableCell></TableRow>
+                    <TableRow><TableCell colSpan={isAdmin ? 7 : 5} align="center" sx={{ py: 3 }}>No matching records found</TableCell></TableRow>
                   )}
-                  {filteredReports.map((report) => (
-                    <TableRow key={report.id} hover sx={{ '&:last-child td, &:last-child th': { border: 0 } }}>
-                      <TableCell component="th" scope="row" sx={{ fontWeight: 500, width: '25%' }}>
-                        {processingId === report.id ? (
-                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                            <CircularProgress size={20} />
-                            <Typography variant="body2">Processing...</Typography>
-                          </Box>
-                        ) : (
-                          <Box
-                            onClick={() => !processingId && handleFileClick(report)}
-                            sx={{ cursor: processingId ? 'default' : 'pointer', color: 'primary.main', '&:hover': { textDecoration: 'underline' } }}
-                          >
-                            {report.file_name || 'Unknown File'}
-                          </Box>
-                        )}
-                      </TableCell>
-                      <TableCell>{report.user_name || 'Unknown'}</TableCell>
-                      <TableCell>
-                        {report.created_at ? new Date(report.created_at).toLocaleString() : 'N/A'}
-                      </TableCell>
-                      <TableCell>
-                        <Select
-                          value={report.status || 'Completed'}
-                          onChange={(e) => handleStatusChange(report.id, e.target.value)}
-                          variant="standard"
-                          disableUnderline
-                          size="small"
-                          sx={{
-                            fontSize: '0.875rem',
-                            minWidth: 120,
-                            '& .MuiSelect-select': { padding: 0 }
-                          }}
-                          renderValue={(selected) => (
-                            <Chip
-                              label={selected}
-                              color={getStatusColor(selected)}
-                              size="small"
-                              sx={{ fontWeight: 600, width: '100%', cursor: 'pointer' }}
+                  {filteredReports.map((report) => {
+                    const isSelected = selectedIds.includes(report.id);
+                    return (
+                      <TableRow key={report.id} hover selected={isSelected} sx={{ '&:last-child td, &:last-child th': { border: 0 } }}>
+                        {isAdmin && (
+                          <TableCell padding="checkbox">
+                            <Checkbox
+                              color="primary"
+                              checked={isSelected}
+                              onChange={() => handleSelectRow(report.id)}
+                              inputProps={{ 'aria-label': `select ${report.file_name || 'report'}` }}
                             />
+                          </TableCell>
+                        )}
+                        <TableCell component="th" scope="row" sx={{ fontWeight: 500, width: '25%' }}>
+                          {processingId === report.id ? (
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                              <CircularProgress size={20} />
+                              <Typography variant="body2">Processing...</Typography>
+                            </Box>
+                          ) : (
+                            <Box
+                              onClick={() => !processingId && handleFileClick(report)}
+                              sx={{ cursor: processingId ? 'default' : 'pointer', color: 'primary.main', '&:hover': { textDecoration: 'underline' } }}
+                            >
+                              {report.file_name || 'Unknown File'}
+                            </Box>
                           )}
-                        >
-                          <MenuItem value="Completed">Completed</MenuItem>
-                          <MenuItem value="Pending">Pending</MenuItem>
-                          <MenuItem value="In Progress">In Progress</MenuItem>
-                          <MenuItem value="Failed">Failed</MenuItem>
-                        </Select>
-                      </TableCell>
-                      <TableCell>{report.report_data?.totalTimeTaken || 'N/A'}</TableCell>
-                      {isAdmin && (
-                        <TableCell>
-                          <Tooltip title="Delete Report">
-                            <IconButton onClick={() => handleDeleteClick(report)} color="error" size="small">
-                              <DeleteIcon />
-                            </IconButton>
-                          </Tooltip>
                         </TableCell>
-                      )}
-                    </TableRow>
-                  ))}
+                        <TableCell>{report.user_name || 'Unknown'}</TableCell>
+                        <TableCell>
+                          {report.created_at ? new Date(report.created_at).toLocaleString() : 'N/A'}
+                        </TableCell>
+                        <TableCell>
+                          <Select
+                            value={report.status || 'Completed'}
+                            onChange={(e) => handleStatusChange(report.id, e.target.value)}
+                            variant="standard"
+                            disableUnderline
+                            size="small"
+                            sx={{
+                              fontSize: '0.875rem',
+                              minWidth: 120,
+                              '& .MuiSelect-select': { padding: 0 }
+                            }}
+                            renderValue={(selected) => (
+                              <Chip
+                                label={selected}
+                                color={getStatusColor(selected)}
+                                size="small"
+                                sx={{ fontWeight: 600, width: '100%', cursor: 'pointer' }}
+                              />
+                            )}
+                          >
+                            <MenuItem value="Completed">Completed</MenuItem>
+                            <MenuItem value="Pending">Pending</MenuItem>
+                            <MenuItem value="In Progress">In Progress</MenuItem>
+                            <MenuItem value="Failed">Failed</MenuItem>
+                          </Select>
+                        </TableCell>
+                        <TableCell>{report.report_data?.totalTimeTaken || 'N/A'}</TableCell>
+                        {isAdmin && (
+                          <TableCell>
+                            <Tooltip title="Delete Report">
+                              <IconButton onClick={() => handleDeleteClick(report)} color="error" size="small">
+                                <DeleteIcon />
+                              </IconButton>
+                            </Tooltip>
+                          </TableCell>
+                        )}
+                      </TableRow>
+                    );
+                  })}
                 </TableBody>
               </Table>
             </TableContainer>
@@ -489,6 +613,25 @@ const History = () => {
           <Button onClick={handleCloseDeleteConfirm}>Cancel</Button>
           <Button onClick={handleDeleteConfirm} color="error" autoFocus>
             Delete
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <Dialog
+        open={openBulkDeleteConfirm}
+        onClose={() => !deletingMultiple && setOpenBulkDeleteConfirm(false)}
+      >
+        <DialogTitle>Confirm Multiple Deletion</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            Are you sure you want to delete {selectedIds.length} selected report{selectedIds.length === 1 ? '' : 's'}? This action cannot be undone.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setOpenBulkDeleteConfirm(false)} disabled={deletingMultiple}>
+            Cancel
+          </Button>
+          <Button onClick={handleBulkDeleteConfirm} color="error" disabled={deletingMultiple} autoFocus>
+            {deletingMultiple ? 'Deleting...' : `Delete (${selectedIds.length})`}
           </Button>
         </DialogActions>
       </Dialog>
